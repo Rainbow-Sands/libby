@@ -13,6 +13,9 @@
 // service, so users don't know who runs it: never "ask your admin" or "the
 // Libby team", and never a claim that anyone was notified.
 
+import type { ClipFailures, KeptResults } from "@rainbot/db";
+import { goneTracksNote, nothingLeftReason } from "$lib/transcript-gaps";
+
 export interface SessionFailureReason {
   // What went wrong, in plain words.
   reason: string;
@@ -36,6 +39,8 @@ export interface FailureFix {
   text: string;
   href: string | null;
   label: string | null;
+  // A second thing to check, in a paragraph of its own.
+  also?: string;
 }
 
 const AI_PROVIDERS = { href: "/admin/ai", label: "AI providers" };
@@ -48,11 +53,28 @@ function noLink(text: string): FailureFix {
   return { text, href: null, label: null };
 }
 
+// What follows the fix of a failure that comes back until it is fixed.
+const RUN_AFTER = "then run it again.";
+
 // What to check when clips failed to transcribe, in a failed session or as
 // gaps in a finished one.
 export const CLIP_TRANSCRIPTION_FIX: FailureFix = inAiProviders(
   "Check that the transcription provider and model work (Test connection), or switch model.",
 );
+
+// The same, when Libby left some or all of them out because the storage kept
+// failing on their files.
+export function clipFailureFix({
+  retryableClips = 0,
+  storageClips: count = 0,
+  storageHeldFor,
+}: SessionFailureContext): FailureFix {
+  if (!count) return CLIP_TRANSCRIPTION_FIX;
+  const [what, them] = count === 1 ? ["1 clip", "it"] : [`${count} clips`, "them"];
+  const storage = `The object storage kept failing on ${what} for ${storageHeldFor}, so Libby left ${them} out. Check the storage's own logs, ${RUN_AFTER}`;
+  if (count >= retryableClips) return noLink(storage);
+  return { ...CLIP_TRANSCRIPTION_FIX, also: storage };
+}
 
 interface KnownFailure {
   pattern: RegExp;
@@ -62,7 +84,7 @@ interface KnownFailure {
   summary: (match: RegExpMatchArray) => string;
   // Instead of FAILURE_NEXT, when it is the uploader's turn.
   next?: string;
-  fix: (match: RegExpMatchArray) => FailureFix;
+  fix: (match: RegExpMatchArray, context: SessionFailureContext) => FailureFix;
   // False when running the session again can't fix it, so admins get no
   // "Run again".
   recoverable?: boolean;
@@ -71,8 +93,6 @@ interface KnownFailure {
 const CONTEXT_OVERFLOW_REASON =
   "This session was too long for the AI model Libby writes recaps with: it didn't fit in what the model can read at once.";
 const CONTEXT_OVERFLOW_SUMMARY = "Libby's recaps model couldn't fit this session";
-// Running the same session again on the same model fails the same way.
-const RUN_AFTER = "then run it again.";
 
 // The number is the worker's own limit (AI_OUTAGE_MAX_HOLD_HOURS).
 const STORAGE_GAVE_UP =
@@ -107,6 +127,11 @@ function contextOverflowFix(model: string, sizes: string): string {
   return `${what} Pick a recaps model with a larger context window (or give this one more context on its server), ${RUN_AFTER}`;
 }
 
+const GONE_NEXT = "If you still have the file, upload it as a new session.";
+const GONE_FIX = noLink(
+  "Running this again won't help, because the recording isn't in the audio bucket any more. Once it's uploaded again, delete this session from its page.",
+);
+
 // Matched in order against the whole error. A run that used up its retries
 // keeps the last error after "Processing exhausted its retry limit: ", so the
 // underlying cause is tested before the generic retry-limit entry.
@@ -114,18 +139,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
   // worker/src/storage-outage.ts storageGaveUpMessage: work held for the object
   // storage for as long as a hold may last fails with this. It carries the
   // storage's own error, which can say anything the entries below look for, so
-  // it is tested first. A per-player track that was never cut into clips has
-  // nothing to run again (TRACK_SPLIT_EXHAUSTED follows the message).
-  {
-    pattern: new RegExp(`${STORAGE_GAVE_UP.source}[^]*couldn't cut a player's recording`),
-    reason: ([reason]) => storageReason(reason),
-    summary: () => STORAGE_SUMMARY,
-    fix: () =>
-      noLink(
-        `${STORAGE_FIX}, then upload the session again. Once that's done, delete this session from its page.`,
-      ),
-    recoverable: false,
-  },
+  // it is tested first.
   {
     pattern: STORAGE_GAVE_UP,
     reason: ([reason]) => storageReason(reason),
@@ -216,18 +230,12 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
   {
     // @rainbot/db TRACK_SPLIT_EXHAUSTED: splitting a per-player track kept
-    // failing through every retry (ffmpeg, storage or the database). A run
-    // again only re-transcribes clips, and this track never became clips, so
-    // there is nothing to run, and the session page refuses one
-    // (UNSPLIT_TRACKS_REFUSAL).
+    // failing through every retry (ffmpeg, storage or the database). The
+    // track is still stored, and running again cuts it.
     pattern: /couldn't cut a player's recording into lines/,
     reason: () => "Libby couldn't cut one player's recording into lines, even after several tries.",
     summary: () => "Libby couldn't cut a player's recording into lines",
-    fix: () =>
-      noLink(
-        "The error is in the worker log. Once it's fixed, upload the session again: this recording can't be cut again from here.",
-      ),
-    recoverable: false,
+    fix: () => noLink("The error is in the worker log. Once it's fixed, run it again."),
   },
   {
     // @rainbot/db ROOM_RECORDING_UNREADABLE: ffmpeg refused the one recording
@@ -247,11 +255,8 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /no longer has the recording uploaded for this session/,
     reason: () => "Libby no longer has the recording uploaded for this session.",
     summary: () => "Libby no longer has the uploaded recording",
-    next: "If you still have the file, upload it as a new session.",
-    fix: () =>
-      noLink(
-        "Running this again won't help, because the recording isn't in the audio bucket any more. Once it's uploaded again, delete this session from its page.",
-      ),
+    next: GONE_NEXT,
+    fix: () => GONE_FIX,
     recoverable: false,
   },
   {
@@ -259,7 +264,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /No clip could be transcribed/,
     reason: () => "Libby couldn't transcribe any of this session's audio.",
     summary: () => "Libby couldn't transcribe any of the audio",
-    fix: () => CLIP_TRANSCRIPTION_FIX,
+    fix: (_match, context) => clipFailureFix(context),
   },
   {
     pattern:
@@ -314,15 +319,9 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
 ];
 
-// Why the session page won't transcribe a per-player session again while a
-// player's track never became clips (hasUnsplitTracks): it would finish
-// without that player's lines. True whether the split gave up or the run
-// failed for another reason before it was done.
-export const UNSPLIT_TRACKS_REFUSAL =
-  "Libby never cut some players' recordings into lines, so running this again would leave them out. Upload the session again instead.";
-
-// The same for a recording of the whole table that can't be read or is gone,
-// from the session's last error. Null when a run may help.
+// Why the session page won't run a recording of the whole table again when it
+// can't be read or is gone, from the session's last error. Null when a run may
+// help.
 export function roomRecordingRefusal(error: string | null): string | null {
   if (/couldn't read the recording uploaded for this session/.test(error ?? "")) {
     return "Libby can't read the recording uploaded for this session, so running it again won't help.";
@@ -354,14 +353,29 @@ const NO_AUDIO_SAVED: SessionFailureReason = {
   recoverable: false,
 };
 
-export interface SessionFailureContext {
-  // Clips with saved audio that a retry would transcribe again, when known.
-  retryableClips?: number;
+// The same, but some of it was saved and is gone since.
+function tracksGone(goneTracks: ClipFailures["goneTracks"]): SessionFailureReason {
+  const several = goneTracks.length > 1;
+  return {
+    reason: nothingLeftReason(goneTracks),
+    next: several ? "If you still have the files, upload them as a new session." : GONE_NEXT,
+    summary: "Libby couldn't transcribe any of the audio",
+    fix: several
+      ? noLink(
+          "Running this again won't help, because the recordings aren't in the audio bucket any more. Once they're uploaded again, delete this session from its page.",
+        )
+      : GONE_FIX,
+    recoverable: false,
+  };
 }
 
-// Whether the reason depends on SessionFailureContext.retryableClips: when no
-// clip was transcribed, that count tells "couldn't transcribe" from "no audio".
-export function failureNeedsRetryableClips(error: string | null): boolean {
+// What became of the session's clips, and what the session has, as far as
+// known.
+export type SessionFailureContext = Partial<ClipFailures & KeptResults>;
+
+// Whether the reason depends on SessionFailureContext: when no clip was
+// transcribed, it tells "couldn't transcribe" from "no audio".
+export function failureNeedsClips(error: string | null): boolean {
   return error !== null && /No clip could be transcribed/.test(error);
 }
 
@@ -369,10 +383,19 @@ export function describeSessionFailure(
   error: string | null,
   context: SessionFailureContext = {},
 ): SessionFailureReason {
-  if (!error) return UNKNOWN_FAILURE;
-  if (failureNeedsRetryableClips(error) && context.retryableClips === 0) {
-    return NO_AUDIO_SAVED;
+  const { goneTracks = [], hasTranscript = false, hasRecap = false } = context;
+  if (failureNeedsClips(error) && context.retryableClips === 0 && goneTracks.length > 0) {
+    return tracksGone(goneTracks);
   }
+  const failure = describeError(error, context);
+  // Running it again brings them back no more than fixing the rest does.
+  const gone = goneTracksNote(goneTracks, { hasTranscript, hasRecap });
+  return gone ? { ...failure, reason: `${failure.reason} ${gone}` } : failure;
+}
+
+function describeError(error: string | null, context: SessionFailureContext): SessionFailureReason {
+  if (!error) return UNKNOWN_FAILURE;
+  if (failureNeedsClips(error) && context.retryableClips === 0) return NO_AUDIO_SAVED;
   for (const known of KNOWN_FAILURES) {
     const match = error.match(known.pattern);
     if (match) {
@@ -380,7 +403,7 @@ export function describeSessionFailure(
         reason: known.reason(match),
         next: known.next ?? FAILURE_NEXT,
         summary: known.summary(match),
-        fix: known.fix(match),
+        fix: known.fix(match, context),
         recoverable: known.recoverable ?? true,
       };
     }

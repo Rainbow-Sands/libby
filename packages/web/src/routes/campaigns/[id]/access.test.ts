@@ -37,7 +37,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     })),
     getWorldSummary: vi.fn(async () => []),
     getLatestRunErrors: vi.fn(async () => new Map()),
-    countFailedTranscriptions: vi.fn(async () => 0),
+    getClipFailures: vi.fn(async () => undefined),
     listWorldSessions: vi.fn(async () => []),
     lastMentioned: vi.fn(async () => new Map()),
     getWorldPage: vi.fn(async () => ({ ...page, memberUserId: null })),

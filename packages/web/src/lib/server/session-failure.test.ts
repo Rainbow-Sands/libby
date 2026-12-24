@@ -1,10 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { FAILURE_NEXT, describeSessionFailure, roomRecordingRefusal } from "./session-failure.ts";
+import {
+  CLIP_TRANSCRIPTION_FIX,
+  FAILURE_NEXT,
+  describeSessionFailure,
+  roomRecordingRefusal,
+} from "./session-failure.ts";
 
 // worker storage-outage.ts storageGaveUpMessage. What the storage said can look
 // like any other failure.
 const gaveUp = (limit: string, raw: string) =>
   `Libby couldn't get to her stored recordings and transcripts for ${limit}, so she stopped trying. audio/s1/c1.ogg: ${raw}`;
+
+const fixFor = (storageClips: number, retryableClips = storageClips) =>
+  describeSessionFailure("No clip could be transcribed", {
+    retryableClips,
+    storageClips,
+    storageHeldFor: "7 days",
+  }).fix;
+
+// Sessions that no clip was transcribed of.
+const nothingLeft = (players: (string | null)[]) =>
+  describeSessionFailure("No clip could be transcribed", {
+    retryableClips: 0,
+    goneTracks: players,
+  });
 
 describe("describeSessionFailure", () => {
   it("tells admins to pick a model in AI providers when one is missing", () => {
@@ -69,18 +88,13 @@ describe("describeSessionFailure", () => {
       }
     });
 
-    it("asks for the upload again when a player's track was never cut", () => {
+    it("can be run again when a player's track was never cut", () => {
+      // How runs stored it before their tracks could be cut again.
       const failure = describeSessionFailure(
         `${gaveUp("7 days", "no answer")} (Libby couldn't cut a player's recording into lines after several tries.)`,
       );
-      expect(failure).toMatchObject({
-        reason:
-          "Libby couldn't get to her stored recordings and transcripts for 7 days, so she stopped trying.",
-        recoverable: false,
-      });
-      expect(failure.fix.text).toBe(
-        "Check that the object storage is running and that Libby's settings for it are right, then upload the session again. Once that's done, delete this session from its page.",
-      );
+      expect(failure).toMatchObject({ recoverable: true });
+      expect(failure.fix.text).toMatch(/are right, then run it again\.$/);
     });
   });
 
@@ -236,7 +250,7 @@ describe("describeSessionFailure", () => {
     }
   });
 
-  it("explains a per-player track Libby couldn't cut, with no Run again", () => {
+  it("explains a per-player track Libby couldn't cut, to run again once fixed", () => {
     // worker TRACK_SPLIT_EXHAUSTED; ffmpeg's own error stays in the log.
     const failure = describeSessionFailure(
       "Libby couldn't cut a player's recording into lines after several tries.",
@@ -246,10 +260,63 @@ describe("describeSessionFailure", () => {
       reason: "Libby couldn't cut one player's recording into lines, even after several tries.",
       summary: "Libby couldn't cut a player's recording into lines",
       next: FAILURE_NEXT,
-      // Running it again only transcribes clips, and the track never became any.
+      recoverable: true,
+      fix: { text: "The error is in the worker log. Once it's fixed, run it again.", href: null },
+    });
+  });
+
+  it("says that storage kept failing when it left clips out for that", () => {
+    expect(fixFor(1)).toEqual({
+      text: "The object storage kept failing on 1 clip for 7 days, so Libby left it out. Check the storage's own logs, then run it again.",
+      href: null,
+      label: null,
+    });
+    const three =
+      "The object storage kept failing on 3 clips for 7 days, so Libby left them out. Check the storage's own logs, then run it again.";
+    expect(fixFor(3).text).toBe(three);
+    // Others the transcription provider failed on.
+    expect(fixFor(3, 5)).toMatchObject({
+      ...CLIP_TRANSCRIPTION_FIX,
+      also: three,
+    });
+    expect(fixFor(0, 2)).toEqual(CLIP_TRANSCRIPTION_FIX);
+  });
+
+  it("names whose recording is gone, whatever else failed", () => {
+    const goneTracks = ["Pip"];
+    const gone = "Libby no longer has Pip's recording.";
+    // Nothing is left to run again, though something was saved once.
+    expect(nothingLeft(goneTracks)).toMatchObject({
+      reason:
+        "Libby couldn't transcribe any of this session's audio, and she no longer has Pip's recording.",
+      next: "If you still have the file, upload it as a new session.",
       recoverable: false,
     });
-    expect(failure.fix.href).toBeNull();
+    expect(
+      describeSessionFailure("No clip could be transcribed", { retryableClips: 2, goneTracks }),
+    ).toMatchObject({
+      reason: `Libby couldn't transcribe any of this session's audio. ${gone}`,
+      fix: CLIP_TRANSCRIPTION_FIX,
+      recoverable: true,
+    });
+    expect(nothingLeft(["Morgan", "Pip"])).toMatchObject({
+      reason:
+        "Libby couldn't transcribe any of this session's audio, and she no longer has the recordings of Morgan and Pip.",
+      next: "If you still have the files, upload them as a new session.",
+    });
+    expect(nothingLeft([null]).reason).toBe(
+      "Libby couldn't transcribe any of this session's audio, and she no longer has one player's recording.",
+    );
+    // The recap failed, or was written before its title did.
+    const reason = (kept: { hasTranscript?: boolean; hasRecap?: boolean }) =>
+      describeSessionFailure(null, { goneTracks, ...kept }).reason;
+    expect(reason({})).toMatch(/\. Libby no longer has Pip's recording\.$/);
+    expect(reason({ hasTranscript: true })).toMatch(
+      /what Pip said is missing from the transcript\.$/,
+    );
+    expect(reason({ hasTranscript: true, hasRecap: true })).toMatch(
+      /what Pip said is missing from the transcript and recap\.$/,
+    );
   });
 
   it.each([

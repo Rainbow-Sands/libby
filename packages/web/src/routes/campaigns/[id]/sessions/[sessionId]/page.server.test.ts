@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   countFailedTranscriptions: vi.fn(),
+  getClipFailures: vi.fn(),
   countSessionWorldChanges: vi.fn(),
   getCampaignAccess: vi.fn(),
   getCampaignDmState: vi.fn(),
@@ -19,7 +20,7 @@ const db = vi.hoisted(() => ({
   getSessionRecapLinks: vi.fn(),
   getSessionWorldChanges: vi.fn(),
   getWorldSummary: vi.fn(),
-  hasUnsplitTracks: vi.fn(),
+  countUnsplitTracks: vi.fn(),
   isAdmin: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({
@@ -38,8 +39,7 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: () => [] }));
 
 const { actions, load } = await import("./+page.server.ts");
-const { UNSPLIT_TRACKS_REFUSAL, roomRecordingRefusal } =
-  await import("$lib/server/session-failure");
+const { roomRecordingRefusal } = await import("$lib/server/session-failure");
 
 const CAMPAIGN = "campaign-1";
 const SESSION = "session-1";
@@ -97,11 +97,17 @@ beforeEach(() => {
   // Not a single-mic upload.
   db.getRoomProgress.mockResolvedValue(null);
   db.countFailedTranscriptions.mockResolvedValue(2);
+  db.getClipFailures.mockResolvedValue({ retryableClips: 2, lostClips: 0, goneTracks: [] });
   db.canFinishWithGaps.mockResolvedValue(false);
   db.canContinueFromClips.mockResolvedValue(false);
   db.countKeptTexts.mockResolvedValue(0);
-  db.getTranscriptGapSummary.mockResolvedValue({ clips: 0, seconds: 0, unknownLength: 0 });
   db.getUnusedClips.mockResolvedValue(null);
+  db.getTranscriptGapSummary.mockResolvedValue({
+    clips: 0,
+    seconds: 0,
+    unknownLength: 0,
+    goneTracks: [],
+  });
   db.getLatestRunError.mockResolvedValue(
     "Processing exhausted its retry limit: No model is set for Recaps and world.",
   );
@@ -109,7 +115,7 @@ beforeEach(() => {
   db.getSessionRecapLinks.mockResolvedValue([]);
   db.getSessionWorldChanges.mockResolvedValue([]);
   db.getWorldSummary.mockResolvedValue([]);
-  db.hasUnsplitTracks.mockResolvedValue(false);
+  db.countUnsplitTracks.mockResolvedValue(0);
 });
 
 const ACTIONS = [
@@ -144,27 +150,6 @@ it("doesn't regenerate the recap of a session whose transcript has no lines", as
   db.getSessionDetail.mockResolvedValue({ ...session, status: "done", nothingToRecap: true });
   expect(await outcome(() => actions.regenerate(event(ADMIN)))).toEqual({ status: 409 });
   expect(worker.requestInferenceRegeneration).not.toHaveBeenCalled();
-});
-
-// A per-player session with a track that never became clips: one whose split
-// used up its retries, and maybe others still waiting. Both actions work from
-// clips alone and would finish the session without those players.
-describe.each([
-  ["regenerateTranscript", worker.requestTranscriptRegeneration],
-  ["retryFailedTranscriptions", worker.requestFailedTranscriptionRetry],
-] as const)("the %s action with a track that was never split", (name, request) => {
-  const action = actions[name] as (event: never) => Promise<unknown>;
-
-  it("refuses, in Libby's words", async () => {
-    db.hasUnsplitTracks.mockResolvedValue(true);
-    const result = (await action(event(ADMIN))) as { status: number; data: { message: string } };
-    expect(result.status).toBe(409);
-    expect(result.data.message).toBe(UNSPLIT_TRACKS_REFUSAL);
-    // True whether the split gave up or the run failed before it was done.
-    expect(result.data.message).toMatch(/^Libby never cut some players' recordings/);
-    expect(db.hasUnsplitTracks).toHaveBeenCalledWith(SESSION);
-    expect(request).not.toHaveBeenCalled();
-  });
 });
 
 describe("running a recording of the table again", () => {
@@ -315,6 +300,7 @@ describe("the session page", () => {
     async (userId) => {
       db.getLatestRunError.mockResolvedValue("No clip could be transcribed");
       db.countFailedTranscriptions.mockResolvedValue(0);
+      db.getClipFailures.mockResolvedValue({ retryableClips: 0, lostClips: 4, goneTracks: [] });
       expect((await loaded(userId)).failure).toMatchObject({
         reason: expect.stringMatching(/^None of this session's audio was saved/),
         recoverable: false,
@@ -350,17 +336,19 @@ describe("the session page", () => {
     expect(db.getLatestRunError).not.toHaveBeenCalled();
   });
 
-  it("offers an admin no re-transcription for a track Libby couldn't cut", async () => {
+  it("offers an admin one Run again for tracks Libby didn't cut", async () => {
+    db.countUnsplitTracks.mockResolvedValue(1);
     db.getLatestRunError.mockResolvedValue(
       "Libby couldn't cut a player's recording into lines after several tries.",
     );
     const page = await loaded(ADMIN);
-    expect(page.failure).toMatchObject({ recoverable: false });
-    // Neither Regenerate transcript nor Transcribe failed clips in the menu.
-    expect(page).toMatchObject({ canRegenerateTranscript: false, failedTranscriptions: 0 });
-    // Other failures keep both.
+    expect(page.failure).toMatchObject({ recoverable: true });
+    expect(page).toMatchObject({ unsplitTracks: true, canRegenerateTranscript: false });
+    // Other failures offer Regenerate transcript too.
+    db.countUnsplitTracks.mockResolvedValue(0);
     db.getLatestRunError.mockResolvedValue("No clip could be transcribed");
     expect(await loaded(ADMIN)).toMatchObject({
+      unsplitTracks: false,
       canRegenerateTranscript: true,
       failedTranscriptions: 2,
     });

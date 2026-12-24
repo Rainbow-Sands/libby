@@ -51,7 +51,8 @@ import {
   runActivitySql,
   runJobAliveSql,
 } from "./stuck-run-check.ts";
-import { publishedGapSql } from "./transcription.ts";
+import { clipFailuresSql, publishedGapSql, type ClipFailures } from "./transcription.ts";
+import { goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
 
 // When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
 // speaker detection and held runs) lives in stuck-run-check.ts, shared with
@@ -81,8 +82,11 @@ export interface SessionProblem {
   step: ProcessingRunStatus | "closing" | null;
   error: string | null;
   hasTranscript: boolean;
+  hasRecap: boolean;
   // Clips whose audio was never saved: gaps no retry can fill.
   lostClips: number;
+  // Players' tracks never cut into clips: a retry cuts them.
+  unsplitTracks: number;
   // Saved clips without a transcript: a failed-clip retry can fill them.
   failedClips: number;
   // Clips transcribed: with lost audio and nothing to retry, a failed session
@@ -91,6 +95,8 @@ export interface SessionProblem {
   // The gaps in the published transcript, as the session page counts them
   // (publishedGapSql), and their seconds, for clips whose end is known.
   gaps: { lost: number; failed: number; seconds: number };
+  // Its goneTracks are gaps too, which those counts leave out.
+  clipFailures: ClipFailures;
   // For a "names" problem, how many voices are known to have been left out
   // since the recap was written, whether its notes were lost (notesLostSql) and
   // its recap holds nothing a left out voice said, and whether the session is kept out of the
@@ -120,12 +126,15 @@ interface ProblemRow extends Record<string, unknown> {
   step: SessionProblem["step"];
   error: string | null;
   has_transcript: boolean;
+  has_recap: boolean;
   lost_clips: number;
+  unsplit_tracks: number;
   failed_clips: number;
   transcribed_clips: number;
   gaps_lost: number;
   gaps_failed: number;
   gaps_seconds: number;
+  clip_failures: ClipFailures;
   left_out: number;
   notes_lost: boolean;
   world_open: boolean;
@@ -239,8 +248,10 @@ function problemsQuery(options: { openOnly: boolean }) {
         select 1 from ${a}
         where ${a.sessionId} = p.session_id and ${a.kind} = 'transcript' and ${a.isCurrent}
       ) as has_transcript,
-      clips.lost_clips, clips.failed_clips, clips.transcribed_clips,
+      (${s.recap} is not null or ${s.recapSections} is not null) as has_recap,
+      clips.lost_clips, clips.unsplit_tracks, clips.failed_clips, clips.transcribed_clips,
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
+      clips.clip_failures,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
       names.notes_lost, names.no_recap,
       -- With every voice left out a rewritten session has nothing for the world.
@@ -264,18 +275,24 @@ function problemsQuery(options: { openOnly: boolean }) {
     join ${r} on ${r.id} = p.run_id
     cross join lateral (
       select
-        (count(*) filter (where ${seg.audioStatus} = 'failed'))::int as lost_clips,
+        (count(*) filter (where ${seg.audioStatus} = 'failed' and not unsplit.counts))::int
+          as lost_clips,
+        (count(*) filter (where unsplit.counts))::int as unsplit_tracks,
         (count(*) filter (where ${seg.audioStatus} = 'ready'
           and ${seg.transcriptionStatus} is distinct from 'completed'))::int as failed_clips,
         (count(*) filter (where ${seg.audioStatus} = 'ready'
           and ${seg.transcriptionStatus} = 'completed'))::int as transcribed_clips,
-        (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'))::int as gaps_lost,
+        (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'
+          and not gone.is_gone))::int as gaps_lost,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'ready'))::int as gaps_failed,
         coalesce(sum(extract(epoch from ${seg.endedAt}::timestamptz - ${seg.recordedAt}::timestamptz))
-          filter (where gap.counts), 0)::float8 as gaps_seconds
+          filter (where gap.counts), 0)::float8 as gaps_seconds,
+        ${clipFailuresSql()} as clip_failures
       from ${seg}
       left join ${a} on ${a.sessionId} = ${seg.sessionId} and ${a.kind} = 'transcript' and ${a.isCurrent}
       cross join lateral (select ${publishedGapSql()} as counts) gap
+      cross join lateral (select ${unsplitTrackSql()} as counts) unsplit
+      cross join lateral (select ${goneTrackSql()} as is_gone) gone
       where ${seg.sessionId} = p.session_id
     ) clips
     cross join lateral (
@@ -313,10 +330,13 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     step: row.step,
     error: row.error,
     hasTranscript: row.has_transcript,
+    hasRecap: row.has_recap,
     lostClips: row.lost_clips,
+    unsplitTracks: row.unsplit_tracks,
     failedClips: row.failed_clips,
     transcribedClips: row.transcribed_clips,
     gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
+    clipFailures: row.clip_failures,
     leftOut: row.left_out,
     notesLost: row.notes_lost,
     worldOpen: row.world_open,

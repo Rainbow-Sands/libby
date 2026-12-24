@@ -10,7 +10,11 @@ function localDay(iso: string): string {
 
 const now = new Date("2026-12-18T20:00:00Z");
 
-function problem(overrides: Partial<SessionProblem>): SessionProblem {
+type Overrides = Partial<Omit<SessionProblem, "clipFailures">> & {
+  clipFailures?: Partial<SessionProblem["clipFailures"]>;
+};
+
+function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
   return {
     kind: "failed",
     runId: "aaaaaaaa-0000-0000-0000-000000000001",
@@ -26,7 +30,9 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     step: "recapping",
     error: "Processing exhausted its retry limit: fetch failed",
     hasTranscript: true,
+    hasRecap: true,
     lostClips: 0,
+    unsplitTracks: 0,
     failedClips: 0,
     transcribedClips: 3,
     gaps: { lost: 0, failed: 0, seconds: 0 },
@@ -37,6 +43,14 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     handledAt: null,
     handledBy: null,
     ...overrides,
+    clipFailures: {
+      retryableClips: overrides.failedClips ?? 0,
+      storageClips: 0,
+      storageHeldFor: null,
+      lostClips: overrides.lostClips ?? 0,
+      goneTracks: [],
+      ...clipFailures,
+    },
   };
 }
 
@@ -340,18 +354,76 @@ describe("failed sessions", () => {
     expect(view.fixHref).toBeNull();
   });
 
-  it("offers nothing for a track Libby couldn't cut, even with clips left", () => {
+  it("cuts the tracks Libby couldn't cut, never finishing without them", () => {
     const view = toProblemView(
       problem({
         error: "Libby couldn't cut a player's recording into lines after several tries.",
         step: "transcribing",
+        hasTranscript: false,
         failedClips: 5,
         lostClips: 1,
+        transcribedClips: 9,
+        unsplitTracks: 1,
       }),
       now,
     );
     expect(view.reason).toContain("couldn't cut one player's recording");
-    expect(view.retry).toBeNull();
+    expect(view.retry).toMatchObject({
+      action: "retryFailedTranscriptions",
+      label: "Run again",
+      confirm: expect.stringMatching(/again\? Libby cuts up the recordings she didn't get to/),
+    });
+  });
+
+  it("names the players whose recording is gone, and doesn't call it unsaved", () => {
+    const partial = { kind: "partial", sessionStatus: "done", error: null } as const;
+    const gone = toProblemView(
+      problem({ ...partial, lostClips: 1, clipFailures: { goneTracks: ["Morgan"] } }),
+      now,
+    );
+    expect(gone.reason).toBe(
+      "Libby no longer has Morgan's recording, so what Morgan said is missing from the transcript and recap.",
+    );
+    expect(gone.retry).toBeNull();
+    const gaps = { lost: 0, failed: 2, seconds: 0 };
+    const both = toProblemView(
+      problem({ ...partial, gaps, clipFailures: { goneTracks: ["Morgan"] } }),
+      now,
+    );
+    expect(both.reason).toBe(
+      `Libby finished this session with 2 gaps in the transcript: 2 clips Libby couldn't transcribe. ${gone.reason}`,
+    );
+  });
+
+  it("says what is lost before it finishes without it", () => {
+    const confirm = (lostClips: number) =>
+      toProblemView(
+        problem({
+          hasTranscript: false,
+          lostClips: lostClips + 1,
+          clipFailures: { lostClips, goneTracks: ["Morgan"] },
+        }),
+        now,
+      ).retry?.confirm;
+    const gone =
+      "Libby no longer has Morgan's recording, so what Morgan said will be missing from the transcript and recap. Write its recap and title without them?";
+    expect(confirm(0)).toBe(gone);
+    expect(confirm(2)).toBe(`Some clips of "The Drowned Bell" were never saved. ${gone}`);
+  });
+
+  it("blames the storage for clips it kept failing on", () => {
+    const view = toProblemView(
+      problem({
+        kind: "partial",
+        sessionStatus: "done",
+        failedClips: 1,
+        gaps: { lost: 0, failed: 1, seconds: 0 },
+        clipFailures: { storageClips: 1, storageHeldFor: "7 days" },
+      }),
+      now,
+    );
+    expect(view.fix?.text).toMatch(/^The object storage kept failing on 1 clip for 7 days/);
+    expect(view.retry?.label).toBe("Run again");
   });
 
   it("offers nothing when none of the audio was saved", () => {

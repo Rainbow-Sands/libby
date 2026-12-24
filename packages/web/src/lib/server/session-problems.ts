@@ -1,5 +1,6 @@
 import type {
   AiSettingsWait,
+  ClipFailures,
   FailedWorldUpdate,
   HandledWorldUpdate,
   SessionProblem,
@@ -8,14 +9,16 @@ import type {
   UnusedClipsProblem,
 } from "@rainbot/db";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
+import { goneTracksNote, willMissTracksNote } from "$lib/transcript-gaps";
 import {
   sessionTitle,
   sessionWaitNotice,
+  UNSPLIT_TRACKS_CONFIRM,
   worldPassedMessage,
   type SessionName,
 } from "$lib/sessions";
 import {
-  CLIP_TRANSCRIPTION_FIX,
+  clipFailureFix,
   describeSessionFailure,
   type FailureFix,
   type SessionFailureReason,
@@ -158,12 +161,14 @@ function problemReason(
     case "partial": {
       const { lost, failed, seconds } = problem.gaps;
       const clips = lost + failed;
+      const gone = goneTracksNote(problem.clipFailures.goneTracks, problem);
+      if (gone && clips === 0) return gone;
       const missing = seconds > 0 ? `, about ${formatDuration(seconds)}` : "";
       const parts = [
         lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
         failed > 0 && `${plural(failed, "clip", "clips")} Libby couldn't transcribe`,
       ].filter(Boolean);
-      return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.`;
+      return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.${gone ? ` ${gone}` : ""}`;
     }
     case "stuck":
       // Listed only once no clip and no bot heartbeat has arrived for a
@@ -259,6 +264,15 @@ function problemRetry(
             : `Rewrite the recap and title of ${session} with the names in Who's who?`,
     };
   }
+  // Some players' tracks were never cut into clips. This also transcribes the
+  // failed clips again.
+  if (problem.unsplitTracks > 0) {
+    return {
+      ...sessionAction("retryFailedTranscriptions"),
+      label: "Run again",
+      confirm: `Run ${session} again? ${UNSPLIT_TRACKS_CONFIRM}`,
+    };
+  }
   if (problem.failedClips > 0) {
     const clips = plural(problem.failedClips, "failed clip", "failed clips");
     return {
@@ -272,7 +286,7 @@ function problemRetry(
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Finish without lost clips",
-      confirm: `Some clips of ${session} were never saved. Write its recap and title without them?`,
+      confirm: finishConfirm(problem.clipFailures, session),
     };
   }
   if (problem.hasTranscript) {
@@ -305,11 +319,23 @@ function problemRetry(
   };
 }
 
+function finishConfirm({ lostClips, goneTracks }: ClipFailures, session: string): string {
+  return [
+    lostClips > 0 && `Some clips of ${session} were never saved.`,
+    willMissTracksNote(goneTracks),
+    "Write its recap and title without them?",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 // A failed session's fix, or for gaps Libby couldn't transcribe, what to check
 // before running the failed clips again. Lost audio and stuck runs have none.
 function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
   if (failure) return failure.fix;
-  return problem.kind === "partial" && problem.failedClips > 0 ? CLIP_TRANSCRIPTION_FIX : null;
+  return problem.kind === "partial" && problem.failedClips > 0
+    ? clipFailureFix(problem.clipFailures)
+    : null;
 }
 
 // The newest run of a session listed for its names can be a later
@@ -333,7 +359,11 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
   const title = sessionTitle(session);
   const failure =
     problem.kind === "failed" || (problem.kind === "names" && problem.error && !unrelated)
-      ? describeSessionFailure(problem.error, { retryableClips: problem.failedClips })
+      ? describeSessionFailure(problem.error, {
+          ...problem.clipFailures,
+          hasTranscript: problem.hasTranscript,
+          hasRecap: problem.hasRecap,
+        })
       : null;
   return {
     key: `${problem.kind}:${problem.runId}`,

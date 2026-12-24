@@ -78,6 +78,15 @@ export class RoomRecordingError extends UnrecoverableTaskError {
   }
 }
 
+// A player's track that storage doesn't have.
+export class TrackGoneError extends UnrecoverableTaskError {
+  constructor(cause: unknown) {
+    super("The track is no longer in storage");
+    this.name = "TrackGoneError";
+    this.cause = cause;
+  }
+}
+
 // ffmpeg failing on an upload for a reason other than the file being
 // unreadable: finding the silences, joining a voice's turns or cutting a clip,
 // or a decode that was killed or that the disk failed. This is about the

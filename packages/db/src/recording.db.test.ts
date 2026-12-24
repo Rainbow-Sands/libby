@@ -660,6 +660,7 @@ describe("closing a session", () => {
       clips: 1,
       seconds: 30,
       unknownLength: 0,
+      goneTracks: [],
     });
   });
 

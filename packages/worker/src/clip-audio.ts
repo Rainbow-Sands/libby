@@ -75,17 +75,21 @@ function stoppedEarly(
   return reading ? { line: reading, at: "reading" } : null;
 }
 
-// ffmpeg also exits with an error of its own when it caught SIGINT or SIGTERM
-// (a deploy stopping the worker): 255 with no signal, saying "Exiting
-// normally, received signal 15." or "Received > 3 system signals, hard
-// exiting.".
+// When ffmpeg caught SIGINT or SIGTERM (a deploy stopping the worker), it exits
+// by itself with 255. It says "Exiting normally, received signal 15." only at
+// the log level "info", so the code has to tell. After more signals it exits
+// with 123, and says "Received > 3 system signals, hard exiting.".
+const STOPPED = 255;
 const SHUTDOWN = /received signal|system signals/i;
+// Exit codes for a program that could not be started, such as when a library
+// it needs is missing.
+const NEVER_STARTED = [126, 127];
 
 // Whether ffmpeg ran to the end and refused the file: it exited by itself with
 // a non-zero status, and not because the disk, memory or file handles ran
 // out. A process killed by a signal (the OOM killer, a shutdown) or that
 // caught one and exited by itself, one that
-// never started (a string `code` such as ENOENT) or overflowed its output
+// never started (a string `code` such as ENOENT, or NEVER_STARTED) or overflowed its output
 // buffer, or a disk or I/O error is about this attempt, not the file.
 export function isMediaFailure(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
@@ -96,6 +100,7 @@ export function isMediaFailure(error: unknown): boolean {
     stderr?: unknown;
   };
   if (typeof code !== "number" || code === 0) return false;
+  if (code === STOPPED || NEVER_STARTED.includes(code)) return false;
   if (signal || killed) return false;
   return !(typeof stderr === "string" && (MACHINE_FAILURE.test(stderr) || SHUTDOWN.test(stderr)));
 }

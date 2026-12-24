@@ -16,6 +16,7 @@
     WAITING_STEPS,
     deletionWarning,
     sessionTitle,
+    UNSPLIT_TRACKS_CONFIRM,
     WORLD_STALLED_LABEL,
   } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
@@ -239,10 +240,16 @@
     }
   }
 
+  function confirmUnsplitTracks(event: SubmitEvent) {
+    if (!window.confirm(`Run this session again? ${UNSPLIT_TRACKS_CONFIRM}`)) {
+      event.preventDefault();
+    }
+  }
+
   function confirmFinishWithGaps(event: SubmitEvent) {
     if (
       !window.confirm(
-        "Some clips' audio was never saved. Write the recap and title without them?",
+        `${data.lostNote} Write the recap and title without them?`,
       )
     ) {
       event.preventDefault();
@@ -405,7 +412,7 @@
                 >
               </form>
             {/if}
-            {#if data.canRegenerate && data.failedTranscriptions > 0}
+            {#if data.canRegenerate && data.failedTranscriptions > 0 && !data.unsplitTracks}
               <form
                 method="POST"
                 action="?/retryFailedTranscriptions"
@@ -590,6 +597,7 @@
           {data.failure.fix.text}
           {#if data.failure.fix.href}<a href={data.failure.fix.href}>{data.failure.fix.label}</a>{/if}
         </p>
+        {#if data.failure.fix.also}<p class="failure-fix">{data.failure.fix.also}</p>{/if}
       {/if}
       {#if data.canRegenerate && data.failure.recoverable}
         <!-- Checked again by each action. -->
@@ -606,16 +614,18 @@
           {:else}
             <form
               method="POST"
-              action={data.failedTranscriptions > 0 || data.continueFromClips
+              action={data.unsplitTracks || data.failedTranscriptions > 0 || data.continueFromClips
                 ? "?/retryFailedTranscriptions"
                 : data.hasTranscript
                   ? "?/regenerate"
                   : "?/regenerateTranscript"}
-              onsubmit={data.failedTranscriptions > 0 || data.continueFromClips
-                ? confirmFailedTranscriptionRetry
-                : data.hasTranscript
-                  ? confirmRegeneration
-                  : confirmTranscriptRegeneration}
+              onsubmit={data.unsplitTracks
+                ? confirmUnsplitTracks
+                : data.failedTranscriptions > 0 || data.continueFromClips
+                  ? confirmFailedTranscriptionRetry
+                  : data.hasTranscript
+                    ? confirmRegeneration
+                    : confirmTranscriptRegeneration}
             >
               <button class="btn" type="submit">Run again</button>
             </form>

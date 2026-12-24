@@ -3,6 +3,7 @@ import { unlink } from "node:fs/promises";
 import path from "node:path";
 import {
   beginClosingSession,
+  countUnsplitTracks,
   createRecordingSession,
   finishClosingSession,
   getAudioSegmentRefs,
@@ -280,6 +281,8 @@ export async function requestInferenceRegeneration(sessionId: string): Promise<s
 }
 
 export async function requestTranscriptRegeneration(sessionId: string): Promise<string> {
+  // The clips alone would leave out a player whose track was never cut.
+  if (await countUnsplitTracks(sessionId)) return startFailedTranscriptionRetry(sessionId);
   const refs = await getAudioSegmentRefs(sessionId);
   // A recording of the whole table has no clips until its voices are found.
   const runId = refs.length === 0 ? await startSpeakerDetectionAgain(sessionId) : null;

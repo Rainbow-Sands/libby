@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { STORAGE_WAIT_REASON } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
@@ -8,6 +8,7 @@ import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
+import { TRACK_SPLIT_EXHAUSTED, unsplitTrackSql } from "./unsplit-tracks.ts";
 
 // Per-player ("tracks") uploads: one long recording per speaker, all starting
 // together, such as a Craig export. Each track is stored whole, then the
@@ -258,38 +259,21 @@ export async function failTrackSplit(job: SplitTrackJob, message: string): Promi
   });
 }
 
-// What a run, and its track, store when Libby gave up cutting a track into
-// clips after every retry (exhaustTrackSplit). The session page explains it.
-export const TRACK_SPLIT_EXHAUSTED =
-  "Libby couldn't cut a player's recording into lines after several tries.";
-
-// Whether a per-player session still has a track that never became clips:
-// one waiting to be split, or one whose split used up its retries. A
-// re-transcription or failed-clip retry works only from clips, so it would
-// finish the session without those players' lines; the session page refuses
-// both while this holds. A track ffmpeg couldn't read is a gap the
-// transcript lists, so it doesn't count.
-export async function hasUnsplitTracks(sessionId: string): Promise<boolean> {
+// How many of a session's tracks never became clips (unsplitTrackSql). "Run
+// again" cuts them.
+export async function countUnsplitTracks(sessionId: string): Promise<number> {
   const [row] = await db
-    .select({
-      unsplit: sql<boolean>`exists (
-        select 1 from ${sessionSegments}
-        where ${sessionSegments.sessionId} = ${sessions.id}
-          and (${sessionSegments.audioStatus} = 'recording'
-            or (${sessionSegments.audioStatus} = 'failed'
-              and ${sessionSegments.error} = ${TRACK_SPLIT_EXHAUSTED}))
-      )`,
-    })
-    .from(sessions)
-    .where(and(eq(sessions.id, sessionId), eq(sessions.source, "tracks")));
-  return row?.unsplit ?? false;
+    .select({ count: count() })
+    .from(sessionSegments)
+    .where(and(eq(sessionSegments.sessionId, sessionId), unsplitTrackSql()));
+  return row?.count ?? 0;
 }
 
 // A track ffmpeg could read but Libby still couldn't cut into clips after
 // every retry fails its run, so the session shows as failed on its page and
 // the admin failures page instead of quietly missing a player. The track is
 // marked failed with TRACK_SPLIT_EXHAUSTED, whatever the run's message says, so
-// that it is known to have no clips (hasUnsplitTracks). A late dead letter, for a track
+// that a new run knows to cut it again (unsplitTrackSql). A late dead letter, for a track
 // already split or a run already over, changes nothing.
 export async function exhaustTrackSplit(
   job: SplitTrackJob,

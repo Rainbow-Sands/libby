@@ -152,6 +152,10 @@ export const AI_WAIT_REASONS = [
 export type AiWaitReason = ValueOf<typeof AI_WAIT_REASONS>;
 // Work that can't reach the object storage waits it out too (storage-outages.ts).
 export const STORAGE_WAIT_REASON = "storage_unreachable";
+// How a run, a clip or a world update stores that Libby stopped waiting for the
+// storage (the worker's storageGaveUpMessage): how long follows, then a comma.
+export const STORAGE_GAVE_UP_PREFIX =
+  "Libby couldn't get to her stored recordings and transcripts for ";
 // Storage may still answer reads when it takes no writes (a full disk).
 export const STORAGE_OPERATIONS = ["read", "write"] as const;
 export type StorageOperation = ValueOf<typeof STORAGE_OPERATIONS>;

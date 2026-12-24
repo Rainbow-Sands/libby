@@ -7,6 +7,7 @@ import {
   AiConfigurationError,
   AiServiceUnavailableError,
   FfmpegStepError,
+  TrackGoneError,
   ContextOverflowError,
   UnrecoverableTaskError,
 } from "./errors.ts";
@@ -101,9 +102,8 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   JOB_QUEUES,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
-  TRACK_SPLIT_EXHAUSTED: (await importOriginal<typeof import("@rainbot/db")>())
-    .TRACK_SPLIT_EXHAUSTED,
   workQueue: (await importOriginal<typeof import("@rainbot/db")>()).workQueue,
+  ...(await import("../../db/src/unsplit-tracks.ts")),
   dmBillingEnabled: () => false,
   ...db,
 }));
@@ -1188,6 +1188,15 @@ describe("splitTrackOne", () => {
     await splitTrackOne("job-1", job);
     // ffmpeg's stderr goes to the log, never into the stored error.
     expect(db.failTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_UNREADABLE);
+  });
+
+  it("makes a track storage no longer has a gap at once", async () => {
+    tracks.splitTrack.mockRejectedValueOnce(new TrackGoneError(new Error("NoSuchKey")));
+    await splitTrackOne("job-1", job);
+    expect(db.failTrackSplit).toHaveBeenCalledWith(
+      job,
+      "Libby no longer has this recording, so it is missing from the transcript.",
+    );
   });
 
   it("never writes a track off when its job was stopped by a shutdown", async () => {

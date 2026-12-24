@@ -366,6 +366,7 @@
               {problem.fix.text}
               {#if problem.fix.href}<a href={problem.fix.href}>{problem.fix.label}</a>{/if}
             </p>
+            {#if problem.fix.also}<p class="fix">{problem.fix.also}</p>{/if}
           {/if}
           {#if problem.folder && !problem.handledAt}
             <p class="fix"><strong>Folder:</strong> <code class="url">{problem.folder}</code></p>
