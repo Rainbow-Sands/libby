@@ -1,7 +1,13 @@
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import postgres from "postgres";
 import { expect, it } from "vitest";
-import { describeDatabaseError, storedErrorMessage } from "./stored-error.ts";
+import {
+  describeDatabaseError,
+  describeKeptError,
+  errorForLog,
+  storedErrorMessage,
+  withoutParams,
+} from "./stored-error.ts";
 
 it("says why the database couldn't be reached, without the connection string", async () => {
   const client = postgres("postgres://libby:hunter2@127.0.0.1:1/none", { max: 1 });
@@ -43,4 +49,36 @@ it("leaves every other error as it is", () => {
   expect(describeDatabaseError(new Error("the model is gone"))).toBeNull();
   expect(storedErrorMessage(new Error("the model is gone"))).toBe("the model is gone");
   expect(storedErrorMessage("a string")).toBe("a string");
+});
+
+it("logs an error with its causes, and none of what their other fields hold", () => {
+  const cause = Object.assign(new Error("429"), { requestBodyValues: "a secret" });
+  const logged = errorForLog(new Error("no recap", { cause }));
+  expect(logged).toMatch(/^Error: no recap\n +at .*\nCaused by: Error: 429\n +at /s);
+  expect(logged).not.toContain("a secret");
+  expect(errorForLog("a string")).toBe("a string");
+});
+
+it("logs no parameter, whatever is in it", () => {
+  const secret = "one\n    at two\nparams: three";
+  const cause = Object.assign(new Error("disk full"), { code: "53100", severity: "ERROR" });
+  const logged = errorForLog(new DrizzleQueryError("select $1", [secret], cause));
+  expect(logged).toMatch(
+    /^Database error: disk full \(53100\)\nFailed query: select \$1\nError\n +at .*\nError\n +at /s,
+  );
+  expect(logged).not.toMatch(/two|three/);
+});
+
+it("finds nothing to say in what a job kept when there is nothing", () => {
+  for (const kept of [null, undefined, "text", {}, { value: 1 }]) {
+    expect(describeKeptError(kept)).toBeNull();
+  }
+  expect(describeKeptError({ message: "ffmpeg failed" })).toBe("ffmpeg failed");
+});
+
+it("takes the parameters out of an error stored earlier, also a cut one", () => {
+  expect(withoutParams("Failed query: select $1\nparams: a secret\nparams: b")).toBe(
+    "Failed query: select $1",
+  );
+  expect(withoutParams("The model said\nparams: 7")).toBe("The model said\nparams: 7");
 });

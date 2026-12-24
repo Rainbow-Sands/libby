@@ -12,6 +12,7 @@ import {
 import path from "node:path";
 import { getVoiceConnection } from "@discordjs/voice";
 import {
+  errorForLog,
   failProcessingRun,
   getProcessingRun,
   removeEmptyRecording,
@@ -217,7 +218,10 @@ export function closeFailedStart(start: FailedStart): void {
           runId,
           `Session never started, and could not be closed: ${storedErrorMessage(error)}`,
         );
-        console.error(`[start] gave up on closing session ${sessionId} and marked it failed`);
+        console.error(
+          `[start] gave up on closing session ${sessionId} and marked it failed:`,
+          errorForLog(error),
+        );
       } catch {
         console.error(`[start] could not close session ${sessionId} yet, trying later:`, error);
         return { outcome: "unlisted" };

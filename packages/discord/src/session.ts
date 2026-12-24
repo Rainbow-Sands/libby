@@ -6,6 +6,7 @@ import {
 } from "discord.js";
 import { type AudioReceiveStream, EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
 import {
+  errorForLog,
   failProcessingRun,
   getProcessingRun,
   isDatabaseUnreachable,
@@ -766,7 +767,8 @@ export function attachRecordingSession(
       await failProcessingRun(runId, `Session could not be closed: ${storedErrorMessage(cause)}`);
       console.error(
         `[session] gave up on closing ${guildId}:${sessionId} and marked it failed; ` +
-          `any clips not yet saved remain in ${sessionDir}`,
+          `any clips not yet saved remain in ${sessionDir}:`,
+        errorForLog(cause),
       );
       removeUnfinishedShutdown(guildId, finishEnding);
       reportStop("failed");

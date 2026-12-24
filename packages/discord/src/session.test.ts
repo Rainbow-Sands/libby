@@ -2679,6 +2679,11 @@ describe("a session that can't be closed for an error of its own", () => {
       RUN,
       "Session could not be closed: Database error: no such run (23503)",
     );
+    const gaveUp = vi
+      .mocked(console.error)
+      .mock.calls.find(([line]) => String(line).includes("gave up on closing"))!;
+    expect(gaveUp[1]).toMatch(/^Database error: no such run \(23503\)\n.*\n +at /s);
+    expect(gaveUp.join()).not.toContain("a secret");
   });
 
   it("is marked failed after three passes, so /start works again", async () => {

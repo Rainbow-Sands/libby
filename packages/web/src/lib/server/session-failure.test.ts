@@ -802,6 +802,14 @@ describe("describeSessionFailure", () => {
     }
   });
 
+  it("leaves an AI service its own words about a database", () => {
+    const said = "AI_APICallError: Database error: x, 429 Too Many Requests";
+    const plain = describeSessionFailure("AI_APICallError: 429 Too Many Requests");
+    expect(plain.reason).not.toBe(describeSessionFailure(null).reason);
+    expect(describeSessionFailure(said)).toEqual(plain);
+    expect(describeSessionFailure(`Processing exhausted its retry limit: ${said}`)).toEqual(plain);
+  });
+
   it("explains an exhausted retry limit with no recorded cause", () => {
     expect(describeSessionFailure("Processing exhausted its retry limit").reason).toBe(
       "Libby ran into errors and gave up after several tries.",

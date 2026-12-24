@@ -812,7 +812,13 @@ export {
   isFromDatabase,
   isQueryCanceled,
 } from "./connection-errors.ts";
-export { DATABASE_ERROR, describeDatabaseError, storedErrorMessage } from "./stored-error.ts";
+export {
+  DATABASE_ERROR,
+  describeDatabaseError,
+  describeKeptError,
+  errorForLog,
+  storedErrorMessage,
+} from "./stored-error.ts";
 export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";
 export { type KeptResults } from "./silent-transcript.ts";
 export { pingDatabase, putBackLapsedJob, renewJobClaims } from "./database-outage.ts";

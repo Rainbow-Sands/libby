@@ -573,6 +573,10 @@ describe("closing a failed start", () => {
       "Session never started, and could not be closed: Database error: bad row (23503)",
     ]);
     expect(getUnfinishedShutdowns()).toEqual([]);
+    const gaveUp = vi.mocked(console.error).mock.calls.at(-1)!;
+    expect(gaveUp[0]).toContain("gave up on closing session 1");
+    expect(gaveUp[1]).toMatch(/^Database error: bad row \(23503\)\n.*\n +at /s);
+    expect(gaveUp.join()).not.toContain("a secret");
   });
 
   it("keeps whatever else is in the session's directory", async () => {
