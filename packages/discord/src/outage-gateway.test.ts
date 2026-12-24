@@ -892,6 +892,20 @@ describe("the gateway and the database gone together, voice back first", () => {
       expect(database.status).toBe("transcribing");
     });
 
+    it("records at once all the same with one of the campaign's members there", async () => {
+      await hearMallory();
+      await stored(2);
+      const file = path.join(sessionDir, NOTE);
+      await rm(file);
+      await mkdir(file);
+      await restartWith(ALICE, MALLORY);
+      expect(gateway.joins).toContain(VOICE);
+      setVoice(VoiceConnectionStatus.Ready);
+      await say(ALICE);
+      await stored(3);
+      await rm(file, { recursive: true });
+    });
+
     it("ends the session after six hours of that", async () => {
       await hearMallory();
       await stored(2);

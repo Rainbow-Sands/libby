@@ -279,7 +279,7 @@ export interface SidecarSpeakers {
 export async function listSidecarSpeakers(
   sessionDir: string,
   own: ReadonlySet<string> = new Set(),
-  strangers: ReadonlyMap<string, string> = new Map(),
+  strangers: { has: (segmentId: string) => boolean } = new Set(),
 ): Promise<SidecarSpeakers> {
   const userIds = new Set<string>();
   let last = 0;

@@ -21,10 +21,25 @@ export function trackStrangerClips(
   sessionDir: string,
   knows: (userId: string) => boolean,
 ): StrangerClips {
-  let clips = readOrEmpty(sessionDir);
+  let clips = new Map<string, string>();
+  // Until the note of the process before could be read, it isn't replaced: who is
+  // in it would count as one of the session's people.
+  let read = false;
+  const readNote = () => {
+    if (read) return true;
+    try {
+      clips = new Map([...readStrangerClips(sessionDir), ...clips]);
+      read = true;
+    } catch (error) {
+      console.error(`[session] could not read the strangers' clips of ${sessionDir}:`, error);
+    }
+    return read;
+  };
+  readNote();
   // Whether the note on disk says something else.
   let changed = false;
   const update = () => {
+    if (!readNote()) return;
     const strangers = new Map([...clips].filter(([, userId]) => !knows(userId)));
     changed ||= strangers.size !== clips.size;
     clips = strangers;
@@ -47,15 +62,6 @@ export function trackStrangerClips(
     },
     update,
   };
-}
-
-function readOrEmpty(sessionDir: string): Map<string, string> {
-  try {
-    return readStrangerClips(sessionDir);
-  } catch (error) {
-    console.error(`[session] could not read the note of strangers' clips in ${sessionDir}:`, error);
-    return new Map();
-  }
 }
 
 // Throws when the disk fails to say, which may pass. A damaged note counts as none:

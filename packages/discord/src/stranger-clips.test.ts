@@ -49,6 +49,22 @@ it("tries again when the disk refused the note", async () => {
   expect(readStrangerClips(dir).get("m")).toBe("mallory");
 });
 
+it("leaves a note that can't be read as it is, and goes on with it later", async () => {
+  const file = path.join(dir, "stranger-clips.json");
+  await mkdir(file);
+  const clips = track();
+  clips.add("b", "bob");
+  expect(console.error).toHaveBeenCalled();
+  expect(await readdir(dir)).toEqual(["stranger-clips.json"]);
+  await rm(file, { recursive: true });
+  await writeFile(file, JSON.stringify({ m: "mallory" }));
+  clips.update();
+  expect([...readStrangerClips(dir)]).toEqual([
+    ["m", "mallory"],
+    ["b", "bob"],
+  ]);
+});
+
 it.each(["", "{", "null", "[1]", '{"m":1}'])("takes a damaged note for none: %s", async (text) => {
   await writeFile(path.join(dir, "stranger-clips.json"), text);
   expect(readStrangerClips(dir).size).toBe(0);

@@ -19,6 +19,9 @@ export interface EarlierPeople {
   // False when a clip on disk doesn't say yet whose it is, or the disk is
   // missing, so someone may be missing.
   complete: boolean;
+  // Why the note of strangers' clips couldn't be read: then nobody counts for
+  // having a clip.
+  noteError?: unknown;
   // In ms since 1970, 0 without a clip.
   lastClipAt: number;
 }
@@ -27,20 +30,28 @@ export interface EarlierPeople {
 // in Postgres or only on disk so far, and the campaign's members. `own` are the
 // clips this process began, which may be a stranger's. Their times can't tell, as
 // the clock may have been set since. Nor does someone count whose clips the last
-// process began without knowing who they were (`strangers`). Throws when the disk
-// fails to say which those are.
+// process began without knowing who they were (stranger-clips.ts).
 export async function listEarlierPeople(
   sessionId: string,
   sessionDir: string,
   own: ReadonlySet<string> = new Set(),
-  strangers: ReadonlyMap<string, string> = readStrangerClips(sessionDir),
 ): Promise<EarlierPeople> {
+  let strangers: { has: (segmentId: string) => boolean };
+  let noteError: unknown = null;
+  try {
+    strangers = readStrangerClips(sessionDir);
+  } catch (error) {
+    console.error(`[session] could not read whose clips in ${sessionDir} are a stranger's:`, error);
+    strangers = { has: () => true };
+    noteError = error;
+  }
   // The files first: a clip registered meanwhile is then in the database.
   const unregistered = await listSidecarSpeakers(sessionDir, own, strangers);
   const { userIds, lastClipAt, recordingsDisk } = await getSessionPeople(sessionId, own, strangers);
   return {
     people: new Set([...userIds, ...unregistered.userIds]),
-    complete: unregistered.complete && !lacksDisk(sessionDir, recordingsDisk),
+    ...(noteError !== null && { noteError }),
+    complete: noteError === null && unregistered.complete && !lacksDisk(sessionDir, recordingsDisk),
     lastClipAt: Math.max(lastClipAt?.getTime() ?? 0, unregistered.lastClipAt?.getTime() ?? 0),
   };
 }

@@ -193,10 +193,11 @@ export const fakeDb = {
   waitsForMissingClips: () => answer(false),
   settleFailureNotice: () => answer(undefined),
   settleNoSpeechNotice: () => answer(undefined),
-  // Whoever has a clip, and no campaign members.
+  // Whoever has a clip, and the campaign's members.
   getSessionPeople: (_id: string, own = new Set<string>(), strangers = new Map()) =>
     answer({
       userIds: [
+        ...database.members,
         ...new Set(
           [...database.rows.values()]
             .filter((row) => !own.has(row.segmentId) && !strangers.has(row.segmentId))

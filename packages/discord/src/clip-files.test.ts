@@ -970,6 +970,15 @@ describe("listSidecarSpeakers", () => {
       complete: true,
     });
   });
+
+  it("counts a stranger's clip only for when the last one was", async () => {
+    await writeUnregisteredClip("theirs");
+    expect(await listSidecarSpeakers(sessionDir, new Set(), new Set(["theirs"]))).toEqual({
+      userIds: new Set(),
+      lastClipAt: new Date("2026-01-01T00:00:05.000Z"),
+      complete: true,
+    });
+  });
 });
 
 describe("clips noted as being removed", () => {

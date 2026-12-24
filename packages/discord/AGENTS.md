@@ -442,8 +442,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   while one of those can't be read, no clip is removed, and it is asked again
   every 30 seconds, also while recording). Someone who only has clips from before
   Libby could check who they were isn't one of them: `stranger-clips.json`
-  (`stranger-clips.ts`) names those clips until the check has passed, and recovery
-  waits while the disk can't read it. The message after a restart names the campaign, and is
+  (`stranger-clips.ts`) names those clips until the check has passed, and while the
+  disk can't read it nobody counts for having a clip: with only such people there recovery
+  waits. The message after a restart names the campaign, and is
   posted once in a crash loop: a file beside the clips (`restart-note.ts`)
   remembers it until the bot has stayed up for 5 minutes, or has said that nothing
   is being recorded. It is still repeated
