@@ -1583,7 +1583,10 @@ describe("splitTrackOne", () => {
     // Its job ends here: the one that was queued behind the others goes on.
     tracks.splitTrack.mockRejectedValueOnce(broke("too slow"));
     await splitTrackOne("job-1", job, undefined, 1);
-    expect(db.requeueTrackOverTime).toHaveBeenCalledExactlyOnceWith(job, "job-1");
+    expect(db.requeueTrackOverTime).toHaveBeenCalledExactlyOnceWith(job, {
+      id: "job-1",
+      retryCount: 1,
+    });
     // It spent an attempt, so a run held for the storage stops saying so.
     expect(db.endStorageHold).toHaveBeenLastCalledWith(job.runId);
 

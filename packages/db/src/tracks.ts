@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { and, count, eq, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { STORAGE_WAIT_REASON } from "./domain.ts";
-import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
+import {
+  JOB_QUEUES,
+  endJobAttempt,
+  enqueueJob,
+  enqueueJobs,
+  startJobQueue,
+  type SplitTrackJob,
+} from "./jobs.ts";
 import { waitingTrackSplitJobId } from "./processing-state.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
@@ -248,7 +255,11 @@ export async function waitTrackSplit(
 // people's tracks would wait hours for the second run too. False when it had run
 // into the limit before in the same run, or no longer waits. The job's own count
 // of attempts can't tell, since a crash or a worker that went away spends them too.
-export async function requeueTrackOverTime(job: SplitTrackJob, jobId: string): Promise<boolean> {
+// The attempt ends along with it, so the track always has exactly one job.
+export async function requeueTrackOverTime(
+  job: SplitTrackJob,
+  attempt: { id: string; retryCount: number },
+): Promise<boolean> {
   await startJobQueue();
   return db.transaction(async (tx) => {
     await lockRun(tx, job.runId);
@@ -267,12 +278,14 @@ export async function requeueTrackOverTime(job: SplitTrackJob, jobId: string): P
       )
       .returning({ segmentId: sessionSegments.segmentId });
     if (first.length === 0) return false;
-    await enqueueJob(
-      tx,
-      JOB_QUEUES.splitTrack,
-      { sessionId, runId, segmentId },
-      waitingTrackSplitJobId(jobId),
-    );
+    if (await endJobAttempt(tx, JOB_QUEUES.splitTrack, attempt)) {
+      await enqueueJob(
+        tx,
+        JOB_QUEUES.splitTrack,
+        { sessionId, runId, segmentId },
+        waitingTrackSplitJobId(attempt.id),
+      );
+    }
     return true;
   });
 }

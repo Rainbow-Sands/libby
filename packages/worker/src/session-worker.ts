@@ -1309,7 +1309,9 @@ export async function splitTrackOne(
     const suspect = signal?.aborted ? null : fileSuspect(failure);
     const lastAttempt = retryCount >= SPLIT_TRACK_RETRIES;
     const requeued =
-      suspect === "too slow" && !lastAttempt && (await requeueTrackOverTime(job, jobId));
+      suspect === "too slow" &&
+      !lastAttempt &&
+      (await requeueTrackOverTime(job, { id: jobId, retryCount }));
     if (!requeued && (suspect === "too slow" || (suspect && lastAttempt))) {
       const how = lastAttempt ? "breaks ffmpeg every time" : "ran into the time limit twice";
       console.error(`[tracks] session ${job.sessionId} track ${job.segmentId} ${how}:`, failure);
