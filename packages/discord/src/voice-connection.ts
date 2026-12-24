@@ -47,6 +47,10 @@ interface BotPresence {
   // the recording before. Decided within OWN_LEAVE_MS.
   unsureLeft: boolean;
   onUnsureLeft: (() => void) | null;
+  // Discord has the bot in a channel after all.
+  isThere: () => void;
+  onThere: (() => void) | null;
+  gatewayUp: () => boolean;
   // It asked to join, and Discord hasn't put it in a channel since.
   asked: boolean;
 }
@@ -92,6 +96,7 @@ export function joinRecordingVoiceChannel(
   // The gateway session the bot is on now, or null if it isn't known.
   currentGatewaySession: () => string | null = () => null,
 ): RecordingVoiceConnection {
+  let unsureTimer: ReturnType<typeof setTimeout> | undefined;
   const presence: BotPresence = {
     joined: false,
     removed: false,
@@ -108,6 +113,14 @@ export function joinRecordingVoiceChannel(
     onSessionExpired: null,
     unsureLeft: false,
     onUnsureLeft: null,
+    isThere: () => {
+      if (!presence.unsureLeft) return;
+      clearTimeout(unsureTimer);
+      presence.unsureLeft = false;
+      presence.onThere?.();
+    },
+    onThere: null,
+    gatewayUp: () => true,
     asked: false,
   };
   let libraryJoinedAt: number | null = null;
@@ -128,20 +141,23 @@ export function joinRecordingVoiceChannel(
     ownLeaves.delete(options.guildId);
     return requests < 2 && since !== undefined && performance.now() - since < OWN_LEAVE_MS;
   };
-  let unsureTimer: ReturnType<typeof setTimeout> | undefined;
   const remove = () => {
     presence.unsureLeft = false;
     presence.removed = true;
     presence.onRemoved?.();
   };
+  const waitForAnswer = () => {
+    unsureTimer = setTimeout(() => {
+      // Without the gateway no answer can come.
+      if (presence.gatewayUp()) remove();
+      else waitForAnswer();
+    }, OWN_LEAVE_MS);
+  };
   const onVoiceState = (state: { channel_id: string | null; session_id: string }) => {
     if (state.channel_id) {
       presence.joined = true;
       presence.asked = false;
-      if (presence.unsureLeft) {
-        clearTimeout(unsureTimer);
-        presence.unsureLeft = false;
-      }
+      presence.isThere();
       // Muting or moving the bot leaves the place the old one.
       if (presence.voiceSession === state.session_id) return;
       presence.voiceSession = state.session_id;
@@ -164,10 +180,12 @@ export function joinRecordingVoiceChannel(
       return;
     }
     if (mayBeOwn) {
-      // Then the answer to its request to join follows. A removal gets none.
+      // Then the answer to its request to join should follow, and a removal gets none.
+      // Discord promises no order. In another one this counts as a removal, and
+      // the recording ends.
       presence.unsureLeft = true;
       presence.onUnsureLeft?.();
-      unsureTimer = setTimeout(remove, OWN_LEAVE_MS);
+      waitForAnswer();
       return;
     }
     remove();
@@ -903,10 +921,13 @@ export function superviseVoiceConnection(
       dropOut();
       return;
     }
+    const wasUnsure = presence?.unsureLeft === true;
+    presence?.isThere();
     // Only a voice connection to the same channel that never dropped leaves
     // nothing to check or to say. One that dropped with the gateway and came
     // back before it did not know yet that something may have been missed.
     const dropped =
+      wasUnsure ||
       outageSince !== null ||
       (backAt !== null && backAt >= (lostAt ?? now) - NEW_GATEWAY_SESSION_LEAD_MS);
     const moved = channelId !== connection.joinConfig.channelId;
@@ -926,6 +947,8 @@ export function superviseVoiceConnection(
   const onUnsureLeft = () => {
     if (!stopped) onUnconfirmed();
   };
+  // That it records again may have had to wait for this.
+  const onThere = () => void sayBack();
   const notReadyStatuses = [
     VoiceConnectionStatus.Disconnected,
     VoiceConnectionStatus.Signalling,
@@ -942,6 +965,7 @@ export function superviseVoiceConnection(
       presence.onRemoved = null;
       presence.onSessionExpired = null;
       presence.onUnsureLeft = null;
+      presence.onThere = null;
     }
     if (supervisors.get(connection) === stop) supervisors.delete(connection);
   }
@@ -951,6 +975,8 @@ export function superviseVoiceConnection(
     presence.onRemoved = onRemoved;
     presence.onSessionExpired = dropOut;
     presence.onUnsureLeft = onUnsureLeft;
+    presence.onThere = onThere;
+    presence.gatewayUp = gatewayUp;
   }
   for (const status of notReadyStatuses) connection.on(status, onNotReady);
   connection.on(VoiceConnectionStatus.Ready, onReady);

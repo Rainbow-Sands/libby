@@ -116,6 +116,9 @@ const UNSEEN_FOR_MS = 5_000;
 const LOOK_MS = 250;
 // How long her voice connection may take to change with the channel.
 const CHANGE_VOICE_MS = 60_000;
+// If it changed this shortly before Discord said that she moved, that was for the
+// new channel: the two come from Discord separately.
+const CHANGED_JUST_BEFORE_MS = 1_000;
 // How long Discord may take to move her to another channel.
 const MOVE_MS = 10_000;
 // Someone who never stops for that long gets a new clip at their first short
@@ -1009,7 +1012,9 @@ export function attachRecordingSession(
     // heartbeat saves it. Not one itself: she may not be back in voice yet.
     onMoved: (movedTo) => {
       wantedChannel = null;
-      moved = { networking: networking(), at: momentAgo() };
+      const changed = voiceChangedAt && msSince(voiceChangedAt) <= CHANGED_JUST_BEFORE_MS;
+      voiceChangedAt = null;
+      moved = changed ? null : { networking: networking(), at: momentAgo() };
       // They were heard in the channel she left.
       if (heardBack) beginWait();
       // Those who stay behind aren't with her any more.
@@ -1061,16 +1066,21 @@ export function attachRecordingSession(
   // the cache is recorded, since we can't tell.
   const isBot = (userId: string) => voiceChannel.guild.members.cache.get(userId)?.user.bot === true;
 
-  // When Libby is moved, Discord says so before her voice connection changes,
+  // When Libby is moved, Discord usually says so before her voice connection changes,
   // which until then still carries what is said in the channel she left.
   let moved: { networking: unknown; at: Moment } | null = null;
   // Not its status: a connection that mends itself is still to the old channel.
   const networking = (): unknown => Reflect.get(connection.state, "networking");
+  let voiceChangedAt: Moment | null = null;
+  connection.on("stateChange", (before, after) => {
+    const now: unknown = Reflect.get(after, "networking");
+    if (now && now !== Reflect.get(before, "networking")) voiceChangedAt = momentAgo();
+  });
   const hearsOldChannel = (): boolean => {
     if (!moved) return false;
-    // Should it never change, Discord's word on who is where is enough later.
+    // Should it never change, she goes by what Discord says of who is where.
     const waited = msSince(moved.at) >= CHANGE_VOICE_MS;
-    if (networking() !== moved.networking || (waited && isGatewayUp(ownGuild()))) moved = null;
+    if (networking() !== moved.networking || waited) moved = null;
     return moved !== null;
   };
   const ownGuild = () => client.guilds.cache.get(guildId);

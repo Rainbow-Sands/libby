@@ -75,6 +75,8 @@ export class FakeVoiceConnection {
   readonly receiver = new FakeVoiceReceiver();
   state: { status: VoiceConnectionStatus } = { status: VoiceConnectionStatus.Ready };
   destroyCount = 0;
+  // Its state changes in no test that listens for that.
+  on(): void {}
   onDestroy: () => void = () => {};
 
   destroy(): void {

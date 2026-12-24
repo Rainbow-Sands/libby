@@ -1149,6 +1149,32 @@ describe("Libby changing voice channels", () => {
     gateway.down = false;
   });
 
+  it("records whoever follows her unseen when her voice connection changed first", async () => {
+    followTimers(10_000);
+    await goTo(CAROL, OTHER_VOICE);
+    changeVoice();
+    await goTo(BOT, OTHER_VOICE);
+    await loseGateway();
+    await say(ALICE);
+    await stored(1);
+    expect(heard()).toEqual([ALICE]);
+    gateway.down = false;
+  });
+
+  it("leaves nobody out for good when her voice connection never changes, nor the gateway comes back", async () => {
+    followTimers(10_000);
+    await goTo(CAROL, OTHER_VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    await loseGateway();
+    await say(ALICE);
+    expect(heard()).toEqual([]);
+    followTimers(70_000);
+    await say(ALICE);
+    await stored(1);
+    expect(heard()).toEqual([ALICE]);
+    gateway.down = false;
+  });
+
   it("leaves nobody out for good when her voice connection never changes", async () => {
     await goTo(ALICE, OTHER_VOICE);
     await goTo(BOT, OTHER_VOICE);
@@ -1743,6 +1769,26 @@ describe("a voice channel that the session's people have left", () => {
         await until(removed);
         // Not asked to come back meanwhile: that would hide a removal.
         expect(gateway.joins).not.toContain(VOICE);
+      });
+
+      it("goes on after another leave, once Discord answered", async () => {
+        await takeOver();
+        await answer(VOICE);
+        await answer(null);
+        await answer(null);
+        await answer(VOICE);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(live().campaignId).toBe(OTHER_CAMPAIGN);
+      });
+
+      it("takes a leave that comes later than her own for a removal", async () => {
+        followTimers();
+        await takeOver();
+        followTimers(5_000);
+        await answer(VOICE);
+        await answer(null);
+        expect(getActiveSession(GUILD)).toBeNull();
+        await until(removed);
       });
 
       it("takes it for a removal when the new recording has asked twice", async () => {
