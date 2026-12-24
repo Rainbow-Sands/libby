@@ -3,7 +3,7 @@
 // of unsaved-clips.ts, around a local gateway and a small database. The voice
 // server is not real: a test says when the voice connection is up.
 import { EventEmitter } from "node:events";
-import { existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { getVoiceConnection, VoiceConnectionStatus } from "@discordjs/voice";
 import type { Client, VoiceBasedChannel } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SharedMoment } from "./time-passed.ts";
 import {
   database,
   fakeDb,
@@ -106,6 +107,7 @@ const { attachRecordingSession } = await import("./session.ts");
 const { busyClips } = await import("./clip-files.ts");
 const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
+const { readStrangerNote } = await import("./stranger-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { listEarlierPeople } = await import("./session-people.ts");
 const { unsureMessage } = await import("./recovery-notice.ts");
@@ -141,6 +143,12 @@ const realNow = performance.now.bind(performance);
 function followTimers(ms = 0) {
   const offset = performance.now() - Date.now() + ms;
   vi.spyOn(performance, "now").mockImplementation(() => Date.now() + offset);
+}
+
+// The counters that go on whatever the clock says, `ms` further.
+function countersOn(ms: number) {
+  const now = process.hrtime.bigint() + BigInt(ms) * 1_000_000n;
+  vi.spyOn(process.hrtime, "bigint").mockReturnValue(now);
 }
 
 // The bot's clock runs ten times as fast as the sockets and the disk, which are
@@ -844,6 +852,107 @@ describe("the gateway and the database gone together, voice back first", () => {
       expect(getActiveSession(GUILD)).toBeNull();
       expect(database.status).toBe("transcribing");
       expect(await clearedAway()).toBe(true);
+      // As without a restart.
+      expect(spoken("ready")).toEqual([ALICE]);
+      expect(database.queued.slice(databaseDown ? 0 : 2)).not.toContain(MALLORY);
+    });
+
+    async function endsWithout(...there: string[]) {
+      const { retries } = await restartWith(...there);
+      await finish(retries);
+      expect(gateway.joins).not.toContain(VOICE);
+      expect(database.status).toBe("transcribing");
+    }
+
+    it("keeps the clips when somebody of the session talked after them", async () => {
+      await hearMallory();
+      await say(ALICE);
+      await stored(3);
+      await endsWithout(MALLORY);
+      expect(spoken("ready")).toEqual([ALICE, MALLORY, ALICE]);
+    });
+
+    it.each([
+      [
+        "was gone for more than two minutes",
+        (at: SharedMoment) => ({ ...at, awake: at.awake - 121_000 }),
+      ],
+      ["ran before the computer started again", (at: SharedMoment) => ({ ...at, boot: "another" })],
+    ])("keeps the clips when the process %s", async (_how, change) => {
+      await hearMallory();
+      await stored(2);
+      const suspend = getActiveSession(GUILD)!.suspend;
+      getActiveSession(GUILD)!.suspend = async () => {
+        await suspend();
+        const file = path.join(sessionDir, NOTE);
+        const note = JSON.parse(await readFile(file, "utf8"));
+        await writeFile(file, JSON.stringify({ ...note, seenAt: change(note.seenAt) }));
+      };
+      await endsWithout(MALLORY);
+      expect(spoken("ready")).toEqual([ALICE, MALLORY]);
+    });
+
+    it("removes the clips when it ended less than two minutes ago, however long ago they began", async () => {
+      await hearMallory();
+      await stored(2);
+      countersOn(100_000);
+      await finish(getActiveSession(GUILD)!.suspend(), 1_000);
+      countersOn(100_000);
+      await endsWithout(MALLORY);
+      expect(spoken("ready")).toEqual([ALICE]);
+    });
+
+    it("says every minute that it is still there", async () => {
+      await hearMallory();
+      await stored(2);
+      const before = readStrangerNote(sessionDir).seenAt!.awake;
+      countersOn(100_000);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readStrangerNote(sessionDir).seenAt!.awake).toBeGreaterThanOrEqual(before + 100_000);
+    });
+
+    it("notes the clips that began before the loss of the gateway was noticed", async () => {
+      await say(MALLORY);
+      expect(readStrangerNote(sessionDir).removable).toEqual([]);
+      gateway.down = true;
+      gateway.drop(false);
+      await until(() => !isGatewayUp(client.guilds.cache.get(GUILD)));
+      const { strangers, removable } = readStrangerNote(sessionDir);
+      expect(removable).toEqual([...strangers.keys()]);
+      expect(removable).toHaveLength(1);
+    });
+
+    it("leaves the clips alone once the next process is back in voice", async () => {
+      await hearMallory();
+      await stored(2);
+      expect(readStrangerNote(sessionDir).removable).toHaveLength(1);
+      await restartWith();
+      expect(gateway.joins).toContain(VOICE);
+      expect(readStrangerNote(sessionDir)).toMatchObject({ strangers: { size: 1 }, removable: [] });
+    });
+
+    it("goes back to a guest who was there without a word, and keeps the clips", async () => {
+      gateway.move(CAROL, VOICE);
+      await until(() => isInVoice(CAROL));
+      await hearMallory();
+      await stored(2);
+      // Not Mallory, though recorded.
+      expect(readStrangerNote(sessionDir).guests).toEqual([CAROL]);
+      await restartWith(CAROL, MALLORY);
+      expect(gateway.joins).toContain(VOICE);
+      expect(spoken("ready")).toEqual([ALICE, MALLORY]);
+    });
+
+    it("doesn't go back to someone who was taken out of the campaign", async () => {
+      const session = getActiveSession(GUILD)!;
+      database.members = [ALICE, CAROL];
+      await finish(session.control.refresh());
+      gateway.move(CAROL, VOICE);
+      await until(() => isInVoice(CAROL));
+      database.members = [ALICE];
+      await finish(session.control.refresh());
+      expect(readStrangerNote(sessionDir).guests).toEqual([]);
+      await endsWithout(CAROL);
     });
 
     it("goes back to the session's people, and then everyone there is one of them", async () => {
@@ -853,7 +962,8 @@ describe("the gateway and the database gone together, voice back first", () => {
       await restartWith(ALICE, MALLORY);
       expect(gateway.joins).toContain(VOICE);
       setVoice(VoiceConnectionStatus.Ready);
-      await until(() => !existsSync(path.join(sessionDir, NOTE)));
+      await until(() => readStrangerNote(sessionDir).strangers.size === 0);
+      expect(readStrangerNote(sessionDir).guests).toEqual([MALLORY]);
       expect(database.status).toBe("recording");
     });
 
@@ -873,7 +983,8 @@ describe("the gateway and the database gone together, voice back first", () => {
       gateway.down = false;
       await until(() => isInVoice(MALLORY) && isGatewayUp(client.guilds.cache.get(GUILD)));
       if (!resumable) await vi.advanceTimersByTimeAsync(125_000);
-      await until(() => !existsSync(path.join(sessionDir, NOTE)));
+      await until(() => readStrangerNote(sessionDir).strangers.size === 0);
+      expect(readStrangerNote(sessionDir).guests).toEqual([MALLORY]);
       expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
     });
 

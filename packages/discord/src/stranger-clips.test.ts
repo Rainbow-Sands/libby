@@ -2,15 +2,23 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { readStrangerClips, trackStrangerClips } from "./stranger-clips.ts";
+import { clipsToRemove, readStrangerNote, trackStrangerClips } from "./stranger-clips.ts";
 
 let dir: string;
 const known = new Set<string>();
-const track = () => trackStrangerClips(dir, (id) => known.has(id));
+let guests: string[] = [];
+let removable: string[] = [];
+const track = () =>
+  trackStrangerClips(dir, {
+    knows: (id) => known.has(id),
+    guests: () => guests,
+    removable: () => removable,
+  });
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "strangers-"));
   known.clear();
+  guests = removable = [];
   known.add("alice");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -27,13 +35,13 @@ it("notes only the clips of people nobody knows, until they are part of the sess
   // Of the next process, which goes on with them.
   const next = track();
   next.add("b", "bob");
-  expect([...readStrangerClips(dir)]).toEqual([
+  expect([...readStrangerNote(dir).strangers]).toEqual([
     ["m", "mallory"],
     ["b", "bob"],
   ]);
   known.add("mallory");
   next.update();
-  expect([...readStrangerClips(dir)]).toEqual([["b", "bob"]]);
+  expect([...readStrangerNote(dir).strangers]).toEqual([["b", "bob"]]);
   known.add("bob");
   next.update();
   expect(await readdir(dir)).toEqual([]);
@@ -46,7 +54,7 @@ it("tries again when the disk refused the note", async () => {
   expect(console.error).toHaveBeenCalledOnce();
   await mkdir(dir);
   clips.update();
-  expect(readStrangerClips(dir).get("m")).toBe("mallory");
+  expect(readStrangerNote(dir).strangers.get("m")).toBe("mallory");
 });
 
 it("leaves a note that can't be read as it is, and goes on with it later", async () => {
@@ -59,7 +67,7 @@ it("leaves a note that can't be read as it is, and goes on with it later", async
   await rm(file, { recursive: true });
   await writeFile(file, JSON.stringify({ m: "mallory" }));
   clips.update();
-  expect([...readStrangerClips(dir)]).toEqual([
+  expect([...readStrangerNote(dir).strangers]).toEqual([
     ["m", "mallory"],
     ["b", "bob"],
   ]);
@@ -67,6 +75,56 @@ it("leaves a note that can't be read as it is, and goes on with it later", async
 
 it.each(["", "{", "null", "[1]", '{"m":1}'])("takes a damaged note for none: %s", async (text) => {
   await writeFile(path.join(dir, "stranger-clips.json"), text);
-  expect(readStrangerClips(dir).size).toBe(0);
+  expect(readStrangerNote(dir).strangers.size).toBe(0);
   expect(console.error).toHaveBeenCalledOnce();
+});
+
+it("reads the note as it was written before it said more", async () => {
+  await writeFile(path.join(dir, "stranger-clips.json"), '{"m":"mallory"}');
+  expect(readStrangerNote(dir)).toEqual({
+    strangers: new Map([["m", "mallory"]]),
+    guests: [],
+    removable: [],
+    seenAt: null,
+  });
+});
+
+it("says which clips go, unless the process was gone for long or their speaker belongs", () => {
+  const clips = track();
+  removable = ["m"];
+  clips.add("m", "mallory");
+  clips.add("b", "bob");
+  const note = readStrangerNote(dir);
+  const now = note.seenAt!;
+  expect(clipsToRemove(note, known)).toEqual(["m"]);
+  expect(clipsToRemove(note, new Set(["mallory"]))).toEqual([]);
+  const seen = (ms: Partial<typeof now>) =>
+    clipsToRemove({ ...note, seenAt: { ...now, ...ms } }, known);
+  // Either counter may stand still or begin anew.
+  expect(seen({ awake: now.awake - 121_000 })).toEqual([]);
+  expect(seen({ up: now.up - 121_000 })).toEqual([]);
+  expect(seen({ up: now.up + 60_000 })).toEqual([]);
+  expect(seen({ boot: "another" })).toEqual([]);
+  expect(clipsToRemove({ ...note, seenAt: null }, known)).toEqual([]);
+  expect(seen({ awake: now.awake - 100_000 })).toEqual(["m"]);
+});
+
+it("says when the process was last there, for as long as clips may go", () => {
+  const clips = track();
+  const passed = vi.spyOn(process.hrtime, "bigint");
+  passed.mockReturnValue(1_000_000_000n);
+  removable = ["m"];
+  clips.add("m", "mallory");
+  passed.mockReturnValue(61_000_000_000n);
+  clips.update();
+  expect(readStrangerNote(dir).seenAt!.awake).toBe(1_000);
+  clips.stillHere();
+  expect(readStrangerNote(dir).seenAt!.awake).toBe(61_000);
+  // The next process has looked who is there, or will.
+  removable = [];
+  track().update();
+  expect(readStrangerNote(dir)).toMatchObject({
+    removable: [],
+    strangers: new Map([["m", "mallory"]]),
+  });
 });

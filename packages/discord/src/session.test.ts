@@ -257,6 +257,7 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
 
 const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS, SPLIT_RETRY_MS } =
   await import("./session.ts");
+const { readStrangerNote } = await import("./stranger-clips.ts");
 const {
   getActiveSession,
   getEndings,
@@ -2234,6 +2235,16 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       expect(new Set(removedClips())).toEqual(new Set([refs()[0]!.segmentId]));
       expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     });
+
+    it.each([true, false])(
+      "are noted for the next process only if everyone is known: %s",
+      async (peopleComplete) => {
+        await gap(["mallory"], { people: ["alice"], peopleComplete });
+        const { strangers, removable } = readStrangerNote(sessionDir);
+        expect([...strangers.values()]).toEqual(["mallory"]);
+        expect(removable).toEqual(peopleComplete ? [refs()[0]!.segmentId] : []);
+      },
+    );
 
     it("stay if nobody had to be checked", async () => {
       const { watch } = await gap(["mallory"]);
