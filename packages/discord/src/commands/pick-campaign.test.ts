@@ -69,6 +69,17 @@ describe("pickCampaign", () => {
     },
   );
 
+  it.each(["", " ", "\u200b", "\u2060"])(
+    "doesn't take a name nobody can see for %j, only when it is picked",
+    (typed) => {
+      const unseen = linked("c-3", "\u200b");
+      expect(pickCampaign([unseen, tomb], typed)).toEqual({
+        reply: expect.stringContaining("Libby can't find that campaign in this server."),
+      });
+      expect(pickCampaign([unseen, tomb], "c-3")).toEqual({ campaign: unseen });
+    },
+  );
+
   it("takes a name whose characters are typed in another form", () => {
     const cafe = linked("c-3", "Caf\u00e9 2");
     expect(pickCampaign([cafe, tomb], "Cafe\u0301 \uff12")).toEqual({ campaign: cafe });
@@ -107,6 +118,7 @@ describe("pickCampaign", () => {
   it.each([
     ["# Doom", "- \\# Doom"],
     ["[Doom](https://example.com)", "- \\[Doom](https://example.com)"],
+    ["[a](https://a.b) [b](https://c.d)", "- \\[a](https://a.b) \\[b](https://c.d)"],
   ])("shows %j as text, not as a heading or a link", (name, line) => {
     const { reply } = pickCampaign([linked("c-3", name)], "x") as { reply: string };
     expect(reply.split("\n")[1]).toBe(line);

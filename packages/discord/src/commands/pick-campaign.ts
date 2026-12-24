@@ -15,7 +15,7 @@ function listNames(campaigns: readonly LinkedCampaign[]): string {
   const names = [...campaignNames(campaigns).values()];
   let list = "";
   for (const [index, name] of names.entries()) {
-    const line = `- ${escapeMarkdown(name, { heading: true, maskedLink: true })}\n`;
+    const line = `- ${escapeMarkdown(name, { heading: true }).replaceAll("[", "\\[")}\n`;
     if (list.length + line.length > MAX_LISTED) return `${list}and ${names.length - index} more`;
     list += line;
   }
@@ -39,8 +39,9 @@ export function pickCampaign(
 
   const picked = campaigns.find(({ id }) => id === asked);
   if (picked) return { campaign: picked };
+  // A campaign whose name nobody can see is no match for an empty text.
   const named =
-    asked === NO_CAMPAIGN_VALUE
+    asked === NO_CAMPAIGN_VALUE || !comparableName(asked)
       ? []
       : campaigns.filter(({ name }) => comparableName(name) === comparableName(asked));
   if (named.length === 1) return { campaign: named[0]! };
