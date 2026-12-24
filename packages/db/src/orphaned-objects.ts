@@ -1,6 +1,6 @@
-import { asc, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
-import { orphanedObjects } from "./schema.ts";
+import { orphanedObjects, sessionSegments, sessionSpeakers, sessions } from "./schema.ts";
 
 // A stored object whose rows were deleted, waiting to be removed from storage.
 // A type rather than an interface, so raw query results can carry it.
@@ -29,6 +29,51 @@ export async function listOrphanedObjects(limit = 1000): Promise<OrphanedObject[
     .where(lte(orphanedObjects.nextTryAt, utcNow))
     .orderBy(asc(orphanedObjects.createdAt))
     .limit(limit);
+}
+
+// Forgets objects that a session uses after all, and returns the others: a file may
+// have been stored under the same name since it was listed. Looks at clips (one that
+// was discarded uses nothing), recordings and the samples of voices. Every such key
+// names its session, which finds the rows without reading everyone's.
+export async function forgetUsedObjects(
+  objects: readonly OrphanedObject[],
+): Promise<OrphanedObject[]> {
+  if (!objects.length) return [];
+  const { kind, bucket, objectKey } = orphanedObjects;
+  const used = await db
+    .delete(orphanedObjects)
+    .where(
+      and(
+        inArray(
+          orphanedObjects.id,
+          objects.map((object) => object.id),
+        ),
+        isNull(bucket),
+        sql`case ${kind}
+          when 'audio' then exists (
+            select 1 from ${sessionSegments}
+            where ${sessionSegments.sessionId} = split_part(${objectKey}, '/', 2)
+              and ${sessionSegments.audioObjectKey} = ${objectKey}
+              and ${sessionSegments.audioStatus} <> 'discarded'
+          ) or exists (
+            select 1 from ${sessions}
+            where ${sessions.id} = split_part(${objectKey}, '/', 2)
+              and ${sessions.recordingObjectKey} = ${objectKey}
+          )
+          else exists (
+            select 1 from ${sessions}
+            join ${sessionSpeakers} on ${sessionSpeakers.sessionId} = ${sessions.id}
+            cross join jsonb_array_elements_text(${sessionSpeakers.samples}) as sample
+            where ${sessions.id} = split_part(${objectKey}, '/', 4)
+              and ${objectKey} = 'campaigns/' || ${sessions.campaignId} || '/sessions/'
+                || ${sessions.id} || '/speakers/' || sample || '.ogg'
+          )
+        end`,
+      ),
+    )
+    .returning({ id: orphanedObjects.id });
+  const ids = new Set(used.map((object) => object.id));
+  return objects.filter((object) => !ids.has(object.id));
 }
 
 // Forgets objects once storage has removed them.

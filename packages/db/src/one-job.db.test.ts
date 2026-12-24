@@ -24,7 +24,13 @@ async function room() {
   return {
     runId,
     hold: (attempt: Attempt) =>
-      waitSpeakerDetection({ sessionId, runId }, attempt, "diarization_busy", "429", 60),
+      waitSpeakerDetection(
+        { sessionId, runId, slowHolds: 2 },
+        attempt,
+        "diarization_busy",
+        "429",
+        60,
+      ),
   };
 }
 
@@ -33,7 +39,7 @@ async function recap() {
   await db.update(processingRuns).set({ status: "summarizing" });
   return {
     runId,
-    hold: (attempt: Attempt) => waitProcessingRun(runId, attempt, "recaps_busy", "429", 60),
+    hold: (attempt: Attempt) => waitProcessingRun(runId, attempt, "recaps_busy", "429", 60, 2),
   };
 }
 
@@ -50,6 +56,15 @@ describe.each([
     expect(next).toMatchObject({ state: "created" });
     expect(more).toEqual([]);
     expect(await run(runId)).toMatchObject({ error: "429", waitingFor: expect.any(String) });
+  });
+
+  it("tries again after the delay, knowing how often it was held", async () => {
+    const { runId, hold } = await start();
+    await hold(await takeRunJob(queue, runId));
+    const [next] = await db.execute(sql`
+      select extract(epoch from start_after - created_on)::int as delay, data->'slowHolds' as holds
+      from pgboss.job where name = ${queue} and data->>'runId' = ${runId} and state = 'created'`);
+    expect(next).toEqual({ delay: 60, holds: 2 });
   });
 
   it("leaves the run to the queue when its worker had lost the job", async () => {

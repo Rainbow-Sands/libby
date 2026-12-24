@@ -4,7 +4,11 @@ import { describe, expect, it } from "vitest";
 import { parkRun, releaseRun } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
-import { listOrphanedObjects } from "./orphaned-objects.ts";
+import {
+  forgetUsedObjects,
+  listOrphanedAudioObjects,
+  listOrphanedObjects,
+} from "./orphaned-objects.ts";
 import {
   completeProcessingRun,
   failProcessingRun,
@@ -17,12 +21,14 @@ import {
   storeRunTitle,
 } from "./processing-runs.ts";
 import { interruptProcessingRunWait } from "./run-waiting.ts";
-import { sessionSegments } from "./schema.ts";
+import { removeRecordedSegments } from "./recording.ts";
+import { orphanedObjects, sessionSegments } from "./schema.ts";
 import { deleteSession } from "./session-deletion.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import {
   completeSpeakerDetection,
+  createRoomRecordingSession,
   failSpeakerDetection,
   getRoomProgress,
   getSessionSpeakers,
@@ -37,6 +43,7 @@ import {
 import { restartStuckRun } from "./stuck-runs.ts";
 import {
   artifactWrite,
+  createCampaign,
   jobs,
   loseTexts,
   run,
@@ -169,6 +176,82 @@ describe("room recordings", () => {
     // Late once more, now that it is known what is stored.
     await completeSpeakerDetection(room.sessionId, room.runId, others.speakers, others.clips);
     expect(await toRemove()).toHaveLength(4);
+  });
+
+  it("keep the files of a detection after one that heard nobody", async () => {
+    const room = await uploadRoom();
+    await completeSpeakerDetection(room.sessionId, room.runId, [], []);
+    expect((await run(room.runId)).status).toBe("aggregating");
+    // Another heard voices, and lost.
+    await detected(room);
+    expect(await toRemove()).toEqual([]);
+    await failProcessingRun(room.runId, "the transcript could not be made");
+    const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+    await detected({ ...room, runId });
+    expect(await getRoomProgress(room.sessionId)).toMatchObject({ turns: 3, speakers: 3 });
+    expect(await toRemove()).toEqual([]);
+  });
+
+  it("take their files off the list of those to remove", async () => {
+    const room = await uploadRoom();
+    const sample = (id: string) =>
+      `campaigns/${room.campaignId}/sessions/${room.sessionId}/speakers/${id}.ogg`;
+    await listOrphanedAudioObjects(["audio/turn-00001.ogg", "audio/turn-00009.ogg"]);
+    await db.insert(orphanedObjects).values([
+      { kind: "artifact", objectKey: sample("turn-00001") },
+      { kind: "artifact", objectKey: sample("turn-00009") },
+      { kind: "artifact", bucket: "old", objectKey: sample("turn-00001") },
+    ]);
+    await detected(room);
+    expect(await toRemove()).toEqual([
+      ["audio", null, "audio/turn-00009.ogg"],
+      ["artifact", "old", sample("turn-00001")],
+      ["artifact", null, sample("turn-00009")],
+    ]);
+  });
+
+  it("keep listed files that they use, except those of a discarded clip", async () => {
+    const campaignId = await createCampaign();
+    const room = { sessionId: "room-swept", campaignId };
+    const audio = (name: string) => `sessions/${room.sessionId}/${name}`;
+    const runId = await createRoomRecordingSession({
+      id: room.sessionId,
+      campaignId,
+      startedAt: PLAYED_AT,
+      recordingObjectKey: audio("attempt/table.m4a"),
+      expectedSpeakers: 3,
+    });
+    const clips = CLIPS.map((one) => ({
+      ...one,
+      audioObjectKey: audio(`activations/${one.segmentId}.ogg`),
+    }));
+    await completeSpeakerDetection(room.sessionId, runId, SPEAKERS, clips);
+    await removeRecordedSegments(room.sessionId, [clips[2]!], "said after the stop");
+    const sample = (id: string, of = room.sessionId) =>
+      `campaigns/${campaignId}/sessions/${of}/speakers/${id}.ogg`;
+    await listOrphanedAudioObjects([
+      clips[0]!.audioObjectKey,
+      audio("attempt/table.m4a"),
+      audio("activations/turn-00009.ogg"),
+    ]);
+    await db.insert(orphanedObjects).values([
+      { kind: "artifact", objectKey: sample("turn-00001") },
+      { kind: "artifact", objectKey: sample("turn-00003") },
+      { kind: "artifact", objectKey: sample("turn-00001", "deleted") },
+    ]);
+
+    const listed = await listOrphanedObjects();
+    expect(listed).toHaveLength(7);
+    const unused = await forgetUsedObjects(listed);
+    expect(unused.map((object) => object.objectKey).toSorted()).toEqual(
+      [
+        clips[2]!.audioObjectKey,
+        audio("activations/turn-00009.ogg"),
+        sample("turn-00003"),
+        sample("turn-00001", "deleted"),
+      ].toSorted(),
+    );
+    expect(await listOrphanedObjects()).toEqual(unused);
   });
 
   it("hold the recap until every voice is named", async () => {

@@ -558,6 +558,7 @@ export {
 export {
   deferOrphanedObjects,
   forgetOrphanedObjects,
+  forgetUsedObjects,
   listOrphanedAudioObject,
   listOrphanedAudioObjects,
   listOrphanedObjects,
