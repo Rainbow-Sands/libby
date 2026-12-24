@@ -231,9 +231,13 @@ export async function getRecordingNotice(runId: string): Promise<RecordingNotice
 // The database's answer that a session no longer records under this run, as
 // opposed to a query that failed: only this means a clip isn't wanted.
 export class SessionNotRecordingError extends Error {
-  constructor(sessionId: string) {
+  // Whether the session is there and its recording has ended. False when it isn't
+  // in this database, which may be the wrong one, so nobody may delete its clips.
+  readonly ended: boolean;
+  constructor(sessionId: string, ended: boolean) {
     super(`Session ${sessionId} is no longer accepting audio segments`);
     this.name = "SessionNotRecordingError";
+    this.ended = ended;
   }
 }
 
@@ -273,12 +277,15 @@ export async function registerRecordingSegment(
       where ${sessionSegments.sessionId} = ${sessionId}
         and ${sessionSegments.segmentId} = ${ref.segmentId}
         and ${sessionSegments.transcriptionRunId} = ${runId}
-    ) as accepting
+    ) as accepting, exists (
+      select 1 from ${sessions}
+      where ${sessions.id} = ${sessionId} and ${sessions.status} <> 'recording'
+    ) as ended
   `;
   const [row] = await registrationDb.run((limited) =>
-    limited.execute<{ accepting: boolean }>(query),
+    limited.execute<{ accepting: boolean; ended: boolean }>(query),
   );
-  if (!row?.accepting) throw new SessionNotRecordingError(sessionId);
+  if (!row?.accepting) throw new SessionNotRecordingError(sessionId, row?.ended ?? false);
 }
 
 // A clip recorded while the database couldn't be reached.

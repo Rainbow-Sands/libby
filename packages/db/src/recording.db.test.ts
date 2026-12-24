@@ -470,6 +470,9 @@ const before = () => new Date(Date.now() - 60_000).toISOString();
 const ACCEPTED = { refused: [], unusable: [] };
 const after = () => new Date(Date.now() + 60_000).toISOString();
 
+const refusal = (sessionId: string, runId: string) =>
+  registerRecordingSegment(sessionId, runId, clipRef("new")).catch((error: unknown) => error);
+
 describe("a clip recorded while the database was down", () => {
   it("is registered once however often it is tried, even after the session closed", async () => {
     const recording = await startRecording();
@@ -484,6 +487,18 @@ describe("a clip recorded while the database was down", () => {
     await expect(
       registerRecordingSegment(recording.sessionId, recording.runId, clipRef("new")),
     ).rejects.toBeInstanceOf(SessionNotRecordingError);
+  });
+
+  it("is refused with whether its session is there and has ended", async () => {
+    const { sessionId, runId } = await startRecording();
+    expect(await refusal("missing", runId)).toMatchObject({ ended: false });
+    expect(await refusal(sessionId, crypto.randomUUID())).toMatchObject({ ended: false });
+    await beginClosingSession(sessionId, runId);
+    expect(await refusal(sessionId, runId)).toMatchObject({ ended: true });
+    await finishClosingSession(sessionId, runId);
+    expect(await refusal(sessionId, runId)).toMatchObject({ ended: true });
+    await db.execute(sql`delete from sessions where id = ${sessionId}`);
+    expect(await refusal(sessionId, runId)).toMatchObject({ ended: false });
   });
 
   it.each(["recording", "closing"])("is registered while the session is %s", async (status) => {

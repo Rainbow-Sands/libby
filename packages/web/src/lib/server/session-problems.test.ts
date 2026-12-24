@@ -530,6 +530,19 @@ describe("toProblemView", () => {
     expect(waiting(0).retry).not.toHaveProperty("quiet");
   });
 
+  it("doesn't say when it lists a session whose tracks wait to be cut, which has another rule", () => {
+    const waiting = problem({
+      kind: "stuck",
+      sessionStatus: "transcribing",
+      error: null,
+      at: new Date("2026-12-17T20:00:00Z"),
+      unsplitTracks: 2,
+    });
+    expect(toProblemView(waiting, now).reason).toMatch(
+      /The worker may have stopped or lost its job\.$/,
+    );
+  });
+
   it("says a room recording's speaker detection has no job left, and offers to run it again", () => {
     const detecting = toProblemView(
       problem({

@@ -461,6 +461,11 @@ export function attachRecordingSession(
   // Clips begun after that, which nobody may keep. The clocks can't tell them
   // from clips begun before (registerLateSegments), but here it is known.
   const begunTooLate = new Set<string>();
+  const isUnwanted = (segmentId: string) => removed.has(segmentId) || begunTooLate.has(segmentId);
+  // Before any is deleted, so that a restart, or a disk that refuses, never makes
+  // one the session's (finishRemovingClips).
+  const noteUnwanted = () =>
+    noteRemovedClips(sessionDir, [...removed, ...begunTooLate], company.people());
 
   // Clips of people who aren't part of the session, on their way out.
   const removed = new Set<string>();
@@ -469,8 +474,8 @@ export function attachRecordingSession(
     strangersHeard: removed.size > 0,
     restarted: resumed !== null,
   });
-  const removeStrangers = async (): Promise<boolean> => {
-    const ids = [...removed];
+  const removeUnwanted = async (): Promise<boolean> => {
+    const ids = [...removed, ...begunTooLate];
     // At once, so nothing uploads them later.
     await Promise.all(ids.map((id) => removeClip(sessionDir, id)));
     // A clip Postgres doesn't have yet can't be marked there.
@@ -486,9 +491,8 @@ export function attachRecordingSession(
     }
     for (const id of unseen.ofStrangers()) removed.add(id);
     if (!removed.size) return;
-    // First, so that recovery finishes this if the process dies.
-    noteRemovedClips(sessionDir, removed, company.people());
-    removeStrangers().catch((err: unknown) =>
+    noteUnwanted();
+    removeUnwanted().catch((err: unknown) =>
       console.error("[session] could not remove strangers' clips yet:", err),
     );
   };
@@ -617,15 +621,15 @@ export function attachRecordingSession(
       ]);
     },
     saveLeftoverClips: async (limit) => {
-      // Again, for a disk that refused the first time.
-      await Promise.all([...begunTooLate].map((id) => removeClip(sessionDir, id)));
       const skip = new Set([...busyClips, ...removed, ...begunTooLate]);
       await saveUnsavedClips(sessionId, runId, sessionDir, { skip, limit });
     },
     finishShutdown: async () => {
       // Before the transcript is made, and again if it was done already: a
       // registration that was given up on may have reached Postgres since.
-      if (removed.size && (await removeStrangers())) forgetRemovedClips(sessionDir);
+      if (removed.size + begunTooLate.size > 0 && (await removeUnwanted())) {
+        forgetRemovedClips(sessionDir);
+      }
       await finishSessionShutdown(sessionId, runId, (stopped ??= wentOnUntil()).endsAt);
       closedInDatabase = true;
       removeStopNotes(sessionDir);
@@ -1228,10 +1232,12 @@ export function attachRecordingSession(
     // the answer comes late, and the clip may have begun before the session was
     // closed, so saveUnsavedClips decides.
     void registered.then((registration) => {
-      if (registration !== "refused") return;
+      if (registration !== "ended") return;
       if (!stopping) closedElsewhere = true;
       const atOnce = performance.now() - startedAtMs < REFUSED_AT_ONCE_MS;
-      if (closedElsewhere && atOnce) begunTooLate.add(segmentId);
+      if (!closedElsewhere || !atOnce) return;
+      begunTooLate.add(segmentId);
+      noteUnwanted();
     });
 
     void registered.then(async (registration) => {
@@ -1261,7 +1267,7 @@ export function attachRecordingSession(
         }
         const registration = await registered;
         if (begunTooLate.has(segmentId)) heardAll = false;
-        if (removed.has(segmentId) || begunTooLate.has(segmentId)) {
+        if (isUnwanted(segmentId)) {
           await removeClip(sessionDir, segmentId);
           return;
         }
@@ -1291,9 +1297,7 @@ export function attachRecordingSession(
         if ((await registered) === "registered") {
           await discardAudioSegment(sessionId, runId, segmentId, reason);
         } else if (reason !== EMPTY_CLIP_REASON) heardAll = false;
-        if (removed.has(segmentId) || begunTooLate.has(segmentId)) {
-          await removeClip(sessionDir, segmentId);
-        }
+        if (isUnwanted(segmentId)) await removeClip(sessionDir, segmentId);
       },
       (outcome) => {
         if (outcome === "encoded") return restarts.succeeded(userId);
@@ -1327,7 +1331,7 @@ export function attachRecordingSession(
     // The session was stopped elsewhere (the failures page, or deleted), so
     // recording stops at once rather than at the next heartbeat.
     void registered.then((registration) => {
-      if (registration !== "refused" || stopping) return;
+      if ((registration !== "ended" && registration !== "refused") || stopping) return;
       console.log(`[session] ${guildId}:${sessionId} no longer records in Postgres, ending it`);
       endSession().catch((err: unknown) =>
         console.error("[session] closed-session end error:", err),

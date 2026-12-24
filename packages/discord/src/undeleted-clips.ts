@@ -11,7 +11,8 @@ import { findRecordingsDisk } from "./clip-folder.ts";
 import { isSetAsideOf, readRemovedClips } from "./removed-clips.ts";
 import type { ClosedSessionDir } from "./unused-clips.ts";
 
-// Clips of people from outside the session that the disk won't delete
+// Clips of people from outside the session, or begun after it had ended, that the
+// disk won't delete
 // (finishRemovingClips in clip-files.ts). Which they are is saved for the failures
 // page, by the clips' random ids, until they are gone. To be called after that was
 // tried. Never rejects.

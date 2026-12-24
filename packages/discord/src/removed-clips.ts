@@ -16,7 +16,7 @@ const PEOPLE_FILE = "session-people.json";
 
 // Remembers beside the session's clips which of them are being removed, for a
 // bot that crashes before they are gone everywhere: nothing else says that they
-// weren't the session's. Synchronous, so it is there before anything is
+// weren't the session's, but a stranger's or begun after it had ended. Synchronous, so it is there before anything is
 // removed. A failure is only logged, as the removal goes on either way.
 export function noteRemovedClips(
   sessionDir: string,

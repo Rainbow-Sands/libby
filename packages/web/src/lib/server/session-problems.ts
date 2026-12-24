@@ -272,7 +272,11 @@ function problemReason(
       if (problem.waitingClips > 0) {
         return `Libby has been waiting ${sinceLabel(problem.at, now)} for ${plural(problem.waitingClips, "clip of this session that isn't", "clips of this session that aren't")} saved yet.`;
       }
-      return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job. ${stuckRule("session")}`;
+      return (
+        `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.` +
+        // Tracks that wait to be cut are listed by another rule (runJobAliveSql).
+        (problem.unsplitTracks > 0 ? "" : ` ${stuckRule("session")}`)
+      );
     case "names":
       return [
         problem.notesLost

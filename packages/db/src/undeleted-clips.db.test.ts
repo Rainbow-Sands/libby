@@ -8,7 +8,7 @@ import { db } from "./client.ts";
 import { beginClosingSession, finishClosingSession } from "./recording.ts";
 import { sessions, undeletedClips, users } from "./schema.ts";
 import { countOpenSessionProblems } from "./session-problems.ts";
-import { startRecording } from "./testing/fixtures.ts";
+import { segment, startRecording } from "./testing/fixtures.ts";
 import {
   listUndeletedClips,
   markUndeletedClipsHandled,
@@ -26,10 +26,12 @@ vi.stubEnv("S3_REGION", "test");
 vi.stubEnv("SECRETS_KEY", "0".repeat(64));
 const { retryUnsavedClips } = await import("../../discord/src/unsaved-clips.ts");
 const { refusedRemovals } = await import("../../discord/src/clip-files.ts");
+const { noteUndeletedClips } = await import("../../discord/src/undeleted-clips.ts");
 const { nameRecordingsDisk } = await import("../../discord/src/clip-folder.ts");
 
 let root: string;
 let sessionId: string;
+let runId: string;
 let sessionDir: string;
 let folder: string;
 
@@ -39,7 +41,7 @@ beforeEach(async () => {
   }
   root = await mkdtemp(path.join(tmpdir(), "undeleted-clips-"));
   const recording = await startRecording();
-  ({ sessionId } = recording);
+  ({ sessionId, runId } = recording);
   sessionDir = path.join(root, "guild-1", sessionId);
   folder = path.join(sessionDir, "clips");
   await db
@@ -118,6 +120,58 @@ it("stays while the disk is missing, or can't be read", async () => {
   await chmod(folder, 0o000);
   await pass();
   expect(await entry()).toMatchObject({ segmentIds: ["a"] });
+});
+
+it("stays when the note of what to delete is damaged", async () => {
+  await refuse("a");
+  await pass();
+  await hoursPass();
+  await writeFile(path.join(sessionDir, "removed-clips.json"), "{");
+  await pass();
+  expect(await entry()).toMatchObject({ segmentIds: ["a"] });
+});
+
+it("also counts what was set aside of a clip", async () => {
+  const unusable = path.join(sessionDir, "unusable");
+  await mkdir(unusable);
+  await writeFile(path.join(unusable, "a.ogg"), Buffer.alloc(4096));
+  noteRemovedClips(sessionDir, ["a"], ["alice"]);
+  await chmod(unusable, 0o555);
+  await pass();
+  await hoursPass();
+  await pass();
+  expect(await entry()).toMatchObject({ segmentIds: ["a"] });
+  await chmod(unusable, 0o755);
+});
+
+it("lists nothing new that nobody tried to delete yet", async () => {
+  await refuse("a");
+  await pass();
+  await hoursPass();
+  // As after a restart, before the first try.
+  refusedRemovals.clear();
+  noteRemovedClips(sessionDir, ["a", "b"], ["alice"]);
+  await chmod(folder, 0o755);
+  await writeFile(path.join(folder, "b.ogg"), Buffer.alloc(4096));
+  await noteUndeletedClips(root);
+  await hoursPass();
+  expect(await entry()).toMatchObject({ segmentIds: ["a"] });
+});
+
+it("never makes a clip the session's that was begun after its end", async () => {
+  await refuse("late");
+  await chmod(folder, 0o755);
+  const sidecar = { segmentId: "late", runId, audioFile: "clips/late.ogg", userId: "alice" };
+  await writeFile(
+    path.join(folder, "late.json"),
+    JSON.stringify({ ...sidecar, username: "alice", timestamp: new Date().toISOString() }),
+  );
+  await chmod(folder, 0o555);
+  await pass();
+  await hoursPass();
+  await pass();
+  expect(await segment(sessionId, "late")).toMatchObject({ audioStatus: "discarded" });
+  expect(await entry()).toMatchObject({ segmentIds: ["late"] });
 });
 
 it("stays handled, and opens again only for a clip that wasn't listed before", async () => {
