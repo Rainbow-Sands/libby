@@ -23,8 +23,8 @@ export interface AudioWatchOptions {
   connected: () => boolean;
   // Whether she would also record whoever speaks. Asking must change nothing.
   recording: () => boolean;
-  // Connects to voice again without a word, in the same session. Returns false if
-  // that has to wait.
+  // Asks for a new voice connection without a word, in the same session. Returns
+  // false if that has to wait.
   reconnect: () => boolean;
   // Posts the warning, for as long as it is wanted. Must not reject.
   warn: (message: string, wanted: () => boolean) => void;

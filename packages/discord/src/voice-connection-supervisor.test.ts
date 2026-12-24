@@ -131,6 +131,9 @@ function connect({
   // The bot's own voice state, as Discord sends it on a move or a kick.
   const voiceState = (channelId: string | null) =>
     gateway!.onVoiceStateUpdate({ guild_id: guildId, channel_id: channelId } as any);
+  // Discord's other answer to a request to join. The library then connects anew.
+  const voiceServer = () =>
+    gateway!.onVoiceServerUpdate({ guild_id: guildId, token: "t", endpoint: "127.0.0.1:1" } as any);
   connection = joinRecordingVoiceChannel(
     { channelId: "channel-1", guildId, adapterCreator, selfDeaf: false },
     "session-1",
@@ -138,7 +141,7 @@ function connect({
   voiceState("channel-1");
   becomeReady(connection);
   joins.length = 0;
-  return { connection, joins, voiceState };
+  return { connection, joins, voiceState, voiceServer };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1369,38 +1372,56 @@ describe("a voice connection nobody was recorded on yet", () => {
 });
 
 describe("connecting again for a connection that brings no audio", () => {
-  const start = (readyOnJoin: () => boolean, options: Partial<VoiceConnectionSupervisor> = {}) => {
+  const start = (options: Partial<VoiceConnectionSupervisor> = {}) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
-    const fake = connect({ readyOnJoin });
+    const fake = connect();
     return { ...fake, ...supervise(fake.connection, options) };
   };
 
-  it("joins the same channel anew, and tells nobody", async () => {
-    const { connection, joins, notify, onLost, onUnconfirmed, reconnect, mayRecord } = start(
-      () => true,
-    );
+  it.each([
+    ["no answer", () => {}],
+    ["only a voice state", (voiceState: (channelId: string) => void) => voiceState("channel-1")],
+  ])("keeps the connection when it gets %s, as it may work", async (_what, answer) => {
+    const all = start();
+    const { connection, joins, notify, onLost, onUnconfirmed, reconnect, voiceState } = all;
+    const { networking } = connection.state as { networking?: unknown };
+    const states: string[] = [];
+    connection.on("stateChange", (_old, { status }) => states.push(status));
     expect(reconnect()).toBe(true);
-    expect(connection.state.status).not.toBe(VoiceConnectionStatus.Ready);
-    // In the same tick: whoever begins to talk now is missed until she is back.
+    answer(voiceState);
+    await sleep(100);
     expect(joins).toEqual(["channel-1"]);
-    await vi.waitFor(() => expect(connection.state.status).toBe(VoiceConnectionStatus.Ready));
-    await sleep(50);
-    // It never leaves, which would look like a removal.
-    expect(joins).toEqual(["channel-1"]);
-    expect(notify).not.toHaveBeenCalled();
-    expect(onLost).not.toHaveBeenCalled();
-    expect(onUnconfirmed).not.toHaveBeenCalled();
-    expect(mayRecord()).toBe(true);
+    expect(states).toEqual([]);
+    expect((connection.state as { networking?: unknown }).networking).toBe(networking);
+    expect(all.isRecording()).toBe(true);
+    expect(all.mayRecord()).toBe(true);
+    for (const handler of [notify, onLost, onUnconfirmed]) expect(handler).not.toHaveBeenCalled();
   });
 
-  it("is a lost connection like any other when that fails", async () => {
-    let answering = false;
-    const { joins, notify, reconnect } = start(() => answering);
+  it("takes a new voice server, and tells nobody", async () => {
+    const all = start();
+    const { connection, joins, notify, onLost, onUnconfirmed, voiceState, voiceServer } = all;
+    all.reconnect();
+    voiceState("channel-1");
+    voiceServer();
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Connecting);
+    expect(all.isRecording()).toBe(false);
+    becomeReady(connection);
+    await sleep(50);
+    expect(all.isRecording()).toBe(true);
+    // It never leaves, which would look like a removal.
+    expect(joins).toEqual(["channel-1"]);
+    for (const handler of [notify, onLost, onUnconfirmed]) expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("is a lost connection like any other when she doesn't get to the new server", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { connection, notify, reconnect, voiceServer } = start();
     reconnect();
+    voiceServer();
     await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING));
-    expect(joins.length).toBeGreaterThan(0);
-    answering = true;
+    becomeReady(connection);
     await vi.waitFor(() =>
       expect(vi.mocked(notify).mock.calls).toEqual([
         [VOICE_LOST_WARNING],
@@ -1409,26 +1430,20 @@ describe("connecting again for a connection that brings no audio", () => {
     );
   });
 
-  it("tells people when Discord goes away meanwhile", async () => {
-    let up = true;
-    const { notify, reconnect } = start(() => false, { gatewayUp: () => up });
-    reconnect();
-    up = false;
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledExactlyOnceWith(VOICE_LOST_WARNING));
-  });
-
-  it("lets a removal or an end of the session meanwhile win", async () => {
-    const removed = start(() => false);
-    removed.reconnect();
-    removed.voiceState(null);
-    expect(removed.onLost).toHaveBeenCalledExactlyOnceWith(REMOVED_REASON);
-    const { length } = removed.joins;
-    await sleep(50);
-    expect(removed.joins).toHaveLength(length);
+  it("doesn't ask when she may not join any more, but has people told", async () => {
+    const { connection, joins, onLost, reconnect } = start({
+      rejoinable: () => ({ lost: DENIED_REASON }),
+    });
+    // Asking counts as done, so that the message comes.
+    expect(reconnect()).toBe(true);
+    await sleep(20);
+    expect(joins).toEqual([]);
+    expect(onLost).not.toHaveBeenCalled();
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
   });
 
   it("asks once, and takes only the leave of a real removal for one", async () => {
-    const { joins, voiceState, onLost, reconnect } = start(() => true);
+    const { joins, voiceState, onLost, reconnect } = start();
     reconnect();
     voiceState("channel-1");
     await sleep(50);
@@ -1439,7 +1454,7 @@ describe("connecting again for a connection that brings no audio", () => {
   });
 
   it("leaves a wait for people alone, and never ends it by looking", async () => {
-    const { connection, joins, awaitPeople, isRecording, onResumed, reconnect } = start(() => true);
+    const { connection, joins, awaitPeople, isRecording, onResumed, reconnect } = start();
     awaitPeople();
     expect(isRecording()).toBe(false);
     expect(reconnect()).toBe(false);
@@ -1450,14 +1465,14 @@ describe("connecting again for a connection that brings no audio", () => {
   });
 
   it("isn't done before she could record anyone", () => {
-    const { joins, isRecording, reconnect } = start(() => true, { onJoined: vi.fn() });
+    const { joins, isRecording, reconnect } = start({ onJoined: vi.fn() });
     expect(isRecording()).toBe(false);
     expect(reconnect()).toBe(false);
     expect(joins).toEqual([]);
   });
 
   it("isn't done right after a new gateway session, when a drop would have to be checked", () => {
-    const { connection, isRecording, voiceReplaced, reconnect } = start(() => true);
+    const { connection, isRecording, voiceReplaced, reconnect } = start();
     voiceReplaced("channel-1");
     expect(isRecording()).toBe(true);
     expect(reconnect()).toBe(false);
@@ -1466,7 +1481,7 @@ describe("connecting again for a connection that brings no audio", () => {
 
   it("does nothing once the session has ended, or without Discord", async () => {
     let up = false;
-    const { connection, joins, stop, reconnect } = start(() => true, { gatewayUp: () => up });
+    const { connection, joins, stop, reconnect } = start({ gatewayUp: () => up });
     reconnect();
     up = true;
     stop();

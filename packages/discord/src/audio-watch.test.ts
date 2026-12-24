@@ -57,6 +57,10 @@ describe("in voice without any audio", () => {
     heard();
     // Not posted any more if Discord takes it only now.
     expect(warnings[0]!.wanted()).toBe(false);
+    // Nor is it the last one of the evening.
+    pass(17.5);
+    expect(reconnect).toHaveBeenCalledTimes(3);
+    expect(warnings).toHaveLength(2);
   });
 
   it("goes by time passed, not by the clock, which may be set", () => {
