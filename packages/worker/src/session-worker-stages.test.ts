@@ -89,6 +89,8 @@ const db = vi.hoisted(() => ({
   failTrackSplit: vi.fn(),
   requeueTrackOverTime: vi.fn(),
   exhaustTrackSplit: vi.fn(),
+  listTranscriptsWithoutGaps: vi.fn(async (): Promise<unknown[]> => []),
+  noteTranscriptGaps: vi.fn(),
 }));
 const speakers = vi.hoisted(() => ({ detectSpeakers: vi.fn() }));
 const tracks = vi.hoisted(() => ({ splitTrack: vi.fn() }));
@@ -924,6 +926,28 @@ describe("runSessionWorker", () => {
     // its graceful wait, which would fail running jobs and spend an attempt.
     expect(db.releaseActiveJobs).not.toHaveBeenCalled();
     expect(db.stopJobQueue).toHaveBeenCalledExactlyOnceWith({ graceful: false });
+  });
+
+  it("reads the gaps of older transcripts once it has started", async () => {
+    db.startJobQueue.mockResolvedValue({ work: async () => {}, offWork: async () => {} });
+    db.stopJobQueue.mockResolvedValue(undefined);
+    db.reconcilePendingJobs.mockReset().mockResolvedValue(undefined);
+    db.listTranscriptsWithoutGaps.mockResolvedValueOnce([{ id: "old", objectKey: "old.json" }]);
+    storage.loadTranscriptArtifact.mockResolvedValueOnce({
+      version: 1,
+      segments: [],
+      gaps: [{ segmentId: "clip-2" }],
+    });
+    const controller = new AbortController();
+    const worker = runSessionWorker(controller.signal);
+    try {
+      await vi.waitFor(() =>
+        expect(db.noteTranscriptGaps).toHaveBeenCalledExactlyOnceWith("old", ["clip-2"]),
+      );
+    } finally {
+      controller.abort();
+      await worker;
+    }
   });
 
   // With boss.work alone, jobs already waiting on these queues would be picked

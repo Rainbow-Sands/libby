@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import {
@@ -45,6 +45,7 @@ import {
   noteTranscriptGaps,
   startFailedTranscriptionRetry,
   startTranscriptRegeneration,
+  takeOverClips,
 } from "./transcription.ts";
 
 // A clip is a gap until people can read its words, whatever failed since.
@@ -478,6 +479,67 @@ describe("the gaps of a published transcript", () => {
       await expect(startFailedTranscriptionRetry(sessionId)).resolves.toBeTruthy();
     },
   );
+
+  it("stay when a regeneration of a transcript from before fails", async () => {
+    const { sessionId } = await withGaps();
+    const before = await gaps(sessionId);
+    await forget();
+    const broken = await startTranscriptRegeneration(
+      sessionId,
+      await getAudioSegmentRefs(sessionId),
+    );
+    for (const minute of [1, 2, 3, 4]) await giveUp(sessionId, `clip-${minute}`);
+    expect((await run(broken)).status).toBe("failed");
+    expect(await gaps(sessionId)).toEqual(before);
+  });
+
+  it("stay when a run took over the clips of a transcript from before, and a retry fails", async () => {
+    const { sessionId } = await withGaps();
+    const before = await gaps(sessionId);
+    await forget();
+    // As after a change in Who's who.
+    const rewrite = crypto.randomUUID();
+    await db
+      .insert(processingRuns)
+      .values({ id: rewrite, sessionId, kind: "retranscription", status: "transcribing" });
+    await db.transaction((tx) => takeOverClips(tx, sessionId, rewrite));
+    await failProcessingRun(rewrite, "the model said no");
+    const retry = await startFailedTranscriptionRetry(sessionId);
+    await giveUp(sessionId, "clip-2");
+    await giveUp(sessionId, "clip-3");
+    await failProcessingRun(retry, "nothing new");
+    expect(await gaps(sessionId)).toEqual(before);
+  });
+
+  it("are noted only once, however late another worker says what it read", async () => {
+    const { sessionId } = await withGaps();
+    const before = await gaps(sessionId);
+    await forget();
+    const [old] = await listTranscriptsWithoutGaps(10);
+    await noteTranscriptGaps(old!.id, ["clip-2", "clip-3"]);
+    await noteTranscriptGaps(old!.id, ["clip-1"]);
+    expect(await gaps(sessionId)).toEqual(before);
+  });
+
+  it("count a clip's kept words as unpublished until its transcript's file is read", async () => {
+    const { sessionId } = await withGaps();
+    // Better words, which the next, broken run only keeps.
+    const refs = await getAudioSegmentRefs(sessionId);
+    const better = await startTranscriptRegeneration(sessionId, refs);
+    for (const minute of [1, 2, 3, 4]) await hear(sessionId, `clip-${minute}`, "Better words");
+    await failProcessingRun(better, "the model said no");
+    const broken = await startTranscriptRegeneration(sessionId, refs);
+    for (const minute of [1, 2, 3, 4]) await giveUp(sessionId, `clip-${minute}`);
+    expect((await run(broken)).status).toBe("failed");
+    await db
+      .delete(sessionSegments)
+      .where(inArray(sessionSegments.segmentId, ["clip-2", "clip-3"]));
+    await forget();
+    expect(await hasUnpublishedText(sessionId)).toBe(true);
+    const [old] = await listTranscriptsWithoutGaps(10);
+    await noteTranscriptGaps(old!.id, []);
+    expect(await hasUnpublishedText(sessionId)).toBe(false);
+  });
 
   it("aren't noted from clips that a later run has changed: only the file tells", async () => {
     const { sessionId } = await withGaps();
