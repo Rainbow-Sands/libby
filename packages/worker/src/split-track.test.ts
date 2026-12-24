@@ -61,6 +61,13 @@ vi.mock("./clip-audio.ts", async (importOriginal) => ({
   cutClip: audio.cutClip,
 }));
 
+const measuring = vi.hoisted(() => ({ measureBlocks: vi.fn() }));
+vi.mock("./silence.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./silence.ts")>();
+  measuring.measureBlocks.mockImplementation(actual.measureBlocks);
+  return { ...actual, measureBlocks: measuring.measureBlocks };
+});
+
 const { findTrackClips, splitTrack } = await import("./split-track.ts");
 const { FfmpegStepError, TrackGoneError, UnrecoverableTaskError } = await import("./errors.ts");
 const { FfmpegError } = await import("./clip-audio.ts");
@@ -157,6 +164,17 @@ describe("splitTrack", () => {
       expect(db.completeTrackSplit.mock.calls[1]![1]).toEqual(
         db.completeTrackSplit.mock.calls[0]![1],
       );
+    });
+
+    it("measures it once more when the first read fails", async () => {
+      heard(between(10, 12), between(10, 22));
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      measuring.measureBlocks.mockRejectedValueOnce(new Error("EIO: i/o error, read"));
+      await splitTrack(JOB);
+      expect(measuring.measureBlocks).toHaveBeenCalledTimes(2);
+      expect(seconds()[0]).toBeCloseTo(12.5, 0);
+      expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
     });
 
     it.each([

@@ -79,6 +79,17 @@ type Part = { seconds: number; voiceDb?: number };
 const quiet = (seconds: number): Part => ({ seconds });
 const voice = (voiceDb: number, seconds = 20): Part => ({ seconds, voiceDb });
 
+// Blocks of a voice, with others between them that keep it from being steady.
+const speech = (rms: number) =>
+  Array.from({ length: 200 }, (_, block) => ({
+    rms: block % 5 === 4 ? rms - 10 : rms,
+    peak: rms + 8,
+    voiced: true,
+  }));
+
+const steadyHiss = (peak: number) =>
+  Array.from({ length: 100 }, () => ({ rms: peak - 5, peak, voiced: false }));
+
 // Tracks made of a stand-in for a voice, syllables of a buzz with pauses between
 // them, cut by the real ffmpeg.
 describe("the level a track is cut at", () => {
@@ -229,6 +240,17 @@ describe("the level a track is cut at", () => {
 
   it("never goes above -40 dB, however loud the hiss", async () => {
     expect((await cut(track([quiet(20), voice(-3), quiet(20)], -30))).level).toBe(-40);
+  });
+
+  it("never goes above -40 dB for hiss just under it either", () => {
+    // 6 dB above the hiss, and no more than -40 dB.
+    expect(cutLevel([...speech(-40), ...steadyHiss(-48)])).toBe(-42);
+    expect(cutLevel([...speech(-40), ...steadyHiss(-43)])).toBe(-40);
+  });
+
+  it("cuts a voice of normal loudness as ever, and only a quieter one lower", () => {
+    expect(cutLevel(speech(-35.9))).toBe(-40);
+    expect(cutLevel(speech(-36.1))).toBe(-61.1);
   });
 
   it("leaves out faint sounds far below a loud voice", async () => {
