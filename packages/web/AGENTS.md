@@ -284,7 +284,9 @@ for workspace-wide conventions.
   names each upload (`$lib/upload-ticket`, in localStorage until the answer has
   come; it goes by the files alone) and the session's id is a hash of that name with the
   person and the campaign, so an upload sent twice is one session and nobody
-  reaches another's. The details of the try that arrived first count, and the page
+  reaches another's. After its session was deleted, the next id follows from the same
+  name (`sessionIdToFill`), so a browser that only knows that name still finds what
+  it sent (`whatBecameOf`). The details of the try that arrived first count, and the page
   says so when the form has others now (`EARLIER_DETAILS_KEPT`). When
   the answer is lost, the page asks `ingest/uploads/[uploadId]` what became of it. Neither goes by a file's name: `fileProblem`
   (`$lib/audio-file`) looks at its first bytes and refuses only what surely

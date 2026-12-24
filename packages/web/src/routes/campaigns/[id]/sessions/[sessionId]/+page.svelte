@@ -602,7 +602,7 @@
           {data.failure.fix.text}
           {#if data.failure.fix.href}<a href={data.failure.fix.href}>{data.failure.fix.label}</a>{/if}
         </p>
-        {#if data.failure.fix.also}<p class="failure-fix">{data.failure.fix.also}</p>{/if}
+        {#each data.failure.fix.also?.split("\n\n") ?? [] as paragraph}<p class="failure-fix">{paragraph}</p>{/each}
       {/if}
       {#if data.canRegenerate && data.failure.recoverable}
         <!-- Checked again by each action. -->

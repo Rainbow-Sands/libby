@@ -337,12 +337,13 @@ async function isTranscriptLost(transcript: SessionArtifactRef): Promise<boolean
 
 // Whether to cut a session's uncut tracks. The clips alone would leave out a
 // player whose track was never cut. One that storage didn't have counts once it
-// is back; until then a finished session is transcribed again without it.
+// is back; until then a finished session is transcribed again without it, as it
+// is without one that breaks ffmpeg.
 async function hasTracksToCut(sessionId: string, finished: boolean): Promise<boolean> {
   const tracks = await listUnsplitTracks(sessionId);
   if (tracks.length === 0) return false;
-  if (!finished || tracks.some(({ gone }) => !gone)) return true;
-  const keys = tracks.map((track) => track.audioObjectKey);
+  if (!finished || tracks.some(({ gone, breaks }) => !gone && !breaks)) return true;
+  const keys = tracks.filter(({ gone }) => gone).map((track) => track.audioObjectKey);
   return (await missingAudio(sessionId, keys)).length < keys.length;
 }
 

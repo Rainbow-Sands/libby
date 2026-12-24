@@ -61,7 +61,7 @@ import {
   publishedGapSql,
   type ClipFailures,
 } from "./transcription.ts";
-import { goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
+import { breakingTrackSql, goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
 
 // When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
 // speaker detection and held runs) lives in stuck-run-check.ts, shared with
@@ -108,7 +108,7 @@ export interface SessionProblem {
   transcribedClips: number;
   // The gaps in the published transcript, as the session page counts them
   // (publishedGapSql), and their seconds, for clips whose end is known.
-  gaps: { lost: number; failed: number; seconds: number };
+  gaps: { lost: number; breaking: number; failed: number; seconds: number };
   // Its goneTracks are gaps too, which those counts leave out.
   clipFailures: ClipFailures;
   // For a "names" problem, how many voices are known to have been left out
@@ -148,6 +148,7 @@ interface ProblemRow extends Record<string, unknown> {
   audio_from_ms: number | null;
   audio_bucket: string | null;
   gaps_lost: number;
+  gaps_breaking: number;
   gaps_failed: number;
   gaps_seconds: number;
   clip_failures: ClipFailures;
@@ -268,7 +269,7 @@ function problemsQuery(options: { openOnly: boolean }) {
       clips.lost_clips, clips.unsplit_tracks, clips.failed_clips, clips.transcribed_clips,
       clips.audio_bucket,
       case when p.kind in ('failed', 'partial') then ${epochMs(audioKeptFromSql(retryNeedsAudioSql()))} end as audio_from_ms,
-      clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
+      clips.gaps_lost, clips.gaps_breaking, clips.gaps_failed, clips.gaps_seconds,
       clips.clip_failures,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
       names.notes_lost, names.no_recap,
@@ -305,7 +306,8 @@ function problemsQuery(options: { openOnly: boolean }) {
             and ${seg.transcriptionStatus} is distinct from 'completed'
             and ${clipAudioNotFoundSql()}))[1] as audio_bucket,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'
-          and not gone.is_gone))::int as gaps_lost,
+          and not gone.is_gone and not ${breakingTrackSql()}))::int as gaps_lost,
+        (count(*) filter (where gap.counts and ${breakingTrackSql()}))::int as gaps_breaking,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'ready'))::int as gaps_failed,
         coalesce(sum(extract(epoch from ${seg.endedAt}::timestamptz - ${seg.recordedAt}::timestamptz))
           filter (where gap.counts), 0)::float8 as gaps_seconds,
@@ -359,7 +361,12 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     transcribedClips: row.transcribed_clips,
     audioKept: audioKept(row.audio_from_ms === null ? null : new Date(row.audio_from_ms)),
     audioBucket: row.audio_bucket,
-    gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
+    gaps: {
+      lost: row.gaps_lost,
+      breaking: row.gaps_breaking,
+      failed: row.gaps_failed,
+      seconds: row.gaps_seconds,
+    },
     clipFailures: row.clip_failures,
     leftOut: row.left_out,
     notesLost: row.notes_lost,

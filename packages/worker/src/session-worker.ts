@@ -33,6 +33,7 @@ import {
   recordStoppedWork,
   type StoppableCampaignWork,
   exhaustTrackSplit,
+  TRACK_BREAKS_FFMPEG,
   TRACK_RECORDING_GONE,
   TRACK_SPLIT_EXHAUSTED,
   failProcessingRun,
@@ -1299,14 +1300,14 @@ export async function splitTrackOne(
     }
     // A crash or a run without an end may be this attempt's bad luck. When the
     // last attempt ends so too, minutes after the others and with the whole file
-    // in reach, it is the file, and it doesn't cost the other tracks. Anything
-    // the machine did, such as running out of memory or disk, never counts.
+    // in reach, it is the file, and it doesn't cost the other tracks. "Run again"
+    // still tries it, since a newer ffmpeg may get through it. Anything the machine did, such as running out of memory or disk, never counts.
     if (retryCount >= SPLIT_TRACK_RETRIES && !signal?.aborted && isBreakingFile(failure)) {
       console.error(
         `[tracks] session ${job.sessionId} track ${job.segmentId} breaks ffmpeg every time:`,
         failure,
       );
-      await failTrackSplit(job, TRACK_SPLIT_UNREADABLE);
+      await failTrackSplit(job, TRACK_BREAKS_FFMPEG);
       return;
     }
     if (!signal?.aborted) {

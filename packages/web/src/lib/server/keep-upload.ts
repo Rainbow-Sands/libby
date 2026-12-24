@@ -10,6 +10,7 @@ import {
 } from "@rainbot/db";
 import {
   discardAudio,
+  getAudioStorage,
   isUploadNoted,
   listStoredUploads,
   noteStoredUpload,
@@ -31,21 +32,27 @@ export function uploadedSessionId(
   campaignId: string,
   userId: string,
   uploadId: string | null,
+  // How many sessions of this name were deleted before it.
+  deleted = 0,
 ): string {
   const name = uploadId && /^[\w-]{16,64}$/.test(uploadId) ? uploadId : randomUUID();
-  const hash = createHash("sha256").update(JSON.stringify([kind, campaignId, userId, name]));
+  const parts = [kind, campaignId, userId, name, ...(deleted ? [deleted] : [])];
+  const hash = createHash("sha256").update(JSON.stringify(parts));
   return `${ID_PREFIX[kind]}-${hash.digest("hex").slice(0, 22)}`;
 }
 
+type Named = [kind: UploadKind, campaignId: string, userId: string, uploadId: string | null];
+
 // The same, except that an upload whose session was deleted starts anew: a
-// deleted session never comes back. Throws while the database can't tell: under
-// the old name the new upload would be taken for the deleted one.
-export async function sessionIdToFill(
-  ...[kind, campaignId, userId, uploadId]: Parameters<typeof uploadedSessionId>
-): Promise<string> {
-  const sessionId = uploadedSessionId(kind, campaignId, userId, uploadId);
-  const state = await getUploadedSessionState(sessionId);
-  return state === "deleted" ? uploadedSessionId(kind, campaignId, userId, null) : sessionId;
+// deleted session never comes back. The new one follows from the name too, so a
+// browser that only knows the old name still finds it (whatBecameOf). Throws while
+// the database can't tell: under the old id the new upload would be taken for the
+// deleted one.
+export async function sessionIdToFill(...upload: Named): Promise<string> {
+  for (let deleted = 0; ; deleted++) {
+    const sessionId = uploadedSessionId(...upload, deleted);
+    if ((await getUploadedSessionState(sessionId)) !== "deleted") return sessionId;
+  }
 }
 
 // Uploads this process is receiving, by session, with how many tries at each.
@@ -77,14 +84,44 @@ const TRY_AGAIN_MS = [500, 2_000];
 const PATIENCE_MS = 20_000;
 
 export async function keepUpload(upload: StoredUpload): Promise<KeptUpload> {
+  const earlier = await waitingTry(upload.sessionId);
+  if (!earlier) return keepTry(upload, await leaveNote(upload));
+  // That one becomes the session. Nothing else knows of the files of this one.
+  const kept = await keepTry(earlier, true);
+  await discardAudio(storedUploadKeys(upload));
+  return kept;
+}
+
+// An earlier try at the same upload that still waits for its session, with all of
+// its audio. A second note would replace the first, and nothing would ever
+// use or delete that audio.
+async function waitingTry(sessionId: string): Promise<StoredUpload | null> {
+  try {
+    if (!(await isUploadNoted(sessionId))) return null;
+    const earlier = await readStoredUpload(sessionId);
+    const gone = await Promise.all(
+      storedUploadKeys(earlier).map((key) => getAudioStorage().isGone(key)),
+    );
+    return gone.includes(true) ? null : earlier;
+  } catch (error) {
+    // Then this try is the one to rely on.
+    console.error(`[ingest] could not read the earlier note of upload ${sessionId}:`, error);
+    return null;
+  }
+}
+
+async function leaveNote(upload: StoredUpload): Promise<boolean> {
+  try {
+    await noteStoredUpload(upload);
+    return true;
+  } catch (error) {
+    console.error(`[ingest] could not note upload ${upload.sessionId}:`, error);
+    return false;
+  }
+}
+
+async function keepTry(upload: StoredUpload, noted: boolean): Promise<KeptUpload> {
   const { sessionId } = upload;
-  const noted = await noteStoredUpload(upload).then(
-    () => true,
-    (error: unknown) => {
-      console.error(`[ingest] could not note upload ${sessionId}:`, error);
-      return false;
-    },
-  );
   let timer: NodeJS.Timeout | undefined;
   const patience = new Promise<"late">((resolve) => {
     timer = setTimeout(resolve, PATIENCE_MS, "late");
@@ -146,6 +183,19 @@ export async function uploadState(sessionId: string): Promise<UploadState> {
   if (session.status === "rejected") throw session.reason;
   if (note.status === "rejected") throw note.reason;
   return "none";
+}
+
+// The same of all that was sent under a name, which is about its newest session.
+// "deleted" when that was deleted and nothing came since.
+export async function whatBecameOf(
+  ...upload: Named
+): Promise<{ state: UploadState; sessionId: string }> {
+  for (let deleted = 0; ; deleted++) {
+    const sessionId = uploadedSessionId(...upload, deleted);
+    const state = await uploadState(sessionId);
+    if (state === "deleted") continue;
+    return { state: state === "none" && deleted > 0 ? "deleted" : state, sessionId };
+  }
 }
 
 // The worker makes the session within minutes of the database being back.

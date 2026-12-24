@@ -44,6 +44,7 @@ import type { SessionArtifactRef } from "./artifacts.ts";
 import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
 import {
   TRACK_RECORDING_GONE,
+  breakingTrackSql,
   goneTrackSql,
   playerTrackSql,
   unsplitTrackSql,
@@ -614,7 +615,7 @@ async function gotNothingNew(
 }
 
 // The same for a run that was started only to cut players' tracks again, when
-// storage still has none of them or they can't be read. A clip may have text that
+// storage still has none of them, or they can't be read or break ffmpeg. A clip may have text that
 // an earlier run got and then failed to publish: that is worth writing.
 async function tracksGaveNothing(
   tx: DatabaseTransaction,
@@ -966,6 +967,8 @@ export interface SessionGapSummary extends TranscriptGapSummary {
   // The players' tracks that are gone from storage, which the clips and seconds
   // leave out.
   goneTracks: GoneTrack[];
+  // How many tracks ffmpeg broke on, left out of the clips and seconds too.
+  breakingTracks: number;
 }
 
 export interface GoneTrack {
@@ -990,6 +993,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       hasMore: sql<boolean>`(${goneTrackSql()} and ${playerHasMoreSql()})`,
       notFound: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioNotFoundSql()}`,
       expired: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioExpiredSql()}`,
+      breaks: breakingTrackSql(),
     })
     .from(sessionSegments)
     .leftJoin(
@@ -1002,7 +1006,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
     )
     .where(and(eq(sessionSegments.sessionId, sessionId), publishedGapSql()))
     .orderBy(sessionSegments.segmentId);
-  const clips = rows.filter(({ gone }) => !gone);
+  const clips = rows.filter(({ gone, breaks }) => !gone && !breaks);
   return {
     ...summarizeTranscriptGaps(clips),
     notFound: clips.filter(({ notFound }) => notFound).length,
@@ -1010,6 +1014,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
     goneTracks: rows
       .filter(({ gone }) => gone)
       .map(({ username, player, hasMore }) => ({ username, player, hasMore })),
+    breakingTracks: rows.filter(({ breaks }) => breaks).length,
   };
 }
 
@@ -1043,6 +1048,26 @@ export interface ClipFailures {
   notFoundClips: number;
   expiredClips: number;
   goneTracks: GoneTrack[];
+  breakingTracks: BreakingTrack[];
+}
+
+// A track ffmpeg broke on at every try, by what tells an admin which file it was:
+// the names of the files aren't kept.
+export interface BreakingTrack {
+  username: string | null;
+  // Its place among the recordings uploaded for the player, and how many those are.
+  place: number;
+  of: number;
+}
+
+// The tracks uploaded for the player of the track in scope. A track keeps its row
+// once it is cut, and its clips have longer ids.
+function playerTrackCountSql(upToThis: boolean): SQL {
+  const seg = sessionSegments;
+  return sql`(select count(*) from ${seg} "other"
+    where "other"."session_id" = ${seg.sessionId} and "other"."user_id" = ${seg.userId}
+      and length("other"."segment_id") = length(${seg.segmentId})
+      ${upToThis ? sql`and "other"."segment_id" <= ${seg.segmentId}` : sql``})`;
 }
 
 // ClipFailures as one JSON value, over a session's segments.
@@ -1065,7 +1090,11 @@ export function clipFailuresSql(): SQL<ClipFailures> {
     'goneTracks', coalesce(jsonb_agg(
       jsonb_build_object('username', ${seg.username}, 'player', ${playerTrackSql()},
         'hasMore', ${playerHasMoreSql()}) order by ${seg.segmentId})
-      filter (where ${goneTrackSql()}), '[]')
+      filter (where ${goneTrackSql()}), '[]'),
+    'breakingTracks', coalesce(jsonb_agg(
+      jsonb_build_object('username', ${seg.username}, 'place', ${playerTrackCountSql(true)},
+        'of', ${playerTrackCountSql(false)}) order by ${seg.segmentId})
+      filter (where ${breakingTrackSql()}), '[]')
   )`;
 }
 

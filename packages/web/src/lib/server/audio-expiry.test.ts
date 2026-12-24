@@ -42,7 +42,7 @@ function problem(
     audioBucket: "audio",
     audioKept: AHEAD,
     transcribedClips: 3,
-    gaps: { lost: 0, failed: 2, seconds: 60 },
+    gaps: { lost: 0, breaking: 0, failed: 2, seconds: 60 },
     leftOut: 0,
     notesLost: false,
     noRecap: false,
@@ -57,6 +57,7 @@ function problem(
       notFoundClips: 0,
       expiredClips: 0,
       goneTracks: [],
+      breakingTracks: [],
       ...clipFailures,
     },
     ...overrides,
@@ -65,7 +66,15 @@ function problem(
 
 const note = (expired: number) =>
   missingAudioNote(
-    { clips: 2, seconds: 120, unknownLength: 0, notFound: 2, expired, goneTracks: [] },
+    {
+      clips: 2,
+      seconds: 120,
+      unknownLength: 0,
+      notFound: 2,
+      expired,
+      goneTracks: [],
+      breakingTracks: 0,
+    },
     null,
     { hasTranscript: true, hasRecap: true },
   );
@@ -75,6 +84,9 @@ const fix = (audioKept: AudioKept | null) => clipFailureFix({ retryableClips: 2,
 describe("a session whose audio expired", () => {
   it("says for how long Libby keeps it, and what an admin may still do", () => {
     const failure = describeSessionFailure(EXPIRED);
+    // The audio of a recording she couldn't convert is as old.
+    const breakingTracks = [{ username: "Pip", place: 1, of: 1 }];
+    expect(describeSessionFailure(EXPIRED, { breakingTracks })).toEqual(failure);
     expect(failure.reason).toBe(
       "Libby no longer has this session's audio. She keeps it for 30 days.",
     );

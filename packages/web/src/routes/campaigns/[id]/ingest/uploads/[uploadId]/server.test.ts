@@ -2,8 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 // What a page that lost the answer to its upload is told.
 const keep = vi.hoisted(() => ({
-  uploadedSessionId: vi.fn((...parts: unknown[]) => parts.join("-")),
-  uploadState: vi.fn(),
+  whatBecameOf: vi.fn(),
 }));
 vi.mock("$lib/server/keep-upload", () => keep);
 const { GET } = await import("./+server.ts");
@@ -24,7 +23,10 @@ const ask = async (user: string | null, search = "") => {
 beforeEach(() => vi.clearAllMocks());
 
 it("tells people about their own upload only", async () => {
-  keep.uploadState.mockResolvedValue("saved");
+  keep.whatBecameOf.mockImplementation(async (...upload) => ({
+    state: "saved",
+    sessionId: upload.join("-"),
+  }));
   expect(await ask("mae", "?kind=tracks")).toEqual({
     status: 200,
     body: { state: "saved", url: "/campaigns/c1/sessions/tracks-c1-mae-u1" },
@@ -33,11 +35,11 @@ it("tells people about their own upload only", async () => {
     body: { url: "/campaigns/c1/sessions/room-c1-tobin-u1" },
   });
   expect(await ask(null)).toEqual({ status: 401 });
-  expect(keep.uploadState).toHaveBeenCalledTimes(2);
+  expect(keep.whatBecameOf).toHaveBeenCalledTimes(2);
 });
 
 it("says so when it can't tell", async () => {
   vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
-  keep.uploadState.mockRejectedValue(new Error("database down"));
+  keep.whatBecameOf.mockRejectedValue(new Error("database down"));
   expect(await ask("mae")).toEqual({ status: 503 });
 });

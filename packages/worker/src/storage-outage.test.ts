@@ -70,6 +70,7 @@ vi.mock("@rainbot/db", async () => ({
   ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   JOB_QUEUES: {},
   SPLIT_TRACK_RETRIES: 3,
+  TRACK_BREAKS_FFMPEG: "Libby couldn't prepare a track",
   TRACK_SPLIT_EXHAUSTED: "Libby couldn't split a track",
   claimInference: async () => true,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),

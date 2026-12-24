@@ -27,6 +27,8 @@ import {
   clipFailureFix,
   describeSessionFailure,
   isSessionExpired,
+  bothFixes,
+  breakingTracksFix,
   type FailureFix,
   type SessionFailureReason,
 } from "./session-failure";
@@ -211,16 +213,18 @@ function problemReason(
     case "failed":
       return failure?.reason ?? "";
     case "partial": {
-      const { lost, failed, seconds } = problem.gaps;
-      const clips = lost + failed;
+      const { lost, breaking, failed, seconds } = problem.gaps;
+      const gaps = lost + breaking + failed;
       const gone = goneTracksNote(problem.clipFailures.goneTracks, problem);
-      if (gone && clips === 0) return gone;
+      if (gone && gaps === 0) return gone;
       const missing = seconds > 0 ? `, ${gapsLength(seconds)}` : "";
       const parts = [
         lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
+        breaking > 0 &&
+          `${plural(breaking, "recording", "recordings")} she couldn't prepare for transcribing`,
         failed > 0 && `${plural(failed, "clip", "clips")} ${clipsMissedFor(problem)}`,
       ].filter(Boolean);
-      return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.${gone ? ` ${gone}` : ""}`;
+      return `Libby finished this session with ${plural(gaps, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.${gone ? ` ${gone}` : ""}`;
     }
     case "stuck":
       // Listed only once no clip and no bot heartbeat has arrived for a
@@ -376,6 +380,15 @@ function problemRetry(
 function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
   if (failure) return failure.fix;
   if (problem.kind !== "partial") return null;
+  const { breakingTracks } = problem.clipFailures;
+  const others = missingAudioFix(problem);
+  return breakingTracks.length > 0
+    ? bothFixes(others, breakingTracksFix(breakingTracks, problem))
+    : others;
+}
+
+// For clips and tracks that another run may still get.
+function missingAudioFix(problem: SessionProblem): FailureFix | null {
   const { failedClips, audioBucket, audioKept } = problem;
   const { goneTracks, notFoundClips, expiredClips } = problem.clipFailures;
   if (failedClips === 0) return goneTracks.length > 0 ? audioNotFoundFix(null, audioKept) : null;

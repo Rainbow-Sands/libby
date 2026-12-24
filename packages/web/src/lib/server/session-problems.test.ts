@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SessionProblem } from "@rainbot/db";
+import type { ClipFailures, SessionProblem } from "@rainbot/db";
 import { sessionTitle } from "$lib/sessions";
 import { formatDuration, toProblemView } from "./session-problems.ts";
 
@@ -13,6 +13,8 @@ const now = new Date("2026-12-18T20:00:00Z");
 type Overrides = Partial<Omit<SessionProblem, "clipFailures">> & {
   clipFailures?: Partial<SessionProblem["clipFailures"]>;
 };
+
+const NO_GAPS = { lost: 0, breaking: 0, failed: 0, seconds: 0 };
 
 function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
   return {
@@ -37,7 +39,7 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
     audioKept: null,
     audioBucket: null,
     transcribedClips: 3,
-    gaps: { lost: 0, failed: 0, seconds: 0 },
+    gaps: { lost: 0, breaking: 0, failed: 0, seconds: 0 },
     leftOut: 0,
     notesLost: false,
     noRecap: false,
@@ -53,6 +55,7 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
       notFoundClips: 0,
       expiredClips: 0,
       goneTracks: [],
+      breakingTracks: [],
       ...clipFailures,
     },
   };
@@ -105,7 +108,7 @@ describe("toProblemView", () => {
           failedClips: 2,
           clipFailures: { notFoundClips },
           audioBucket: "libby-audio",
-          gaps: { lost: 0, failed: 2, seconds: 0 },
+          gaps: { lost: 0, breaking: 0, failed: 2, seconds: 0 },
         }),
         now,
       );
@@ -127,14 +130,14 @@ describe("toProblemView", () => {
       problem({
         kind: "partial",
         sessionStatus: "done",
-        gaps: { lost: 2, failed: 0, seconds: 330 },
+        gaps: { lost: 2, breaking: 0, failed: 0, seconds: 330 },
       }),
       now,
     );
     expect(lostOnly.reason).toBe(
       "Libby finished this session with 2 gaps in the transcript, about 6 minutes: 2 clips never saved.",
     );
-    const short = problem({ kind: "partial", gaps: { lost: 2, failed: 0, seconds: 6 } });
+    const short = problem({ kind: "partial", gaps: { ...NO_GAPS, lost: 2, seconds: 6 } });
     expect(toProblemView(short, now).reason).toBe(
       "Libby finished this session with 2 gaps in the transcript, under a minute in all: 2 clips never saved.",
     );
@@ -145,7 +148,7 @@ describe("toProblemView", () => {
         kind: "partial",
         sessionStatus: "done",
         failedClips: 3,
-        gaps: { lost: 1, failed: 1, seconds: 0 },
+        gaps: { lost: 1, breaking: 0, failed: 1, seconds: 0 },
       }),
       now,
     );
@@ -420,7 +423,7 @@ describe("failed sessions", () => {
       /^The storage answered, but the audio isn't in the audio bucket/,
     );
     expect(gone.retry).toMatchObject({ action: "retryFailedTranscriptions", label: "Run again" });
-    const gaps = { lost: 0, failed: 2, seconds: 0 };
+    const gaps = { lost: 0, breaking: 0, failed: 2, seconds: 0 };
     const both = toProblemView(
       problem({
         ...partial,
@@ -449,7 +452,7 @@ describe("failed sessions", () => {
         kind: "partial",
         sessionStatus: "done",
         failedClips: 1,
-        gaps: { lost: 0, failed: 1, seconds: 0 },
+        gaps: { lost: 0, breaking: 0, failed: 1, seconds: 0 },
         clipFailures: { storageClips: 1, storageHeldFor: "7 days" },
       }),
       now,
@@ -477,5 +480,52 @@ describe("formatDuration", () => {
     expect(formatDuration(20)).toBe("under a minute");
     expect(formatDuration(90)).toBe("2 minutes");
     expect(formatDuration(3 * 3600 + 25 * 60)).toBe("3h 25m");
+  });
+
+  it("says whose recordings the conversion broke on, and what to do", () => {
+    const pip = { username: "Pip", place: 1, of: 1 };
+    const partial = (
+      breakingTracks: ClipFailures["breakingTracks"],
+      { gaps, ...more }: Partial<SessionProblem> = {},
+    ) =>
+      toProblemView(
+        problem({
+          kind: "partial",
+          sessionStatus: "done",
+          error: null,
+          unsplitTracks: breakingTracks.length,
+          clipFailures: { breakingTracks },
+          ...more,
+          gaps: { ...NO_GAPS, ...gaps, breaking: breakingTracks.length },
+        }),
+        now,
+      );
+    const one = partial([pip]);
+    expect(one.reason).toBe(
+      "Libby finished this session with 1 gap in the transcript: 1 recording she couldn't prepare for transcribing.",
+    );
+    const text =
+      "Libby tried several times to convert this recording (Pip's), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more. If that fails too, what she has already written stays.";
+    const also =
+      "If it keeps failing, first make sure you have all of this session's recordings. Save this one again as MP3 or WAV, delete this session from its page, then upload all the recordings again.";
+    expect(one.fix).toEqual({ text, also, href: null, label: null });
+    expect(one.retry).toMatchObject({ action: "retryFailedTranscriptions", label: "Run again" });
+
+    const several = partial([pip, { username: "Quill", place: 2, of: 3 }]);
+    expect(several.fix?.text).toMatch(
+      /convert these recordings \(Pip's and number 2 of Quill's 3 recordings, in the order they were uploaded\), but/,
+    );
+    const nameless = partial([{ username: null, place: 1, of: 2 }, pip]);
+    expect(nameless.fix?.text).toContain(
+      "(Pip's and number 1 of 2 recordings from a player without a name, in the order they were uploaded)",
+    );
+    expect(several.fix?.also).toMatch(/Save these again as MP3 or WAV, /);
+
+    const besides = partial([pip], { failedClips: 2, gaps: { ...NO_GAPS, failed: 2 } });
+    expect(besides.reason).toMatch(
+      /3 gaps in the transcript: 1 recording she couldn't prepare for transcribing and 2 clips/,
+    );
+    expect(besides.fix?.text).toMatch(/^Check that the transcription provider/);
+    expect(besides.fix?.also).toBe(`${text}\n\n${also}`);
   });
 });

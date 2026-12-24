@@ -74,3 +74,16 @@ it.each([0, 3])("cuts the tracks, with %i failed clips", (failedTranscriptions) 
 it("offers the failed clips apart once every track is cut", () => {
   expect(body({ failedTranscriptions: 3 })).toMatch(/Transcribe 3 failed clips again/);
 });
+
+it("tells what to do about recordings the conversion breaks on, in two paragraphs", () => {
+  const broken = describeSessionFailure("No clip could be transcribed", {
+    retryableClips: 0,
+    breakingTracks: [{ username: "Pip", place: 1, of: 1 }],
+  });
+  const html = body({ unsplitTracks: true, failure: { ...broken, detail: null } });
+  expect(html).toMatch(/Use Run again to have her try once more\. (<!--.*?-->)*<\/p>/);
+  expect(html).toMatch(/<p class="failure-fix[^>]*>If it keeps failing, first make sure/);
+  expect(html).toContain('action="?/retryFailedTranscriptions"');
+  expect(html).not.toContain("already written stays");
+  expect(html).not.toContain("None of this session's audio was saved");
+});

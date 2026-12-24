@@ -218,6 +218,25 @@ describe("toWav", () => {
       expect(runs()).toBe(1);
     });
 
+    it("ends the check with good files with the job too", async () => {
+      fakeFfmpegWith(STUCK, CRASH);
+      const stop = new AbortController();
+      const failure = failureOf(toWav(input, wav, { signal: stop.signal }));
+      await vi.waitFor(() => expect(existsSync(path.join(dir, "checks"))).toBe(true));
+      stop.abort();
+      expect(await failure).toMatchObject({ suspect: null, mediaFailure: false });
+      expect(started().filter(isRunning)).toEqual([]);
+      expect(runs()).toBe(1);
+    });
+
+    it("tries good files in the folder of the upload, whose disk may be the trouble", async () => {
+      fakeFfmpegWith(`echo "$output" >> "$DIR/outputs"; ${GOOD}`, CRASH, CRASH);
+      expect(await failureOf(toWav(input, wav))).toMatchObject({ suspect: "crashed" });
+      const outputs = readFileSync(path.join(dir, "outputs"), "utf8").trim().split("\n");
+      expect(new Set(outputs.map((output) => path.dirname(output)))).toEqual(new Set([dir]));
+      expect(outputs).not.toContain(wav);
+    });
+
     it("ends with the worker", async () => {
       fakeFfmpeg(STUCK_ALONE);
       const code = `

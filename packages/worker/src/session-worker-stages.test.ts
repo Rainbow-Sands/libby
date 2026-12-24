@@ -143,6 +143,7 @@ vi.mock("./notify.ts", () => notify);
 vi.mock("./detect-speakers.ts", () => speakers);
 vi.mock("./split-track.ts", () => tracks);
 
+const { TRACK_BREAKS_FFMPEG } = await import("@rainbot/db");
 const { ArtifactIntegrityError } = await import("@rainbot/storage");
 const {
   MODEL_WAIT_SECONDS,
@@ -1561,7 +1562,7 @@ describe("splitTrackOne", () => {
       }
       expect(db.failTrackSplit).not.toHaveBeenCalled();
       await splitTrackOne("job-1", job, undefined, 3);
-      expect(db.failTrackSplit).toHaveBeenCalledExactlyOnceWith(job, TRACK_SPLIT_UNREADABLE);
+      expect(db.failTrackSplit).toHaveBeenCalledExactlyOnceWith(job, TRACK_BREAKS_FFMPEG);
       tracks.splitTrack.mockReset();
     },
   );

@@ -91,18 +91,33 @@ describe("partial transcript notice", () => {
     expect(goneTracksNote(twice(true), both)).toBe(goneTracksNote(partly(null), both));
   });
 
+  test("says what is missing when the conversion broke on uploaded recordings", () => {
+    const none = { clips: 0, seconds: 0, unknownLength: 0, goneTracks: [] };
+    expect(missingAudioNote({ ...none, breakingTracks: 1 }, null, both)).toBe(
+      "Libby couldn't prepare 1 of the uploaded recordings for transcribing, so what was said in it is missing from the transcript and recap.",
+    );
+    expect(
+      missingAudioNote({ ...none, breakingTracks: 2 }, null, {
+        hasTranscript: true,
+        hasRecap: false,
+      }),
+    ).toBe(
+      "Libby couldn't prepare 2 of the uploaded recordings for transcribing, so what was said in them is missing from the transcript.",
+    );
+  });
+
   test("tells a gone recording apart from clips that couldn't be transcribed", () => {
     const none = { clips: 0, seconds: 0, unknownLength: 0 };
     const neither = { hasTranscript: false, hasRecap: false };
-    expect(missingAudioNote({ ...none, goneTracks: [] }, null, both)).toBeNull();
+    expect(missingAudioNote({ ...none, goneTracks: [], breakingTracks: 0 }, null, both)).toBeNull();
     for (const kept of [both, neither]) {
-      expect(missingAudioNote({ ...none, goneTracks: gone("Pip") }, null, kept)).toBe(
-        goneTracksNote(gone("Pip"), kept),
-      );
+      expect(
+        missingAudioNote({ ...none, goneTracks: gone("Pip"), breakingTracks: 0 }, null, kept),
+      ).toBe(goneTracksNote(gone("Pip"), kept));
     }
     expect(
       missingAudioNote(
-        { ...none, clips: 2, unknownLength: 2, goneTracks: gone("Pip") },
+        { ...none, clips: 2, unknownLength: 2, goneTracks: gone("Pip"), breakingTracks: 0 },
         null,
         both,
       ),
@@ -134,12 +149,12 @@ it("says when the service answered but heard nothing", () => {
 });
 
 describe("the note on what is missing", () => {
-  const gaps = { clips: 3, seconds: 250, unknownLength: 0, goneTracks: [] };
+  const gaps = { clips: 3, seconds: 250, unknownLength: 0, goneTracks: [], breakingTracks: 0 };
 
   const LINES = { hasTranscript: true, hasRecap: true };
   const NOTHING = { hasTranscript: false, hasRecap: false };
   const RECAP_ONLY = { hasTranscript: false, hasRecap: true };
-  const one = { clips: 1, seconds: 50, unknownLength: 0, goneTracks: [] };
+  const one = { clips: 1, seconds: 50, unknownLength: 0, goneTracks: [], breakingTracks: 0 };
   const MISS = ", so the transcript and recap may miss what was said then.";
   const NONE = ". There is no transcript or recap.";
 

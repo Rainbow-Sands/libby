@@ -184,7 +184,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   gap (`TRACK_RECORDING_GONE`) that the pages name the player of. It counts as uncut
   too, so a new run asks for it again; a finished session that gets nothing that way
   keeps its results (`tracksGaveNothing`), unless an earlier run got text that was never published
-  (`hasUnpublishedText`, which also keeps Run again from being refused, `getMissedAudio`). Startup
+  (`hasUnpublishedText`, which also keeps Run again from being refused, `getMissedAudio`). So does one
+  that ffmpeg broke on at every try (`TRACK_BREAKS_FFMPEG`), since a newer ffmpeg may get through it;
+  but such a track never keeps a finished session from being transcribed again. Startup
   reconciliation and `restartStuckRun` queue a waiting track's split again
   rather than writing it off.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
