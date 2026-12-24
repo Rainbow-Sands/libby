@@ -1,0 +1,164 @@
+import type { StoredUpload } from "@rainbot/db";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetUploadStorage, uploadStorage as storage } from "../../test/upload-storage.ts";
+
+// The answer to an upload matches what was saved, whatever fails and when.
+
+const db = vi.hoisted(() => ({
+  getUploadedSessionState: vi.fn(async (_id: string): Promise<string | null> => null),
+}));
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rainbot/db")>()),
+  ...db,
+}));
+vi.mock(
+  "@rainbot/storage",
+  async () => (await import("../../test/upload-storage.ts")).uploadStorageModule,
+);
+
+const { keepUpload, sessionIdToFill, uploadedSessionId, uploadState, whileArriving } =
+  await import("./keep-upload.ts");
+
+const NAME = "0123456789abcdef0123456789abcdef";
+const upload: StoredUpload = {
+  version: 1,
+  kind: "room",
+  sessionId: "room-1",
+  campaignId: "c1",
+  userId: "lyra",
+  startedAt: new Date(0),
+  recordingObjectKey: "sessions/room-1/a1/recording.m4a",
+  expectedSpeakers: null,
+};
+const down = () => Promise.reject(new Error("database down"));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  resetUploadStorage();
+  db.getUploadedSessionState.mockReset().mockResolvedValue(null);
+});
+afterEach(() => vi.useRealTimers());
+
+async function keep() {
+  const kept = keepUpload(upload);
+  await vi.advanceTimersByTimeAsync(30_000);
+  return kept;
+}
+
+describe("keepUpload", () => {
+  it("notes the upload before it makes the session", async () => {
+    storage.settleStoredUpload.mockImplementationOnce(async () => {
+      expect(storage.noted.has("room-1")).toBe(true);
+      return "created";
+    });
+    expect(await keep()).toBe("saved");
+  });
+
+  it.each(["exists", "duplicate"] as const)(
+    "is saved when the session is there (%s)",
+    async (r) => {
+      storage.settleStoredUpload.mockResolvedValueOnce(r);
+      expect(await keep()).toBe("saved");
+    },
+  );
+
+  it("tries again when the database fails for a moment", async () => {
+    storage.settleStoredUpload.mockImplementationOnce(down).mockImplementationOnce(down);
+    expect(await keep()).toBe("saved");
+    expect(storage.settleStoredUpload).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["is away", down],
+    ["never answers", () => new Promise<never>(() => {})],
+  ])("leaves the session to the worker when the database %s", async (_how, settle) => {
+    storage.settleStoredUpload.mockImplementation(settle);
+    expect(await keep()).toBe("pending");
+    expect(storage.noted.has("room-1")).toBe(true);
+    expect(storage.deleted).toEqual([]);
+  });
+
+  describe("without a note", () => {
+    beforeEach(() => void storage.noteStoredUpload.mockRejectedValue(new Error("storage down")));
+
+    it("is saved all the same when the session is made", async () => {
+      expect(await keep()).toBe("saved");
+    });
+
+    it("keeps nothing when the session can't be made", async () => {
+      storage.settleStoredUpload.mockImplementation(down);
+      expect(await keep()).toBe("failed");
+      expect(storage.deleted).toEqual(["sessions/room-1/a1/recording.m4a"]);
+    });
+
+    it("is saved when only the answer to the commit was lost", async () => {
+      storage.settleStoredUpload.mockImplementation(down);
+      db.getUploadedSessionState.mockResolvedValue("saved");
+      expect(await keep()).toBe("saved");
+      expect(storage.deleted).toEqual([]);
+    });
+
+    it.each([
+      ["is away", down],
+      ["never answers", () => new Promise<never>(() => {})],
+    ])("claims nothing, and deletes nothing, while the database %s", async (_how, settle) => {
+      storage.settleStoredUpload.mockImplementation(settle);
+      db.getUploadedSessionState.mockImplementation(down);
+      expect(await keep()).toBe("unknown");
+      expect(storage.deleted).toEqual([]);
+    });
+  });
+});
+
+describe("the session of an upload", () => {
+  it("is the same for the same upload of the same person to the same campaign", () => {
+    const id = uploadedSessionId("room", "c1", "lyra", NAME);
+    expect(id).toMatch(/^room-[0-9a-f]{22}$/);
+    expect(uploadedSessionId("room", "c1", "lyra", NAME)).toBe(id);
+    expect(uploadedSessionId("tracks", "c1", "lyra", NAME)).toMatch(/^manual-[0-9a-f]{22}$/);
+    const others = [
+      uploadedSessionId("room", "c2", "lyra", NAME),
+      uploadedSessionId("room", "c1", "pip", NAME),
+      uploadedSessionId("room", "c1", "lyra", NAME.replace("0", "1")),
+      // Without a usable name each upload is its own.
+      uploadedSessionId("room", "c1", "lyra", null),
+      uploadedSessionId("room", "c1", "lyra", "../x"),
+      uploadedSessionId("room", "c1", "lyra", "../x"),
+    ];
+    expect(new Set([id, ...others]).size).toBe(7);
+  });
+
+  it("is a new one when the first was deleted", async () => {
+    const id = uploadedSessionId("room", "c1", "lyra", NAME);
+    expect(await sessionIdToFill("room", "c1", "lyra", NAME)).toBe(id);
+    db.getUploadedSessionState.mockResolvedValue("deleted");
+    expect(await sessionIdToFill("room", "c1", "lyra", NAME)).not.toBe(id);
+    db.getUploadedSessionState.mockImplementation(down);
+    expect(await sessionIdToFill("room", "c1", "lyra", NAME)).toBe(id);
+  });
+});
+
+describe("uploadState", () => {
+  it("tells what became of an upload", async () => {
+    expect(await uploadState("room-1")).toBe("none");
+    await whileArriving("room-1", async () => {
+      await whileArriving("room-1", async () => {});
+      expect(await uploadState("room-1")).toBe("arriving");
+      expect(await uploadState("room-2")).toBe("none");
+    });
+    await expect(whileArriving("room-1", down)).rejects.toThrow();
+    expect(await uploadState("room-1")).toBe("none");
+    storage.noted.add("room-1");
+    expect(await uploadState("room-1")).toBe("pending");
+    db.getUploadedSessionState.mockResolvedValue("saved");
+    expect(await uploadState("room-1")).toBe("saved");
+  });
+
+  it("can say that an upload is safe while the database is away, but not that it isn't", async () => {
+    db.getUploadedSessionState.mockImplementation(down);
+    await expect(uploadState("room-1")).rejects.toThrow("database down");
+    storage.noted.add("room-1");
+    expect(await uploadState("room-1")).toBe("pending");
+  });
+});

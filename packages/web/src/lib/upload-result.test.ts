@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UPLOAD_FAILED, UPLOAD_TOO_LARGE, uploadOutcome } from "./upload-result.ts";
+import { UPLOAD_TOO_LARGE, uploadOutcome } from "./upload-result.ts";
 
 describe("uploadOutcome", () => {
   it("follows the action's redirect to the campaign", () => {
@@ -48,11 +48,23 @@ describe("uploadOutcome", () => {
     expect(uploadOutcome(413, null)).toEqual({ kind: "error", message: UPLOAD_TOO_LARGE });
   });
 
-  it("falls back when the answer isn't the action's", () => {
-    expect(uploadOutcome(502, null)).toEqual({ kind: "error", message: UPLOAD_FAILED });
-    expect(uploadOutcome(400, { type: "failure", status: 400 })).toEqual({
-      kind: "error",
-      message: UPLOAD_FAILED,
+  it("hands on an upload whose session follows", () => {
+    const data = { pending: { unused: [] } };
+    expect(uploadOutcome(200, { type: "success", status: 200, data })).toEqual({
+      kind: "pending",
+      unused: [],
     });
+  });
+
+  it.each([
+    ["a proxy's page", 502, null],
+    [
+      "an error the action didn't expect",
+      500,
+      { type: "error" as const, status: 500, error: { message: "Internal Error" } },
+    ],
+    ["a failure without words", 400, { type: "failure" as const, status: 400 }],
+  ])("has to ask what became of it after %s", (_what, status, result) => {
+    expect(uploadOutcome(status, result)).toEqual({ kind: "lost" });
   });
 });

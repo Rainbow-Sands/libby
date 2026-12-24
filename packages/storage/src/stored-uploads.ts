@@ -1,0 +1,117 @@
+import {
+  createUploadedSession,
+  listOrphanedAudioObjects,
+  storedUploadKeys,
+  storedUploadSchema,
+  type StoredUpload,
+  type UploadSessionResult,
+} from "@rainbot/db";
+import { getAudioStorage } from "./object-storage.ts";
+
+// Notes about uploads whose audio is stored and whose session isn't made yet,
+// kept beside the audio: the database may be what is away. The web app writes
+// one after the last file of an upload, makes the session, and deletes the note;
+// the worker does the rest for those left over (sweepStoredUploads).
+
+const PREFIX = "uploads/";
+const noteKey = (sessionId: string) => `${PREFIX}${encodeURIComponent(sessionId)}.json`;
+
+// Where one try at an upload stores a file. Each try has keys of its own, so one
+// that fails late never deletes or replaces what another try saved.
+export function uploadObjectKey(sessionId: string, attempt: string, file: string): string {
+  return `sessions/${[sessionId, attempt, file].map(encodeURIComponent).join("/")}`;
+}
+
+export async function noteStoredUpload(upload: StoredUpload): Promise<void> {
+  const body = new TextEncoder().encode(JSON.stringify(upload));
+  await getAudioStorage().uploadBytes(noteKey(upload.sessionId), body, "application/json");
+}
+
+export async function isUploadNoted(sessionId: string): Promise<boolean> {
+  const storage = getAudioStorage();
+  try {
+    await storage.downloadText(noteKey(sessionId));
+    return true;
+  } catch (error) {
+    if (await storage.isMissing(error)) return false;
+    throw error;
+  }
+}
+
+// Makes the session of a stored upload, or finds out why there is none to make,
+// and clears up: the note, and the files when nothing will ever use them. Throws
+// while the session can't be made yet, and then leaves both.
+export async function settleStoredUpload(
+  upload: StoredUpload,
+  options: { recheck?: boolean } = {},
+): Promise<UploadSessionResult> {
+  const result = await createUploadedSession(upload, options);
+  if (result !== "created" && result !== "exists") {
+    await discardAudio(storedUploadKeys(upload));
+  }
+  await getAudioStorage()
+    .deleteObjects([noteKey(upload.sessionId)])
+    // The worker finds it, and then only that all is done.
+    .catch((error: unknown) =>
+      console.error(`[uploads] could not delete the note of ${upload.sessionId}:`, error),
+    );
+  return result;
+}
+
+// Deletes audio no session uses, now or, when storage refuses, in a later sweep
+// of orphaned objects. Never rejects: audio left behind does no harm.
+export async function discardAudio(objectKeys: readonly string[]): Promise<void> {
+  if (!objectKeys.length) return;
+  let left: readonly string[] = objectKeys;
+  try {
+    left = await getAudioStorage().deleteObjects(objectKeys);
+  } catch (error) {
+    console.error("[uploads] could not delete unused audio:", error);
+  }
+  await listOrphanedAudioObjects(left).catch((error: unknown) =>
+    console.error("[uploads] could not list unused audio for removal:", error),
+  );
+}
+
+export interface WaitingUpload {
+  sessionId: string;
+  since: Date;
+}
+
+// Uploads that wait for their session, oldest first.
+export async function listStoredUploads(): Promise<WaitingUpload[]> {
+  const notes = await getAudioStorage().listObjects(PREFIX);
+  return notes
+    .map(({ objectKey, modifiedAt }) => ({
+      sessionId: decodeURIComponent(objectKey.slice(PREFIX.length).replace(/\.json$/, "")),
+      since: modifiedAt,
+    }))
+    .toSorted((a, b) => a.since.getTime() - b.since.getTime());
+}
+
+// Makes the sessions of uploads the web app stored and couldn't finish. One that
+// fails is left for the next sweep and holds up no other.
+export async function sweepStoredUploads(): Promise<void> {
+  for (const { sessionId, since } of await listStoredUploads()) {
+    try {
+      const note = await getAudioStorage().downloadText(noteKey(sessionId));
+      const upload = storedUploadSchema.parse(JSON.parse(note));
+      const result = await settleStoredUpload(upload, { recheck: true });
+      const { campaignId, userId } = upload;
+      if (result === "created") {
+        console.log(`[uploads] made session ${sessionId}, uploaded at ${since.toISOString()}`);
+      } else if (result !== "exists") {
+        console.warn(
+          `[uploads] deleted the audio of upload ${sessionId} by ${userId} to campaign ${campaignId}: ${result}`,
+        );
+      }
+    } catch (error) {
+      // The web app settled it first.
+      if (await getAudioStorage().isMissing(error)) continue;
+      console.error(
+        `[uploads] upload ${sessionId}, waiting since ${since.toISOString()}, still has no session:`,
+        error,
+      );
+    }
+  }
+}

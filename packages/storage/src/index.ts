@@ -30,3 +30,13 @@ export {
 } from "./orphaned-objects.ts";
 export { isStorageUnavailable } from "./unavailable.ts";
 export { sharedBucketName, warnAboutSharedBucket } from "./shared-bucket.ts";
+export {
+  discardAudio,
+  isUploadNoted,
+  listStoredUploads,
+  noteStoredUpload,
+  settleStoredUpload,
+  sweepStoredUploads,
+  uploadObjectKey,
+  type WaitingUpload,
+} from "./stored-uploads.ts";

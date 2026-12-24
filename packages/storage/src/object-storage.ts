@@ -463,6 +463,22 @@ export class ObjectStorage {
     return refused;
   }
 
+  // Every object under a prefix.
+  async listObjects(prefix: string): Promise<{ objectKey: string; modifiedAt: Date }[]> {
+    const objects: { objectKey: string; modifiedAt: Date }[] = [];
+    let ContinuationToken: string | undefined;
+    do {
+      const page = await this.#client.send(
+        new ListObjectsV2Command({ Bucket: this.#bucket, Prefix: prefix, ContinuationToken }),
+      );
+      for (const { Key, LastModified } of page.Contents ?? []) {
+        if (Key) objects.push({ objectKey: Key, modifiedAt: LastModified ?? new Date() });
+      }
+      ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (ContinuationToken);
+    return objects;
+  }
+
   async downloadText(
     objectKey: string,
     bucket = this.#bucket,

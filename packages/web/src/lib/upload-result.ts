@@ -13,6 +13,9 @@ export interface SavedUpload {
 export type UploadOutcome =
   | { kind: "redirect"; location: string }
   | { kind: "saved"; saved: SavedUpload }
+  | { kind: "pending"; unused: string[] }
+  // Not Libby's own answer: what became of the upload has to be asked.
+  | { kind: "lost" }
   | { kind: "error"; message: string };
 
 export function describeGoneSpeaker(file: string): string {
@@ -23,22 +26,35 @@ export const CHOOSE_ANOTHER_SPEAKER = "Choose another speaker and try again.";
 
 export const UPLOAD_TOO_LARGE =
   "These recordings are more than Libby can take in one upload. Try fewer or smaller files.";
-export const UPLOAD_FAILED = "The upload failed. Try again.";
+// The audio is stored, and the worker makes the session.
+export const UPLOAD_PENDING =
+  "Libby saved the upload, but can't add the session yet. It will appear in the campaign once she can, so you don't need to upload it again.";
+export const UPLOAD_NOT_SAVED =
+  "Libby couldn't save the upload and is looking into it. Nothing was added to the campaign, so please try again in a moment.";
 export const UPLOAD_INTERRUPTED =
-  "The upload was interrupted. Check your connection and try again.";
+  "The upload was interrupted before Libby had all of it. Check your connection and try again.";
+export const UPLOAD_UNCERTAIN =
+  "The connection was lost, so Libby can't tell you yet whether the upload arrived. Try again in a moment. She won't add the session twice.";
+// Where the browser wouldn't know the upload again after a reload.
+export const UPLOAD_UNCERTAIN_HERE =
+  "The connection was lost, so Libby can't tell you yet whether the upload arrived. Keep this page open and try again in a moment. She won't add the session twice.";
 
 export function uploadOutcome(status: number, result: ActionResult | null): UploadOutcome {
   if (status === 413) return { kind: "error", message: UPLOAD_TOO_LARGE };
   if (result?.type === "redirect") return { kind: "redirect", location: result.location };
-  const saved = result?.type === "success" ? (result.data?.saved as SavedUpload | undefined) : null;
-  if (saved) return { kind: "saved", saved };
-  if (result?.type === "failure") {
-    const message = (result.data as { message?: unknown } | undefined)?.message;
-    return { kind: "error", message: typeof message === "string" ? message : UPLOAD_FAILED };
+  if (result?.type === "success") {
+    const { saved, pending } = (result.data ?? {}) as {
+      saved?: SavedUpload;
+      pending?: { unused: string[] };
+    };
+    if (saved) return { kind: "saved", saved };
+    if (pending) return { kind: "pending", unused: pending.unused };
   }
-  if (result?.type === "error") {
-    const message = (result.error as { message?: unknown } | undefined)?.message;
-    return { kind: "error", message: typeof message === "string" ? message : UPLOAD_FAILED };
+  // An error the action didn't expect says nothing of the upload.
+  if (result?.type === "failure" || (result?.type === "error" && status < 500)) {
+    const said = result.type === "failure" ? result.data : result.error;
+    const message = (said as { message?: unknown } | undefined)?.message;
+    if (typeof message === "string") return { kind: "error", message };
   }
-  return { kind: "error", message: UPLOAD_FAILED };
+  return { kind: "lost" };
 }

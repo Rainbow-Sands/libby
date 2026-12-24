@@ -524,6 +524,7 @@ export {
   deferOrphanedObjects,
   forgetOrphanedObjects,
   listOrphanedAudioObject,
+  listOrphanedAudioObjects,
   listOrphanedObjects,
   type OrphanedObject,
 } from "./orphaned-objects.ts";
@@ -701,6 +702,14 @@ export {
   type SpeakerChoice,
   type SpeakerDetectionTarget,
 } from "./speakers.ts";
+export {
+  createUploadedSession,
+  getUploadedSessionState,
+  storedUploadKeys,
+  storedUploadSchema,
+  type StoredUpload,
+  type UploadSessionResult,
+} from "./uploads.ts";
 export {
   completeTrackSplit,
   createTrackUploadSession,

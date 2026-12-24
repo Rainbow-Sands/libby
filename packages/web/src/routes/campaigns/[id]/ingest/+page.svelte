@@ -9,12 +9,20 @@
   import {
     CHOOSE_ANOTHER_SPEAKER,
     describeGoneSpeaker,
-    UPLOAD_FAILED,
     UPLOAD_INTERRUPTED,
+    UPLOAD_NOT_SAVED,
+    UPLOAD_PENDING,
+    UPLOAD_TOO_LARGE,
+    UPLOAD_UNCERTAIN,
+    UPLOAD_UNCERTAIN_HERE,
     uploadOutcome,
     type SavedUpload,
   } from "$lib/upload-result";
+  import { uploadFate, uploadTicket, type UploadFate } from "$lib/upload-ticket";
   import type { ActionData, PageData } from "./$types";
+
+  type Mode = "room" | "tracks";
+  type Ticket = ReturnType<typeof uploadTicket>;
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
   // Who can be chosen as a speaker, asked again before each upload.
@@ -27,7 +35,7 @@
   // A failed per-player upload comes back to this page, so it reopens on that
   // form.
   // svelte-ignore state_referenced_locally
-  let mode = $state<"room" | "tracks">(form?.message ? "tracks" : "room");
+  let mode = $state<Mode>(form?.message ? "tracks" : "room");
 
   let recording = $state<File | null>(null);
   let dragging = $state(false);
@@ -52,6 +60,9 @@
   // Set once a session was saved without some of the files.
   // svelte-ignore state_referenced_locally
   let saved = $state<SavedUpload | null>(form?.saved ?? null);
+  // Set once the upload is safe and its session still to come.
+  // svelte-ignore state_referenced_locally
+  let pending = $state<{ unused: string[] } | null>(form?.pending ?? null);
 
   // Reads who is in the campaign now. A row whose speaker left asks for another
   // one, rather than quietly showing the first in the list. Says why this
@@ -121,7 +132,70 @@
     return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
   }
 
-  // XMLHttpRequest, because fetch cannot report upload progress.
+  // XMLHttpRequest, because fetch cannot report upload progress. Null when the
+  // connection fails.
+  function send(
+    url: string,
+    headers: Record<string, string>,
+    body: File | FormData,
+  ): Promise<XMLHttpRequest | null> {
+    return new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", url);
+      for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+      request.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable) progress = event.loaded / event.total;
+      });
+      request.addEventListener("load", () => resolve(request));
+      request.addEventListener("error", () => resolve(null));
+      request.send(body);
+    });
+  }
+
+  // The name to send an upload under, or null when it needs no sending: it was
+  // sent before and is safe, which this then shows.
+  async function ticketToSend(
+    kind: Mode,
+    ...upload: Parameters<typeof uploadTicket>
+  ): Promise<Ticket | null> {
+    const ticket = uploadTicket(...upload);
+    if (!ticket.sentBefore) return ticket;
+    const fate = await uploadFate(data.campaign.id, kind, ticket.id, 0);
+    if (fate.state === "saved" || fate.state === "pending") {
+      show(fate, ticket);
+      return null;
+    }
+    if (fate.state !== "deleted") return ticket;
+    // It is meant to be there again.
+    ticket.forget();
+    return uploadTicket(...upload);
+  }
+
+  // No answer of Libby's came. `answered` when something else did, such as a
+  // proxy's page or an error she didn't expect.
+  async function findOut(kind: Mode, ticket: Ticket, answered: boolean) {
+    progress = 1;
+    const fate = await uploadFate(data.campaign.id, kind, ticket.id);
+    show(fate, ticket);
+    if (fate.state === "none" || fate.state === "deleted") {
+      uploadError = answered ? UPLOAD_NOT_SAVED : UPLOAD_INTERRUPTED;
+    }
+  }
+
+  function show(fate: UploadFate, ticket: Ticket) {
+    if (fate.state === "saved") {
+      ticket.forget();
+      window.location.assign(fate.url);
+      return;
+    }
+    progress = null;
+    if (fate.state === "pending") pending = { unused: [] };
+    if (fate.state === "unknown") {
+      uploadError = ticket.lasts ? UPLOAD_UNCERTAIN : UPLOAD_UNCERTAIN_HERE;
+    }
+    if (fate.state === "pending") ticket.forget();
+  }
+
   async function uploadRecording(event: SubmitEvent) {
     event.preventDefault();
     if (!recording || progress !== null) return;
@@ -134,27 +208,35 @@
     const query = new URLSearchParams({ name: file.name, playedAt: started.toISOString() });
     if (speakers) query.set("speakers", speakers);
     if (!(await usable([file]))) return;
+    const ticket = await ticketToSend("room", data.campaign.id, [file]);
+    if (!ticket) return;
+    query.set("upload", ticket.id);
 
-    const request = new XMLHttpRequest();
-    request.open("POST", `/campaigns/${data.campaign.id}/ingest/recording?${query}`);
-    request.setRequestHeader("content-type", file.type || "application/octet-stream");
-    request.responseType = "json";
-    request.upload.addEventListener("progress", (progressEvent) => {
-      if (progressEvent.lengthComputable) progress = progressEvent.loaded / progressEvent.total;
-    });
-    request.addEventListener("load", () => {
-      if (request.status >= 200 && request.status < 300 && request.response?.url) {
-        window.location.assign(request.response.url);
-        return;
-      }
-      progress = null;
-      uploadError = request.response?.message ?? UPLOAD_FAILED;
-    });
-    request.addEventListener("error", () => {
-      progress = null;
-      uploadError = UPLOAD_INTERRUPTED;
-    });
-    request.send(file);
+    const request = await send(
+      `/campaigns/${data.campaign.id}/ingest/recording?${query}`,
+      { "content-type": file.type || "application/octet-stream", accept: "application/json" },
+      file,
+    );
+    const answer = request && parse(request.responseText);
+    if (answer?.url) return show({ state: "saved", url: answer.url }, ticket);
+    if (answer?.pending) return show({ state: "pending" }, ticket);
+    if (request?.status === 413) return refuse(UPLOAD_TOO_LARGE);
+    // An error she didn't expect says nothing of the upload.
+    if (request && answer?.message && request.status !== 500) return refuse(answer.message);
+    await findOut("room", ticket, request !== null);
+  }
+
+  function refuse(message: string) {
+    progress = null;
+    uploadError = message;
+  }
+
+  function parse(text: string): { url?: string; pending?: true; message?: string } | null {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
   }
 
   // The per-player form goes to its action the same way, for the same
@@ -166,43 +248,42 @@
     const formElement = event.currentTarget as HTMLFormElement;
     const body = new FormData(formElement);
     const files = body.getAll("audio").filter((entry) => entry instanceof File);
-    if (!(await usable(files, body.getAll("userId").map(String)))) return;
-    const request = new XMLHttpRequest();
-    request.open("POST", formElement.action);
-    request.setRequestHeader("accept", "application/json");
-    request.setRequestHeader("x-sveltekit-action", "true");
-    request.upload.addEventListener("progress", (progressEvent) => {
-      if (progressEvent.lengthComputable) progress = progressEvent.loaded / progressEvent.total;
-    });
-    request.addEventListener("load", () => {
-      let result: ActionResult | null = null;
-      try {
-        result = deserialize(request.responseText);
-      } catch {
-        // Not the action's answer; uploadOutcome falls back.
-      }
-      const outcome = uploadOutcome(request.status, result);
-      if (outcome.kind === "redirect") {
-        window.location.assign(outcome.location);
-        return;
-      }
-      progress = null;
-      if (outcome.kind === "saved") saved = outcome.saved;
-      else {
-        uploadError = outcome.message;
-        // Someone may have left while it was being sent.
-        void refreshSpeakers();
-      }
-    });
-    request.addEventListener("error", () => {
-      progress = null;
-      uploadError = UPLOAD_INTERRUPTED;
-    });
-    request.send(body);
+    const chosen = body.getAll("userId").map(String);
+    if (!(await usable(files, chosen))) return;
+    const ticket = await ticketToSend("tracks", data.campaign.id, files, chosen);
+    if (!ticket) return;
+
+    const request = await send(
+      `${formElement.action.split("?")[0]}?upload=${ticket.id}`,
+      { accept: "application/json", "x-sveltekit-action": "true" },
+      body,
+    );
+    if (!request) return findOut("tracks", ticket, false);
+    let result: ActionResult | null = null;
+    try {
+      result = deserialize(request.responseText);
+    } catch {
+      // Not the action's answer; uploadOutcome falls back.
+    }
+    const outcome = uploadOutcome(request.status, result);
+    if (outcome.kind === "redirect") {
+      return show({ state: "saved", url: outcome.location }, ticket);
+    }
+    if (outcome.kind === "lost") return findOut("tracks", ticket, true);
+    if (outcome.kind === "error") {
+      refuse(outcome.message);
+      // Someone may have left while it was being sent.
+      void refreshSpeakers();
+      return;
+    }
+    ticket.forget();
+    progress = null;
+    if (outcome.kind === "saved") saved = outcome.saved;
+    else pending = { unused: outcome.unused };
   }
 
   // An error belongs to the form it came from.
-  function chooseMode(next: "room" | "tracks") {
+  function chooseMode(next: Mode) {
     if (next !== mode) uploadError = null;
     mode = next;
   }
@@ -238,6 +319,15 @@
         {#each saved.unused as reason, index (index)}<li>{reason}</li>{/each}
       </ul>
       <p><a href={saved.url}>Open the session</a></p>
+    </div>
+  {:else if pending}
+    <div role="alert">
+      <p>{UPLOAD_PENDING}</p>
+      {#if pending.unused.length > 0}
+        <ul>
+          {#each pending.unused as reason, index (index)}<li>{reason}</li>{/each}
+        </ul>
+      {/if}
     </div>
   {:else}
   {#if data.waits}

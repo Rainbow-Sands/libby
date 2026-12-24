@@ -1,0 +1,141 @@
+// What happens once an upload's audio is stored: a note about it beside the
+// audio, then its session. The answer to the person has to match what was
+// saved, so it comes from here.
+import { getUploadedSessionState, storedUploadKeys, type StoredUpload } from "@rainbot/db";
+import {
+  discardAudio,
+  isUploadNoted,
+  noteStoredUpload,
+  settleStoredUpload,
+} from "@rainbot/storage";
+import { createHash, randomUUID } from "node:crypto";
+
+export type UploadKind = StoredUpload["kind"];
+const ID_PREFIX = { room: "room", tracks: "manual" } as const;
+
+// The session an upload becomes. The browser names each upload, and sends the
+// name again with another try, so that one upload becomes one session. The name
+// counts only together with the campaign and the person, which the server knows
+// itself: nobody can find or get in the way of somebody else's upload.
+export function uploadedSessionId(
+  kind: UploadKind,
+  campaignId: string,
+  userId: string,
+  uploadId: string | null,
+): string {
+  const name = uploadId && /^[\w-]{16,64}$/.test(uploadId) ? uploadId : randomUUID();
+  const hash = createHash("sha256").update(JSON.stringify([kind, campaignId, userId, name]));
+  return `${ID_PREFIX[kind]}-${hash.digest("hex").slice(0, 22)}`;
+}
+
+// The same, except that an upload whose session was deleted starts anew: a
+// deleted session never comes back.
+export async function sessionIdToFill(
+  ...[kind, campaignId, userId, uploadId]: Parameters<typeof uploadedSessionId>
+): Promise<string> {
+  const sessionId = uploadedSessionId(kind, campaignId, userId, uploadId);
+  const state = await getUploadedSessionState(sessionId).catch(() => null);
+  return state === "deleted" ? uploadedSessionId(kind, campaignId, userId, null) : sessionId;
+}
+
+// Uploads this process is receiving, by session, with how many tries at each.
+const arriving = new Map<string, number>();
+export async function whileArriving<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  arriving.set(sessionId, (arriving.get(sessionId) ?? 0) + 1);
+  try {
+    return await work();
+  } finally {
+    const left = arriving.get(sessionId)! - 1;
+    if (left) arriving.set(sessionId, left);
+    else arriving.delete(sessionId);
+  }
+}
+
+export type KeptUpload =
+  // Its session is there.
+  | "saved"
+  // Its session follows: the worker makes it from the note.
+  | "pending"
+  // Nothing was saved.
+  | "failed"
+  // The database gave no answer, and no note could be left.
+  | "unknown"
+  | "no-campaign";
+
+// Tries at the session before the answer is that it follows.
+const TRY_AGAIN_MS = [500, 2_000];
+// The person waits for the answer, and the database may not even refuse.
+const PATIENCE_MS = 20_000;
+
+export async function keepUpload(upload: StoredUpload): Promise<KeptUpload> {
+  const { sessionId } = upload;
+  const noted = await noteStoredUpload(upload).then(
+    () => true,
+    (error: unknown) => {
+      console.error(`[ingest] could not note upload ${sessionId}:`, error);
+      return false;
+    },
+  );
+  let timer: NodeJS.Timeout | undefined;
+  const patience = new Promise<"late">((resolve) => {
+    timer = setTimeout(resolve, PATIENCE_MS, "late");
+  });
+  try {
+    const result = await Promise.race([makeSession(upload), patience]);
+    if (result === "late") {
+      console.error(`[ingest] the database is slow to make session ${sessionId}`);
+      return noted ? "pending" : "unknown";
+    }
+    if (result === "no-campaign") return "no-campaign";
+    return result === "deleted" || result === "not-a-member" ? "failed" : "saved";
+  } catch (error) {
+    console.error(`[ingest] could not make session ${sessionId}:`, error);
+    if (noted) return "pending";
+  } finally {
+    clearTimeout(timer);
+  }
+  // Its commit may have come through with only the answer lost.
+  try {
+    if ((await getUploadedSessionState(sessionId)) === "saved") return "saved";
+  } catch {
+    return "unknown";
+  }
+  await discardAudio(storedUploadKeys(upload));
+  return "failed";
+}
+
+async function makeSession(upload: StoredUpload) {
+  for (const delay of TRY_AGAIN_MS) {
+    try {
+      return await settleStoredUpload(upload);
+    } catch (error) {
+      console.error(`[ingest] could not make session ${upload.sessionId}, trying again:`, error);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return settleStoredUpload(upload);
+}
+
+export type UploadState = "saved" | "deleted" | "pending" | "arriving" | "none";
+
+// What became of an upload, for a page that lost the answer. Throws when that
+// can't be told now.
+export async function uploadState(sessionId: string): Promise<UploadState> {
+  // Read first: once it is no longer arriving, the rest is settled.
+  const stillArriving = arriving.has(sessionId);
+  const [session, note] = await Promise.allSettled([
+    getUploadedSessionState(sessionId),
+    isUploadNoted(sessionId),
+  ]);
+  if (session.status === "fulfilled" && session.value) return session.value;
+  if (stillArriving) return "arriving";
+  if (note.status === "fulfilled" && note.value) return "pending";
+  if (session.status === "rejected") throw session.reason;
+  if (note.status === "rejected") throw note.reason;
+  return "none";
+}
+
+// The body went over BODY_SIZE_LIMIT, which has an answer of its own.
+export function isTooLarge(error: unknown): boolean {
+  return (error as { status?: number } | null)?.status === 413;
+}

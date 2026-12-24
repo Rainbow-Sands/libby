@@ -64,7 +64,14 @@ export async function streamToAudioBucket(
     source.resume();
     return problem;
   }
-  await getAudioStorage().uploadStream(objectKey, file, contentType);
+  try {
+    await getAudioStorage().uploadStream(objectKey, file, contentType);
+  } catch (error) {
+    // As above: a browser reads no answer before it has sent everything.
+    source.unpipe(file);
+    source.resume();
+    throw error;
+  }
   return null;
 }
 

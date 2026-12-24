@@ -115,10 +115,10 @@ it("announces the files a saved session is missing, also two of one name", async
     data: { saved: { url, unused: ["1.ogg is empty.", "1.ogg is empty."] } },
   });
   request.dispatchEvent(new Event("load"));
-  flushSync();
-
-  expect(alertText()).toBe(
-    "Libby saved the session without these files: 1.ogg is empty.1.ogg is empty. Open the session",
+  await vi.waitFor(() =>
+    expect(alertText()).toBe(
+      "Libby saved the session without these files: 1.ogg is empty.1.ogg is empty. Open the session",
+    ),
   );
   expect(document.querySelector('[role="alert"] a')!.getAttribute("href")).toBe(url);
   expect(document.querySelector("form")).toBeNull();
