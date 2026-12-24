@@ -158,6 +158,22 @@ that container. `docker cp` copies it out, also from a stopped container. Copy
 it into a folder that doesn't exist yet: otherwise everything ends up one level
 deeper, where the bot doesn't find it.
 
+## After a long lock on the database
+
+Work that stops is on the failures page, with a button to restart it. There is
+one exception: while something else, such as a manual query, locks a campaign's
+row for more than ten minutes, recap links and rewrites of old recaps can stop
+without an entry there. Start them again with:
+
+```sh
+docker compose exec worker node packages/worker/src/scripts/link-recaps.ts --all
+docker compose exec worker node packages/worker/src/scripts/backfill-recaps.ts --all
+```
+
+Both skip recaps that are done. The second rewrites every recap from before
+sectioned recaps, in all campaigns, which asks the model for each. Name campaign
+ids instead of `--all` to do only those.
+
 ## Environment variables
 
 `.env.example` lists every variable with a comment. Service names match
