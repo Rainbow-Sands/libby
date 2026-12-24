@@ -440,7 +440,9 @@ describe("a track held for the storage", () => {
       error: DOWN,
     });
     // Held again, it goes on under yet another.
-    expect(await waitTrackSplit(track, await take(track), DOWN, 180)).toBe("continued");
+    expect(await waitTrackSplit(track, await take(track), DOWN, 20)).toBe("continued");
+    const last = (await jobs(JOB_QUEUES.splitTrack)).at(-1)!;
+    expect(last.startAfter.getTime() - Date.now()).toBeLessThanOrEqual(20_000);
     expect((await jobsOf(track)).map(({ state }) => state)).toEqual([
       "completed",
       "completed",

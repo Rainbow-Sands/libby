@@ -151,7 +151,9 @@ const clip = { jobId: "job-1", sessionId: "session-1", runId: "run-1", segmentId
 const GAVE_UP =
   "Libby couldn't get to her stored recordings and transcripts for 7 days, so she stopped trying.";
 const longAgo = () => new Date(Date.now() - 8 * DAY_MS);
-const aHold = expect.toSatisfy((seconds: number) => seconds >= 8 && seconds <= 300);
+const within = (from: number, to: number) =>
+  expect.toSatisfy((seconds: number) => seconds >= from && seconds <= to);
+const aHold = within(8, 300);
 
 let errors: ReturnType<typeof vi.spyOn>;
 let warnings: ReturnType<typeof vi.spyOn>;
@@ -466,6 +468,20 @@ describe("an upload", () => {
     await splitTrackOne("job-2", track);
     expect(db.exhaustTrackSplit).toHaveBeenCalledWith(track, expect.stringContaining(GAVE_UP));
     expect(db.failTrackSplit).not.toHaveBeenCalled();
+  });
+
+  it("holds a track in the name of the attempt it is at, for longer as time goes on", async () => {
+    tracks.splitTrack.mockRejectedValue(away());
+    // An attempt failed in another way before. With another number the database
+    // finds that the job isn't this worker's, and queues nothing.
+    await splitTrackOne("job-1", track, undefined, 2);
+    state.hold = { since: new Date(Date.now() - 60 * 60_000), recording: false };
+    await splitTrackOne("job-2", track, undefined, 1);
+    const message = "audio/room.flac: no answer";
+    expect(db.waitTrackSplit.mock.calls).toEqual([
+      [track, { id: "job-1", retryCount: 2 }, message, within(8, 20)],
+      [track, { id: "job-2", retryCount: 1 }, message, within(120, 300)],
+    ]);
   });
 
   it("stops saying it is held once a track fails in another way", async () => {
