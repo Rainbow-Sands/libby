@@ -13,6 +13,7 @@ import {
 import { waitingTrackSplitJobId } from "./processing-state.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
+import { withoutLinesSql } from "./silent-transcript.ts";
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
 import {
@@ -419,8 +420,12 @@ export interface SilentRecordings {
   total: number;
   // Whose they are, in the order uploaded, by the name each had then: how many of the
   // player's files are silent, of how many. Players with one name are counted together,
-  // since no reader could tell them apart.
+  // since no reader could tell them apart. Those without a name aren't.
   players: { username: string | null; silent: number; of: number }[];
+  // The session finished, and she heard nobody in the other files either: each was searched,
+  // and all of their clips were transcribed, without a line. Never while one failed or
+  // still waits, since that is another reason for a file to be missing.
+  nobody: boolean;
 }
 
 // Null for a session that isn't a per-player upload; no players when Libby heard
@@ -442,28 +447,39 @@ async function readSilentRecordings(where: SQL): Promise<Map<string, SilentRecor
   // Only a track that was searched is "discarded": one that waits is "recording", and one
   // that is gone, unreadable or was never cut is "failed". What became of its clips since
   // doesn't matter, for their rows stay.
-  const silent = sql`${track.audioStatus} = 'discarded' and not exists (
+  // A track's clips have its id and a number of their own.
+  const isTrack = sql`${track.segmentId} ~ '^track-[0-9]+$'`;
+  const silent = sql`${isTrack} and ${track.audioStatus} = 'discarded' and not exists (
     select 1 from ${track} "clip"
     where "clip"."session_id" = ${track.sessionId}
       and starts_with("clip"."segment_id", ${track.segmentId} || '-'))`;
+  const read = sql`case when ${isTrack} then ${track.audioStatus} = 'discarded'
+    else ${track.audioStatus} = 'ready' and coalesce(${track.transcriptionStatus} = 'completed', false)
+    end`;
   const rows = await db
     .select({
-      sessionId: track.sessionId,
+      sessionId: sessions.id,
       username: track.username,
       silent: sql<number>`(count(*) filter (where ${silent}))::int`,
-      of: sql<number>`count(*)::int`,
+      of: sql<number>`(count(*) filter (where ${isTrack}))::int`,
+      allRead: sql<boolean>`bool_and(${read})`,
+      withoutLines: sql<boolean>`(${sessions.status} = 'done' and ${withoutLinesSql()})`,
     })
     .from(track)
     .innerJoin(sessions, eq(sessions.id, track.sessionId))
-    // A track's clips have its id and a number of their own.
-    .where(and(where, eq(sessions.source, "tracks"), sql`${track.segmentId} ~ '^track-[0-9]+$'`))
-    .groupBy(track.sessionId, track.username)
+    .where(and(where, eq(sessions.source, "tracks")))
+    .groupBy(
+      sessions.id,
+      track.username,
+      sql`case when ${track.username} is null then ${track.userId} end`,
+    )
     .orderBy(sql`min(${track.segmentId})`);
   const found = new Map<string, SilentRecordings>();
-  for (const { sessionId, ...player } of rows) {
-    const session = found.get(sessionId) ?? { total: 0, players: [] };
+  for (const { sessionId, allRead, withoutLines, ...player } of rows) {
+    const session = found.get(sessionId) ?? { total: 0, players: [], nobody: withoutLines };
     session.total += player.of;
     if (player.silent > 0) session.players.push(player);
+    session.nobody &&= allRead;
     found.set(sessionId, session);
   }
   return found;

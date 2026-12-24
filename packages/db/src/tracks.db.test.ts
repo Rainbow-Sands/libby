@@ -6,6 +6,7 @@ import { db } from "./client.ts";
 import { JOB_QUEUES, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import { forgetUsedObjects, listOrphanedObjects } from "./orphaned-objects.ts";
 import {
+  completeProcessingRun,
   failProcessingRun,
   reconcilePendingJobs,
   storeAggregatedTranscript,
@@ -121,12 +122,15 @@ async function segmentsOf(sessionId: string) {
   );
 }
 
-const one = (username: string, silent = 1, of = 1) => ({ username, silent, of });
+const setSegment = (id: string, to: Partial<typeof sessionSegments.$inferInsert>) =>
+  db.update(sessionSegments).set(to).where(eq(sessionSegments.segmentId, id));
+
+const one = (username: string | null, silent = 1, of = 1) => ({ username, silent, of });
 
 describe("files in which Libby couldn't hear anyone (Postgres)", () => {
   it("names a file only once it was searched and gave nothing", async () => {
     const { sessionId, job } = await upload(["lyra", "pip", "quill", "rook", "sage", "tess"]);
-    const none = { total: 6, players: [] };
+    const none = { total: 6, players: [], nobody: false };
     // All of them wait.
     expect(await getSilentRecordings(sessionId)).toEqual(none);
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
@@ -135,15 +139,23 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
     await failTrackSplit(job("track-04"), TRACK_BREAKS_FFMPEG);
     expect(await getSilentRecordings(sessionId)).toEqual(none);
     await completeTrackSplit(job("track-05"), []);
-    expect(await getSilentRecordings(sessionId)).toEqual({ total: 6, players: [one("SAGE")] });
+    expect(await getSilentRecordings(sessionId)).toEqual({
+      total: 6,
+      players: [one("SAGE")],
+      nobody: false,
+    });
     // Another one failed for good, which says nothing of what is in it.
     await exhaustTrackSplit(job("track-06"));
-    expect(await getSilentRecordings(sessionId)).toEqual({ total: 6, players: [one("SAGE")] });
+    expect(await getSilentRecordings(sessionId)).toEqual({
+      total: 6,
+      players: [one("SAGE")],
+      nobody: false,
+    });
 
     const { campaignId } = await session(sessionId);
     const other = await upload();
     expect([...(await listSilentRecordings(campaignId))]).toEqual([
-      [sessionId, { total: 6, players: [one("SAGE")] }],
+      [sessionId, { total: 6, players: [one("SAGE")], nobody: false }],
     ]);
     expect((await listSilentRecordings((await session(other.sessionId)).campaignId)).size).toBe(0);
   });
@@ -157,14 +169,14 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
       transcript = null, error = ${clipAudioNotFound("gone")},
       transcription_status = 'failed' where session_id = ${sessionId}
       and segment_id like 'track-%-%'`);
-    expect(await getSilentRecordings(sessionId)).toEqual({ total: 2, players: [] });
+    expect(await getSilentRecordings(sessionId)).toEqual({ total: 2, players: [], nobody: false });
   });
 
   it("says the same after Run again, and long after its files are gone", async () => {
     const { sessionId, runId, job } = await upload(["lyra", "pip"]);
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
     await completeTrackSplit(job("track-02"), []);
-    const pip = { total: 2, players: [one("PIP")] };
+    const pip = { total: 2, players: [one("PIP")], nobody: false };
     await transcribeClip(sessionId, "track-01-00001");
     await finishRun(sessionId, runId);
     expect(await getSilentRecordings(sessionId)).toEqual(pip);
@@ -191,6 +203,61 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
     expect(await getSilentRecordings(sessionId)).toEqual({
       total: 4,
       players: [one("LYRA", 1, 2), one("PIP", 1, 2)],
+      nobody: false,
+    });
+  });
+
+  it("tells players without a stored name apart", async () => {
+    const { sessionId, job } = await upload(["lyra", "pip", "quill"]);
+    await completeTrackSplit(job("track-01"), []);
+    await completeTrackSplit(job("track-02"), []);
+    await db.update(sessionSegments).set({ username: null });
+    expect((await getSilentRecordings(sessionId))!.players).toEqual([one(null), one(null)]);
+  });
+
+  it("says when nobody was heard in the other files either, once each was read", async () => {
+    const { sessionId, runId, job } = await upload(["lyra", "pip"]);
+    await completeTrackSplit(job("track-01"), [
+      clip("track-01-00001", 1, 2),
+      clip("track-01-00002", 3, 4),
+    ]);
+    await completeTrackSplit(job("track-02"), []);
+    const nobody = async () => {
+      const { campaignId } = await session(sessionId);
+      const found = (await getSilentRecordings(sessionId))!.nobody;
+      expect((await listSilentRecordings(campaignId)).get(sessionId)!.nobody).toBe(found);
+      return found;
+    };
+    await transcribeClip(sessionId, "track-01-00001", null);
+    expect(await nobody()).toBe(false);
+    await transcribeClip(sessionId, "track-01-00002", null);
+    // Not before the session has finished.
+    expect(await nobody()).toBe(false);
+    await aggregate(runId);
+    await completeProcessingRun(runId);
+    expect((await session(sessionId)).status).toBe("done");
+    expect(await nobody()).toBe(true);
+    // A clip or a file that couldn't be used is another reason.
+    await setSegment("track-01-00002", { transcriptionStatus: "failed" });
+    expect(await nobody()).toBe(false);
+    await setSegment("track-01-00002", { transcriptionStatus: "completed" });
+    expect(await nobody()).toBe(true);
+    for (const audioStatus of ["failed", "recording"] as const) {
+      await setSegment("track-01", { audioStatus });
+      expect(await nobody()).toBe(false);
+    }
+  });
+
+  it("doesn't say so of a session with a transcript", async () => {
+    const { sessionId, runId, job } = await upload(["lyra", "pip"]);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await completeTrackSplit(job("track-02"), []);
+    await transcribeClip(sessionId, "track-01-00001");
+    await aggregate(runId);
+    await writeUp(runId);
+    expect(await getSilentRecordings(sessionId)).toMatchObject({
+      players: [one("PIP")],
+      nobody: false,
     });
   });
 

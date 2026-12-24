@@ -694,7 +694,7 @@ describe("clips Libby couldn't use", () => {
 });
 
 describe("files in which Libby couldn't hear anyone", () => {
-  const silent = { total: 2, players: [{ username: "Morgan", silent: 1, of: 1 }] };
+  const silent = { total: 2, players: [{ username: "Morgan", silent: 1, of: 1 }], nobody: false };
   const loaded = async (userId: string) =>
     (await load(event(userId))) as { silentRecordings: unknown; silentAdvice: string | null };
 
@@ -716,7 +716,7 @@ describe("files in which Libby couldn't hear anyone", () => {
     for (const user of [DM, PLAYER, ADMIN]) {
       expect((await loaded(user)).silentRecordings).toEqual(silent);
     }
-    db.getSilentRecordings.mockResolvedValue({ total: 2, players: [] });
+    db.getSilentRecordings.mockResolvedValue({ total: 2, players: [], nobody: false });
     expect(await loaded(DM)).toMatchObject({ silentRecordings: null, silentAdvice: null });
   });
 

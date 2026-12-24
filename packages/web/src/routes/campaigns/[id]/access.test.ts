@@ -347,7 +347,11 @@ describe("campaign home", () => {
   it.each([DM, PLAYER, ADMIN])(
     "names the files without speech under a session for %s",
     async (user) => {
-      const silent = { total: 2, players: [{ username: "Morgan", silent: 1, of: 1 }] };
+      const silent = {
+        total: 2,
+        players: [{ username: "Morgan", silent: 1, of: 1 }],
+        nobody: false,
+      };
       vi.spyOn(db, "listSilentRecordings").mockResolvedValueOnce(new Map([["s1", silent]]));
       expect(await homeFor(user)).toMatchObject({
         silentRecordings: { s1: "Libby couldn't hear anyone in Morgan's recording." },

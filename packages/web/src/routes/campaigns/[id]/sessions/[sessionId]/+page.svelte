@@ -150,7 +150,8 @@
   let silentNote = $derived(
     silentRecordings?.players.length
       ? silentRecordingsNote(silentRecordings, {
-          status: sessionStatus,
+          // As loaded with what is kept: the streamed status is ahead of it.
+          status: data.session.status,
           kept: data.kept,
         })
       : null,

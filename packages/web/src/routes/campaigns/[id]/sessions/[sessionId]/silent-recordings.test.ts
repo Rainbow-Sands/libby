@@ -55,7 +55,11 @@ function body(status: string, data: Record<string, unknown>): string {
   return html.replace(/<!--.*?-->/g, "").replace(/\s+/g, " ");
 }
 
-const silent = (username: string) => ({ total: 2, players: [{ username, silent: 1, of: 1 }] });
+const silent = (username: string) => ({
+  total: 2,
+  players: [{ username, silent: 1, of: 1 }],
+  nobody: false,
+});
 
 it("shows it on a finished session, with what to do for those who can", () => {
   const note =

@@ -164,7 +164,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const silent = (n: number) => ({ total: 3, players: [{ username: "Pip", silent: n, of: 3 }] });
+const silent = (n: number) => ({
+  total: 3,
+  players: [{ username: "Pip", silent: n, of: 3 }],
+  nobody: false,
+});
 
 describe("GET transcript/events: access", () => {
   it.each([DM, PLAYER, ADMIN])("streams to %s", async (user) => {
@@ -467,7 +471,7 @@ describe("GET transcript/events: events", () => {
   });
 
   it("reports a file found without speech just before the session finished", async () => {
-    live.silent = { total: 3, players: [] };
+    live.silent = { total: 3, players: [], nobody: false };
     const { next } = await stream(PLAYER);
     const seen: string[] = [];
     for (let i = 0; i < 8; i++) {

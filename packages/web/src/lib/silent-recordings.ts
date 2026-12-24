@@ -8,31 +8,47 @@ import { NAMES, NUMBERS } from "$lib/transcript-gaps";
 const fileCount = ({ players }: SilentRecordings) =>
   players.reduce((sum, { silent }) => sum + silent, 0);
 
-// Without a name the player can't be told from the others.
-const possessive = (username: string | null) => `${username ?? "a player"}'s`;
+// Whether it is all of them: in the others she heard nobody either.
+const isAll = (silent: SilentRecordings) => silent.nobody || fileCount(silent) === silent.total;
+
+// "Morgan's", "Pip's", "another player's": without a name the player can't be told from the
+// others. Players without a name whose files are all silent are counted.
+function possessives(players: SilentRecordings["players"], others: boolean): string[] {
+  const named = players.flatMap(({ username }) => (username === null ? [] : [`${username}'s`]));
+  const nameless = players.length - named.length;
+  if (nameless === 0) return named;
+  const other = others || named.length > 0;
+  if (nameless === 1) return [...named, other ? "another player's" : "a player's"];
+  return [
+    ...named,
+    `${NUMBERS[nameless - 2] ?? nameless} ${other ? "other players'" : "players'"}`,
+  ];
+}
 
 // "Morgan's recording", "Morgan's and Pip's recordings", "two of Morgan's recordings",
 // "Morgan's recording and one of Pip's".
 function whoseRecordings({ players }: SilentRecordings): string {
   const whole = players.filter(({ silent, of }) => silent === of);
-  const partly = players.filter(({ silent, of }) => silent < of);
+  const partly = players
+    .filter(({ silent, of }) => silent < of)
+    .toSorted((a, b) => Number(a.username === null) - Number(b.username === null));
   const files = whole.reduce((sum, { silent }) => sum + silent, 0);
   const wholes =
     whole.length > 0
-      ? `${NAMES.format(whole.map(({ username }) => possessive(username)))} ${files === 1 ? "recording" : "recordings"}`
+      ? `${NAMES.format(possessives(whole, false))} ${files === 1 ? "recording" : "recordings"}`
       : null;
   return NAMES.format([
     ...(wholes ? [wholes] : []),
-    ...partly.map(({ username, silent }, index) => {
-      const number = silent === 1 ? "one" : (NUMBERS[silent - 2] ?? silent);
+    ...partly.map((player, index) => {
+      const number = player.silent === 1 ? "one" : (NUMBERS[player.silent - 2] ?? player.silent);
       const noun = !wholes && index === 0 ? " recordings" : "";
-      return `${number} of ${possessive(username)}${noun}`;
+      return `${number} of ${possessives([player], whole.length + index > 0)[0]}${noun}`;
     }),
   ]);
 }
 
 function where(silent: SilentRecordings): string {
-  if (fileCount(silent) < silent.total) return whoseRecordings(silent);
+  if (!isAll(silent)) return whoseRecordings(silent);
   return silent.total === 1 ? "the recording" : "any of the recordings";
 }
 
@@ -49,20 +65,19 @@ export function silentRecordingsNote(
 ): string | null {
   if (status === "failed" && !kept.hasTranscript) return null;
   const working = status !== "done" && status !== "failed";
-  const files = fileCount(silent);
+  const all = isAll(silent);
   const [it, may] =
-    files === 1
+    (all ? silent.total : fileCount(silent)) === 1
       ? ["it", "There may be no speech in it, or it may be too quiet for her."]
       : ["them", "There may be no speech in them, or they may be too quiet for her."];
-  // Nobody was heard in the other files either, or their words were lost.
-  if (!working && !kept.hasTranscript && files < silent.total) {
+  // There is no transcript, for another reason that the page gives.
+  if (!working && !kept.hasTranscript && !all) {
     return `${silentRecordingsSummary(silent)} ${may}`;
   }
   const results = working || kept.hasRecap ? "the transcript or recap" : "the transcript";
-  const effect =
-    files === silent.total
-      ? `there ${working ? "will be" : "is"} no transcript or recap`
-      : `nothing from ${it} ${working ? "will be" : "is"} in ${results}`;
+  const effect = all
+    ? `there ${working ? "will be" : "is"} no transcript or recap`
+    : `nothing from ${it} ${working ? "will be" : "is"} in ${results}`;
   return `Libby couldn't hear anyone in ${where(silent)}, so ${effect}. ${may}`;
 }
 
@@ -84,14 +99,17 @@ export function silentRecordingsAdvice(
 
 function check(silent: SilentRecordings): string {
   const { players } = silent;
+  const all = isAll(silent);
   // The names of the files aren't kept, so nothing tells which of a player's it was.
-  if (players.some(({ silent: files, of }) => files < of)) {
-    const play = `Play ${NAMES.format(players.map(({ username }) => possessive(username)))} recordings to check.`;
+  if (!all && players.some(({ silent: files, of }) => files < of)) {
+    const play = players.some(({ username }) => username === null)
+      ? "Play the recordings to check."
+      : `Play ${NAMES.format(possessives(players, false))} recordings to check.`;
     return fileCount(silent) === 1
       ? `${play} If one is very quiet but someone does speak in it, make it louder.`
       : `${play} If any are very quiet but someone does speak in them, make those louder.`;
   }
-  return fileCount(silent) === 1
+  return !all && fileCount(silent) === 1
     ? "Play the file to check. If someone does speak in it, make it louder."
     : "Play the files to check. If someone does speak in them, make them louder.";
 }
