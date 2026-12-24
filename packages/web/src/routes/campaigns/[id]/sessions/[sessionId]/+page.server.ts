@@ -338,11 +338,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // What is lost for good, for the question before finishing without it.
     lostNote: clipFailures?.lostClips ? "Some clips' audio was never saved." : "",
     unsplitTracks: unsplitTracks > 0,
-    // Only a failed session offers this here, and it has no results to keep.
+    // Only a failed session offers this here. With some text it gets its recap.
     unsplitTracksConfirm: unsplitTracksConfirm(
       unsplitTracks,
       clipFailures?.goneTracks ?? [],
-      false,
+      failedTranscriptions > 0 || continueFromClips || session.transcriptArtifact ? "writes" : null,
     ),
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate

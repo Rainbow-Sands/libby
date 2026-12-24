@@ -187,22 +187,28 @@ describe("the question before tracks are cut again", () => {
   const stays = "What she has already transcribed stays.";
 
   test("says what a run does for recordings she didn't get to, and for ones she no longer has", () => {
-    expect(unsplitTracksConfirm(2, [], true)).toBe(
+    expect(unsplitTracksConfirm(2, [], "nothing")).toBe(
       `Libby cuts up the recordings she didn't get to, transcribes what's missing, and writes the recap and title. ${stays}`,
     );
-    expect(unsplitTracksConfirm(2, gone("Morgan"), true)).toBe(
+    expect(unsplitTracksConfirm(2, gone("Morgan"), "nothing")).toBe(
       `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, transcribes what's missing, and writes the recap and title. ${stays}`,
     );
-    expect(unsplitTracksConfirm(1, gone("Morgan"), false)).toBe(
+    expect(unsplitTracksConfirm(1, gone("Morgan"), null)).toBe(
       `Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title again. ${stays}`,
     );
   });
 
+  test("doesn't make the recap depend on the recording when it is written either way", () => {
+    expect(unsplitTracksConfirm(1, gone("Morgan"), "writes")).toBe(
+      `Libby looks for Morgan's recording again, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+  });
+
   test("speaks of several recordings she no longer has", () => {
-    expect(unsplitTracksConfirm(2, gone("Morgan", "Pip"), true)).toBe(
+    expect(unsplitTracksConfirm(2, gone("Morgan", "Pip"), "nothing")).toBe(
       `Libby looks for the recordings of Morgan and Pip again. If any of them are back, she transcribes them and writes the recap and title again. If none are, nothing changes. ${stays}`,
     );
-    expect(unsplitTracksConfirm(2, [...gone("Pip"), ...partly("Morgan")], false)).toContain(
+    expect(unsplitTracksConfirm(2, [...gone("Pip"), ...partly("Morgan")], null)).toContain(
       "looks for Pip's recording and one of Morgan's recordings again.",
     );
   });

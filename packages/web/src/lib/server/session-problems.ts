@@ -12,7 +12,7 @@ import {
 } from "@rainbot/db";
 import { keptUntil } from "$lib/audio-kept";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
-import { goneTracksNote, unsplitTracksConfirm } from "$lib/transcript-gaps";
+import { type IfStillGone, goneTracksNote, unsplitTracksConfirm } from "$lib/transcript-gaps";
 import {
   sessionTitle,
   sessionWaitNotice,
@@ -286,6 +286,17 @@ function stuckRetry(problem: SessionProblem, title: string): ProblemRetry {
   };
 }
 
+// What a run gives when it only finds that players' tracks are still gone. A
+// finished session keeps its results when there is nothing new.
+function ifStillGone(problem: SessionProblem): IfStillGone {
+  const finished = problem.sessionStatus === "done";
+  const hasText = problem.hasTranscript || problem.transcribedClips > 0;
+  if (problem.failedClips > 0 || problem.unpublishedText || (!finished && hasText)) {
+    return "writes";
+  }
+  return finished ? "nothing" : null;
+}
+
 // Same choice as the session page's failure panel: finish without clips
 // whose audio was lost when that is all that's wrong, else one "Run again"
 // that transcribes the failed clips again, reruns from the transcript, or
@@ -322,14 +333,11 @@ function problemRetry(
   // Some players' tracks were never cut into clips. This also transcribes the
   // failed clips again.
   if (problem.unsplitTracks > 0) {
-    // A finished session keeps its results when the run gets nothing new.
-    const elseNothing =
-      problem.sessionStatus === "done" && problem.failedClips === 0 && !problem.unpublishedText;
     const { goneTracks } = problem.clipFailures;
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Run again",
-      confirm: `Run ${session} again? ${unsplitTracksConfirm(problem.unsplitTracks, goneTracks, elseNothing)}`,
+      confirm: `Run ${session} again? ${unsplitTracksConfirm(problem.unsplitTracks, goneTracks, ifStillGone(problem))}`,
     };
   }
   if (problem.failedClips > 0) {

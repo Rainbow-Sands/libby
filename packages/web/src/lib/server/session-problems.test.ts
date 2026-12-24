@@ -438,14 +438,18 @@ describe("failed sessions", () => {
     expect(confirm({})).toBe(
       "Run \"The Drowned Bell\" again? Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title again. If it isn't, nothing changes. What she has already transcribed stays.",
     );
+    const failed = { kind: "failed", sessionStatus: "failed", hasTranscript: false } as const;
     for (const more of [
       { unpublishedText: true },
       { failedClips: 2 },
-      { kind: "failed", sessionStatus: "failed" } as const,
+      failed,
+      { ...failed, hasTranscript: true, transcribedClips: 0 },
     ]) {
-      expect(confirm(more)).toContain("looks for Morgan's recording again");
-      expect(confirm(more)).not.toContain("nothing changes");
+      expect(confirm(more)).toContain("recording again, transcribes what's missing, and writes");
     }
+    const nothingYet = confirm({ ...failed, transcribedClips: 0 });
+    expect(nothingYet).toContain("If it's back, she transcribes it");
+    expect(nothingYet).not.toContain("nothing changes");
     const gaps = { lost: 0, breaking: 0, failed: 2, seconds: 0 };
     const both = toProblemView(
       problem({

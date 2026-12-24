@@ -170,27 +170,32 @@ export function nothingLeftReason(tracks: GoneTrack[]): string {
   ].join(" ");
 }
 
+// What a run does when none of the recordings Libby no longer has is back: it
+// writes the recap anyway, it leaves everything as it is, or neither for certain.
+export type IfStillGone = "writes" | "nothing" | null;
+
 // What "Run again" does for a per-player session with tracks that were never cut
 // into clips, after its question. `unsplit` counts them, those gone from storage
-// (`goneTracks`) included. `elseNothing` says that the run changes nothing when
-// none of them is back.
+// (`goneTracks`) included.
 export function unsplitTracksConfirm(
   unsplit: number,
   goneTracks: GoneTrack[],
-  elseNothing: boolean,
+  ifStillGone: IfStillGone,
 ): string {
+  const writes = "transcribes what's missing, and writes the recap and title.";
   const stays = "What she has already transcribed stays.";
   if (goneTracks.length === 0) {
-    return `Libby cuts up the recordings she didn't get to, transcribes what's missing, and writes the recap and title. ${stays}`;
+    return `Libby cuts up the recordings she didn't get to, ${writes} ${stays}`;
   }
   if (goneTracks.length < unsplit) {
-    return `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, transcribes what's missing, and writes the recap and title. ${stays}`;
+    return `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, ${writes} ${stays}`;
   }
   const what = NAMES.format(goneRecordings(goneTracks).map((gone) => gone.what));
+  if (ifStillGone === "writes") return `Libby looks for ${what} again, ${writes} ${stays}`;
   const [back, them, still] =
     goneTracks.length === 1
       ? ["it's back", "it", "it isn't"]
       : ["any of them are back", "them", "none are"];
-  const otherwise = elseNothing ? ` If ${still}, nothing changes.` : "";
+  const otherwise = ifStillGone === "nothing" ? ` If ${still}, nothing changes.` : "";
   return `Libby looks for ${what} again. If ${back}, she transcribes ${them} and writes the recap and title again.${otherwise} ${stays}`;
 }
