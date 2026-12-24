@@ -103,6 +103,14 @@ it.each([
   expect(db.completeSpeakerDetection).not.toHaveBeenCalled();
 });
 
+it("hands the job's signal to every ffmpeg", async () => {
+  const { signal } = new AbortController();
+  await detectSpeakers({ sessionId: "room-1", runId: "run-1" }, signal);
+  expect(audio.toWav.mock.calls[0]![2]).toEqual({ signal });
+  expect(audio.ffmpeg.mock.calls[0]![1]).toEqual({ signal });
+  expect(audio.cutClip.mock.calls[0]![3]).toBe(signal);
+});
+
 it("fails at once when the recording can't be read", async () => {
   audio.toWav.mockRejectedValue(new FfmpegError("bad header", true));
   const error = await failure();

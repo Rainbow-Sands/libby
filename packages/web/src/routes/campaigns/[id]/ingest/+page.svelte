@@ -5,11 +5,23 @@
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import UploadProgress from "$lib/components/UploadProgress.svelte";
   import { initialPlayedAt } from "$lib/played-at";
-  import { UPLOAD_FAILED, UPLOAD_INTERRUPTED, uploadOutcome } from "$lib/upload-result";
+  import { describeUnusable, RECORDING_ACCEPT } from "$lib/audio-file";
+  import {
+    CHOOSE_ANOTHER_SPEAKER,
+    describeGoneSpeaker,
+    UPLOAD_FAILED,
+    UPLOAD_INTERRUPTED,
+    uploadOutcome,
+    type SavedUpload,
+  } from "$lib/upload-result";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
-  let rows = $state([{ id: 0 }]);
+  // Who can be chosen as a speaker, asked again before each upload.
+  // svelte-ignore state_referenced_locally
+  let members = $state(data.campaign.members);
+  const newRow = (id: number) => ({ id, userId: members[0]?.id ?? "" });
+  let rows = $state([newRow(0)]);
   let nextId = 1;
 
   // A failed per-player upload comes back to this page, so it reopens on that
@@ -35,6 +47,59 @@
   });
   let progress = $state<number | null>(null);
   let uploadError = $state<string | null>(null);
+  // Libby takes this many files in one upload (MULTIPART_LIMITS).
+  const MAX_RECORDINGS = 50;
+  // Set once a session was saved without some of the files.
+  // svelte-ignore state_referenced_locally
+  let saved = $state<SavedUpload | null>(form?.saved ?? null);
+
+  // Reads who is in the campaign now. A row whose speaker left asks for another
+  // one, rather than quietly showing the first in the list. Says why this
+  // person can't upload here any more, if so. When the server doesn't answer,
+  // nothing is known, and sending the upload tells.
+  async function refreshSpeakers(): Promise<string | null> {
+    try {
+      const response = await fetch(`/campaigns/${data.campaign.id}/ingest/speakers`, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status === 401 || response.status === 403) {
+        return (await response.json()).message ?? null;
+      }
+      if (!response.ok) return null;
+      members = (await response.json()).members;
+      rows = rows.map((row) =>
+        members.some(({ id }) => id === row.userId) ? row : { ...row, userId: "" },
+      );
+    } catch {
+      // Not known.
+    }
+    return null;
+  }
+
+  // Whether Libby can use the files, asked before hours of sending them.
+  // `chosen` has the speaker of each one.
+  async function usable(files: File[], chosen: string[] = []): Promise<boolean> {
+    progress = 0;
+    uploadError = null;
+    const [refusal, problems] = await Promise.all([
+      refreshSpeakers(),
+      // A file the browser can't read fails to send too, which says so.
+      describeUnusable(files).catch((): string[] => []),
+    ]);
+    const gone = files.filter((_, index) => {
+      const speaker = chosen[index];
+      return speaker !== undefined && !members.some(({ id }) => id === speaker);
+    });
+    if (gone.length > 0) {
+      problems.push(...gone.map(({ name }) => describeGoneSpeaker(name)), CHOOSE_ANOTHER_SPEAKER);
+    }
+    if (refusal) problems.splice(0, problems.length, refusal);
+    if (problems.length === 0) return true;
+    progress = null;
+    uploadError = problems.join(" ");
+    return false;
+  }
 
   function speakerOption(count: number): string {
     return count === 1 ? "Just 1" : `About ${count} (GM + ${count - 1} players)`;
@@ -57,7 +122,7 @@
   }
 
   // XMLHttpRequest, because fetch cannot report upload progress.
-  function uploadRecording(event: SubmitEvent) {
+  async function uploadRecording(event: SubmitEvent) {
     event.preventDefault();
     if (!recording || progress !== null) return;
     const file = recording;
@@ -68,6 +133,7 @@
     }
     const query = new URLSearchParams({ name: file.name, playedAt: started.toISOString() });
     if (speakers) query.set("speakers", speakers);
+    if (!(await usable([file]))) return;
 
     const request = new XMLHttpRequest();
     request.open("POST", `/campaigns/${data.campaign.id}/ingest/recording?${query}`);
@@ -88,18 +154,19 @@
       progress = null;
       uploadError = UPLOAD_INTERRUPTED;
     });
-    progress = 0;
-    uploadError = null;
     request.send(file);
   }
 
   // The per-player form goes to its action the same way, for the same
   // progress bar. `x-sveltekit-action` makes the action answer in JSON
   // (redirect or failure) instead of a page.
-  function uploadTracks(event: SubmitEvent) {
+  async function uploadTracks(event: SubmitEvent) {
     event.preventDefault();
     if (progress !== null) return;
     const formElement = event.currentTarget as HTMLFormElement;
+    const body = new FormData(formElement);
+    const files = body.getAll("audio").filter((entry) => entry instanceof File);
+    if (!(await usable(files, body.getAll("userId").map(String)))) return;
     const request = new XMLHttpRequest();
     request.open("POST", formElement.action);
     request.setRequestHeader("accept", "application/json");
@@ -120,15 +187,18 @@
         return;
       }
       progress = null;
-      uploadError = outcome.message;
+      if (outcome.kind === "saved") saved = outcome.saved;
+      else {
+        uploadError = outcome.message;
+        // Someone may have left while it was being sent.
+        void refreshSpeakers();
+      }
     });
     request.addEventListener("error", () => {
       progress = null;
       uploadError = UPLOAD_INTERRUPTED;
     });
-    progress = 0;
-    uploadError = null;
-    request.send(new FormData(formElement));
+    request.send(body);
   }
 
   // An error belongs to the form it came from.
@@ -138,7 +208,7 @@
   }
 
   function addRecording() {
-    rows = [...rows, { id: nextId++ }];
+    rows = [...rows, newRow(nextId++)];
   }
 
   function removeRecording(id: number) {
@@ -161,6 +231,15 @@
 
 <div class="panel">
   <h1>Upload a session</h1>
+  {#if saved}
+    <div role="alert">
+      <p>Libby saved the session without these files:</p>
+      <ul>
+        {#each saved.unused as reason, index (index)}<li>{reason}</li>{/each}
+      </ul>
+      <p><a href={saved.url}>Open the session</a></p>
+    </div>
+  {:else}
   {#if data.waits}
     <p class="trial" role="note">
       Upload as usual and Libby will keep the recording safe. She'll write it up once a subscription is
@@ -215,13 +294,13 @@
       {:else}
         <b>Drop the recording here</b>
         <span class="muted"
-          >or <span class="link">choose a file</span> · m4a, mp3, wav, ogg, flac</span
+          >or <span class="link">choose a file</span> · m4a, mp3, wav, ogg, flac and most others</span
         >
       {/if}
       <input
         class="visually-hidden"
         type="file"
-        accept="audio/*,.opus,.m4a"
+        accept={RECORDING_ACCEPT}
         onchange={(event) => chooseFile(event.currentTarget.files?.[0])}
       />
     </label>
@@ -259,10 +338,6 @@
     order.
   </p>
 
-  {#if uploadError ?? form?.message}
-    <p class="error" role="alert">{uploadError ?? form?.message}</p>
-  {/if}
-
   <form method="POST" enctype="multipart/form-data" onsubmit={uploadTracks}>
     <!-- First, so the action has the date before any recording arrives. -->
     <input type="hidden" name="playedAt" value={playedAtIso} />
@@ -278,15 +353,16 @@
           <legend>Recording {row.id + 1}</legend>
           <label>
             Speaker
-            <select name="userId" required>
-              {#each data.campaign.members as member (member.id)}
+            <select name="userId" bind:value={row.userId} required>
+              {#if !row.userId}<option value="" disabled>Choose a speaker</option>{/if}
+              {#each members as member (member.id)}
                 <option value={member.id}>{memberLabel(member)}</option>
               {/each}
             </select>
           </label>
           <label>
             Audio file
-            <input name="audio" type="file" accept="audio/*,.opus" required />
+            <input name="audio" type="file" accept={RECORDING_ACCEPT} required />
           </label>
           {#if rows.length > 1}
             <button type="button" class="remove" onclick={() => removeRecording(row.id)}>Remove</button>
@@ -295,18 +371,22 @@
       {/each}
     </div>
 
+    {#if uploadError ?? form?.message}
+      <p class="error" role="alert">{uploadError ?? form?.message}</p>
+    {/if}
     {#if progress !== null}
       <div class="uploading">
         <UploadProgress {progress} saving="Saving the recordings…" />
       </div>
     {/if}
     <div class="actions">
-      <button type="button" class="secondary" onclick={addRecording} disabled={progress !== null}
+      <button type="button" class="secondary" onclick={addRecording} disabled={progress !== null || rows.length >= MAX_RECORDINGS}
         >Add another recording</button
       >
       <button type="submit" disabled={progress !== null}>Start ingestion</button>
     </div>
   </form>
+  {/if}
   {/if}
 </div>
 
@@ -390,6 +470,9 @@
   .recordings {
     display: grid;
     gap: 1rem;
+  }
+  .error {
+    margin-top: 1rem;
   }
   fieldset {
     min-width: 0;

@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProcessingRunData } from "@rainbot/db";
+import { FfmpegError } from "./clip-audio.ts";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
@@ -114,6 +115,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
   workQueue: (await importOriginal<typeof import("@rainbot/db")>()).workQueue,
   ...(await import("../../db/src/unsplit-tracks.ts")),
+  SPLIT_TRACK_RETRIES: 3,
   dmBillingEnabled: () => false,
   ...db,
 }));
@@ -927,6 +929,26 @@ describe("runSessionWorker", () => {
     expect(notifyWorker).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(`^${queue}:`));
   });
 
+  it("hands a track's job its signal and how often it was tried", async () => {
+    await startWorker();
+    const broken = new FfmpegStepError(
+      "decode",
+      new FfmpegError("ffmpeg failed (crashed)", false, null, "crashed"),
+    );
+    tracks.splitTrack.mockReset().mockRejectedValue(broken);
+    db.failTrackSplit.mockReset();
+    const data = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
+    const { signal } = new AbortController();
+    const run = (retryCount: number) =>
+      handlers.get(JOB_QUEUES.splitTrack)!([{ id: "job-1", data, signal, retryCount }]);
+    await expect(run(2)).rejects.toBe(broken);
+    expect(db.failTrackSplit).not.toHaveBeenCalled();
+    await run(3);
+    expect(db.failTrackSplit).toHaveBeenCalledOnce();
+    expect(tracks.splitTrack).toHaveBeenCalledWith(data, signal);
+    tracks.splitTrack.mockReset();
+  });
+
   it("drops a clip whose transcription ran out of retries", async () => {
     await startWorker();
     db.failSegmentTranscription.mockResolvedValue(undefined);
@@ -1514,6 +1536,37 @@ describe("splitTrackOne", () => {
       expect(db.exhaustTrackSplit).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["crashed", "too slow"] as const)(
+    "gives up only the track when the last attempt ends as the others did: ffmpeg %s",
+    async (suspect) => {
+      const broken = new FfmpegStepError(
+        "decode",
+        new FfmpegError(`ffmpeg failed (${suspect})`, false, null, suspect),
+      );
+      tracks.splitTrack.mockRejectedValue(broken);
+      for (const retry of [0, 1, 2]) {
+        await expect(splitTrackOne("job-1", job, undefined, retry)).rejects.toBe(broken);
+      }
+      expect(db.failTrackSplit).not.toHaveBeenCalled();
+      await splitTrackOne("job-1", job, undefined, 3);
+      expect(db.failTrackSplit).toHaveBeenCalledExactlyOnceWith(job, TRACK_SPLIT_UNREADABLE);
+      tracks.splitTrack.mockReset();
+    },
+  );
+
+  it.each([
+    ["the machine stopped ffmpeg", "decode", null],
+    ["ffmpeg crashed on Libby's own copy", "cut", "crashed"],
+  ] as const)("never gives a track up when %s, also at the end", async (_what, step, suspect) => {
+    const failure = new FfmpegStepError(
+      step,
+      new FfmpegError("ffmpeg failed", false, null, suspect),
+    );
+    tracks.splitTrack.mockRejectedValueOnce(failure);
+    await expect(splitTrackOne("job-1", job, undefined, 3)).rejects.toBe(failure);
+    expect(db.failTrackSplit).not.toHaveBeenCalled();
+  });
 
   it("leaves other failures to pg-boss's retries", async () => {
     tracks.splitTrack.mockRejectedValueOnce(new Error("storage down"));

@@ -181,8 +181,9 @@ const DETECT_SPEAKERS_QUEUE_OPTIONS = {
 // once; any other failure (ffmpeg killed or out of disk, storage, the
 // database) retries, and one that persists fails the run from the dead
 // letter queue (exhaustTrackSplit), like speaker detection.
+export const SPLIT_TRACK_RETRIES = 3;
 const SPLIT_TRACK_QUEUE_OPTIONS = {
-  retryLimit: 3,
+  retryLimit: SPLIT_TRACK_RETRIES,
   retryDelay: 30,
   retryBackoff: true,
   expireInSeconds: 6 * 60 * 60,

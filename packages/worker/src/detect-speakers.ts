@@ -99,7 +99,7 @@ async function embedVoices(
       "pcm_s16le",
       file,
     ];
-    await ffmpegStep("voice", () => ffmpeg(args));
+    await ffmpegStep("voice", () => ffmpeg(args, { signal }));
     embeddings.set(voice.speaker, await embedVoice(file, target, signal, budget));
     await rm(file);
   }
@@ -135,7 +135,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     // The model can take hours, which don't count as waiting for the storage.
     if (!kept) await endStorageHold(target.runId);
     const wav = path.join(directory, "audio.wav");
-    await ffmpegStep("decode", () => toWav(original, wav)).catch((error: unknown) => {
+    await ffmpegStep("decode", () => toWav(original, wav, { signal })).catch((error: unknown) => {
       // Any other failure is one a retry may fix (ffmpegStep).
       if (!(error instanceof FfmpegError)) throw error;
       throw new RoomRecordingError(ROOM_RECORDING_UNREADABLE, error);
@@ -194,7 +194,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     await forEachLimit(clips, CUT_CONCURRENCY, async (clip) => {
       signal?.throwIfAborted();
       const file = path.join(directory, `${clip.segmentId}.ogg`);
-      await ffmpegStep("cut", () => cutClip(wav, clip, file));
+      await ffmpegStep("cut", () => cutClip(wav, clip, file, signal));
       const objectKey = audioObjectKey(target.sessionId, clip.segmentId, file);
       await useStorage(storage, "write", objectKey, () =>
         storage.uploadFile(objectKey, file, "audio/ogg"),

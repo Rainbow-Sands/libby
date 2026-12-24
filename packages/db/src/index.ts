@@ -13,6 +13,7 @@ export {
 export { maxHoldHours, maxHoldText } from "./hold-limit.ts";
 export {
   JOB_QUEUES,
+  SPLIT_TRACK_RETRIES,
   enqueueCampaignBackfill,
   enqueueJob,
   enqueueJobs,

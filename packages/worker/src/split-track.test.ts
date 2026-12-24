@@ -105,6 +105,14 @@ describe("splitTrack", () => {
     expect(storage.deleteObjects).toHaveBeenCalledWith(["audio/manual-1/track-02.flac"]);
   });
 
+  it("hands the job's signal to every ffmpeg", async () => {
+    const { signal } = new AbortController();
+    await splitTrack(JOB, signal);
+    expect((audio.toWav.mock.calls[0] as unknown[])[2]).toEqual({ signal });
+    expect((audio.ffmpeg.mock.calls[0] as unknown[])[1]).toMatchObject({ signal });
+    expect((audio.cutClip.mock.calls[0] as unknown[])[3]).toBe(signal);
+  });
+
   it("says that a track is gone only when storage answers so", async () => {
     storage.downloadFile.mockRejectedValueOnce(
       Object.assign(new Error("not there"), { name: "NoSuchKey" }),

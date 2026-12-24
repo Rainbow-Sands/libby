@@ -50,6 +50,18 @@ conventions.
   and 7, so try a change in the image), and `toWav` settles whether the disk or the file was at fault by
   reading the whole file and converting it once more. Don't use `-xerror` for
   uploads: it refuses damaged files that convert today.
+  An upload is opened only as a format that holds sound itself (`SOUND_FORMATS`,
+  before `-i`): ffmpeg would follow a playlist to other files, or wait for more of
+  it forever. Every run ends with the job's signal and has a time limit, both by
+  SIGKILL, since ffmpeg can put off SIGTERM. A crash in ffmpeg's own code or a run
+  into the limit makes the file suspect (`isFileSuspect`), and is retried like any
+  other failure. When the last attempt at a track ends so too, that track alone is a
+  gap. What the machine does (the OOM killer, a full disk, a failing disk, a
+  shutdown) never makes a file suspect, and neither does a crash or the limit while
+  ffmpeg fails on `src/known-good/` too, as after a bad deploy: `toWav` converts
+  those the same way before it blames a file. A file cut off in its first few hundred bytes
+  gives "Input/output error", as a failing disk does; it is the file's
+  (`FfmpegError.unread`) once the whole file could be read.
 - `diarization.ts` — posts the WAV to each route `diarizationEndpoints`
   lists until one exists (404/405 moves on): audio.cpp's
   `<base URL>/batches/transcriptions`, the same through llama-swap's

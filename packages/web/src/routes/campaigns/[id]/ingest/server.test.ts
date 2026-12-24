@@ -22,8 +22,6 @@ vi.mock("@rainbot/db", async (importOriginal) => {
   return { ...actual, ...accessQueries, ...db };
 });
 
-vi.mock("@rainbot/worker", () => ({ audioMimeType: () => "audio/ogg" }));
-
 interface CreatedSession {
   id: string;
   campaignId: string;
@@ -48,6 +46,7 @@ vi.mock("@rainbot/storage", () => ({
 }));
 
 const route = await import("./+page.server.ts");
+const speakers = await import("./speakers/+server.ts");
 
 type Track = { userId: string; name: string; audio: string };
 
@@ -92,9 +91,11 @@ async function upload(user: string | null, tracks: Track[], playedAt?: string | 
   );
 }
 
+// What sound looks like, for files that must pass as recordings.
+const sound = (text: string) => `OggS\0${text}`;
 const TRACKS: Track[] = [
-  { userId: DM, name: "1-dm.flac", audio: "dm audio" },
-  { userId: PLAYER, name: "2-player.ogg", audio: "player audio" },
+  { userId: DM, name: "1-dm.flac", audio: sound("dm audio") },
+  { userId: PLAYER, name: "2-player.ogg", audio: sound("player audio") },
 ];
 
 beforeEach(() => {
@@ -122,7 +123,7 @@ describe("ingest action (a file per player)", () => {
       status: 303,
       location: `/campaigns/${CAMPAIGN}`,
     });
-    expect([...storage.received.values()]).toEqual(["dm audio", "player audio"]);
+    expect([...storage.received.values()]).toEqual([sound("dm audio"), sound("player audio")]);
     // One session, with a track per file for the worker to cut into clips.
     const session = created()!;
     expect(session.campaignId).toBe(CAMPAIGN);
@@ -160,10 +161,10 @@ describe("ingest action (a file per player)", () => {
   });
 
   it("starts storing the first file before the rest of the form has arrived", async () => {
-    const big = "x".repeat(64 * 1024);
+    const big = sound("x".repeat(64 * 1024));
     const { body, contentType } = await multipart([
       { userId: DM, name: "1-dm.flac", audio: big },
-      { userId: PLAYER, name: "2-player.ogg", audio: "player audio" },
+      { userId: PLAYER, name: "2-player.ogg", audio: sound("player audio") },
     ]);
     // Hold the second file back until the bucket has seen the first one's
     // bytes: a handler that buffered the whole body would wait forever.
@@ -188,7 +189,7 @@ describe("ingest action (a file per player)", () => {
     );
 
     expect(result).toMatchObject({ kind: "redirect" });
-    expect([...storage.received.values()]).toEqual([big, "player audio"]);
+    expect([...storage.received.values()]).toEqual([big, sound("player audio")]);
   });
 
   // The browser closes the tab mid-upload, or the body goes over
@@ -202,8 +203,8 @@ describe("ingest action (a file per player)", () => {
     ],
   ])("stops and removes the stored audio when %s partway through a file", async (_case, cause) => {
     const { body, contentType } = await multipart([
-      { userId: PLAYER, name: "1-player.ogg", audio: "player audio" },
-      { userId: DM, name: "2-dm.flac", audio: "x".repeat(64 * 1024) },
+      { userId: PLAYER, name: "1-player.ogg", audio: sound("player audio") },
+      { userId: DM, name: "2-dm.flac", audio: sound("x".repeat(64 * 1024)) },
     ]);
     // Send the first file and part of the second, then fail once the bucket
     // has started on the second one.
@@ -242,47 +243,11 @@ describe("ingest action (a file per player)", () => {
     expect(storage.deleteObjects).toHaveBeenCalledWith(keys);
   });
 
-  it("stops at a rejected file while it is still arriving, and still answers", async () => {
-    const { body, contentType } = await multipart([
-      { userId: DM, name: "notes.txt", audio: "x".repeat(64 * 1024) },
-      TRACKS[1]!,
-    ]);
-    // Libby sees the bad file's name before the rest of it has arrived.
-    const cut = new TextDecoder().decode(body).indexOf("notes.txt") + 1024;
-    let sendRest!: () => void;
-    const rest = new Promise<void>((resolve) => (sendRest = resolve));
-    const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        controller.enqueue(body.slice(0, cut));
-        await rest;
-        controller.enqueue(body.slice(cut));
-        controller.close();
-      },
-    });
-    const result = submit(
-      DM,
-      new Request("http://localhost/", {
-        method: "POST",
-        headers: { "content-type": contentType },
-        body: stream,
-        duplex: "half",
-      } as RequestInit),
-    );
-    sendRest();
-
-    await expect(result).resolves.toMatchObject({
-      kind: "fail",
-      status: 400,
-      data: { message: /not a supported/ },
-    });
-    expect(storage.uploadStream).not.toHaveBeenCalled();
-  });
-
   it("turns down more recordings than Libby takes, rather than dropping some", async () => {
     const files = Array.from({ length: 51 }, (_, index) => ({
       userId: PLAYER,
       name: `${index}.ogg`,
-      audio: "audio",
+      audio: sound("audio"),
     }));
     const result = await upload(PLAYER, files);
 
@@ -299,7 +264,7 @@ describe("ingest action (a file per player)", () => {
 
   it("turns down a field too long to read, rather than cutting it short", async () => {
     const result = await upload(PLAYER, [
-      { userId: "x".repeat(5000), name: "1.ogg", audio: "audio" },
+      { userId: "x".repeat(5000), name: "1.ogg", audio: sound("audio") },
     ]);
     expect(result).toMatchObject({ kind: "fail", status: 400, data: { message: /couldn't read/ } });
     expect(storage.uploadStream).not.toHaveBeenCalled();
@@ -326,28 +291,82 @@ describe("ingest action (a file per player)", () => {
   });
 
   it.each([
-    ["an unsupported file", [{ userId: DM, name: "notes.txt", audio: "hello" }], /not a supported/],
+    [
+      "notes",
+      { userId: DM, name: "notes.txt", audio: "x".repeat(64 * 1024) },
+      "notes.txt isn't a recording Libby can read.",
+    ],
+    [
+      "an archive",
+      { userId: DM, name: "craig.zip", audio: "PK\x03\x04\0\0" },
+      "craig.zip is an archive, such as a ZIP. Unpack it and choose the recordings inside.",
+    ],
+    ["an empty file", { userId: DM, name: "3.ogg", audio: "" }, "3.ogg is empty."],
     [
       "a speaker from outside the campaign",
-      [{ userId: OUTSIDER, name: "1.ogg", audio: "audio" }],
-      /must belong to this campaign/,
+      { userId: OUTSIDER, name: "4.ogg", audio: sound("audio") },
+      "The speaker chosen for 4.ogg is no longer in this campaign.",
     ],
-    ["an empty file", [{ userId: DM, name: "1.ogg", audio: "" }], /non-empty audio file/],
-  ])("turns down %s and keeps none of the files", async (_case, bad, message) => {
-    const result = await upload(DM, [TRACKS[0]!, ...bad, TRACKS[1]!]);
+  ])("keeps the other recordings beside %s, and says what it left out", async (_what, bad, why) => {
+    const result = await upload(DM, [TRACKS[0]!, bad, TRACKS[1]!]);
 
-    expect(result).toMatchObject({ kind: "fail", status: 400, data: { message } });
+    const session = created()!;
+    expect(result).toEqual({
+      kind: "ok",
+      value: {
+        saved: { url: `/campaigns/${CAMPAIGN}/sessions/${session.id}`, unused: [why] },
+      },
+    });
+    expect(session.tracks.map((track) => track.userId)).toEqual([DM, PLAYER]);
+    // Nothing of the other one was stored, so nothing is left behind.
+    expect([...storage.received.keys()]).toEqual(session.tracks.map((t) => t.audioObjectKey));
+    expect([...storage.received.values()]).toEqual(TRACKS.map((track) => track.audio));
+    expect(storage.deleteObjects).not.toHaveBeenCalled();
+  });
+
+  it("goes by content, not by name", async () => {
+    const file = { userId: DM, name: "Voice memo 12.wma (1)", audio: sound("dm audio") };
+    expect(await upload(DM, [file, { ...file, name: "memo" }])).toMatchObject({ kind: "redirect" });
+    expect(created()!.tracks.map((t) => t.audioObjectKey.split("/").at(-1))).toEqual([
+      "track-01.audio",
+      "track-02.audio",
+    ]);
+  });
+
+  it("says how to fix it when no file can be used", async () => {
+    const notes = { userId: DM, name: "notes.txt", audio: "hello" };
+    expect(await upload(DM, [notes, { ...notes, name: "2.ogg", audio: "" }])).toEqual({
+      kind: "fail",
+      status: 400,
+      data: {
+        message:
+          "notes.txt isn't a recording Libby can read. Try exporting it as MP3 or WAV. 2.ogg is empty.",
+        playedAt: PLAYED_AT,
+      },
+    });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
     expect(db.createTrackUploadSession).not.toHaveBeenCalled();
-    const kept = [...storage.received.keys()];
-    expect(storage.deleteObjects).toHaveBeenCalledWith(kept);
-    // Libby stopped at the problem: the recording after it was never stored.
-    expect([...storage.received.values()]).not.toContain("player audio");
   });
 
   it("turns down a form with no recordings", async () => {
     const result = await upload(DM, []);
     expect(result).toMatchObject({ kind: "fail", status: 400 });
     expect(db.createTrackUploadSession).not.toHaveBeenCalled();
+  });
+
+  it("asks for other speakers when nobody chosen is in the campaign any more", async () => {
+    const gone = { userId: REMOVED, name: "1.ogg", audio: sound("audio") };
+    expect(await upload(DM, [gone, { ...gone, name: "2.ogg" }])).toMatchObject({
+      kind: "fail",
+      status: 400,
+      data: {
+        message:
+          "The speaker chosen for 1.ogg is no longer in this campaign. " +
+          "The speaker chosen for 2.ogg is no longer in this campaign. " +
+          "Choose another speaker and try again.",
+      },
+    });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
   });
 
   it("hands back the date played with a refusal, so the form keeps it", async () => {
@@ -367,5 +386,28 @@ describe("ingest action (a file per player)", () => {
   it("asks a signed-out visitor to log in", async () => {
     const result = await upload(null, TRACKS);
     expect(result).toMatchObject({ kind: "error", status: 401 });
+  });
+});
+
+describe("who can be chosen as a speaker now", () => {
+  const ask = (user: string | null) =>
+    outcome(() =>
+      speakers.GET(routeEvent(speakers.GET, { user, params: { id: CAMPAIGN } }) as never),
+    );
+
+  it("lists the campaign's members to one of them", async () => {
+    const result = await ask(PLAYER);
+    const { members } = await ((result as { value: Response }).value.json() as Promise<{
+      members: { id: string }[];
+    }>);
+    expect(members.map(({ id }) => id)).toEqual([DM, PLAYER]);
+  });
+
+  it.each([
+    [OUTSIDER, 403],
+    [REMOVED, 403],
+    [null, 401],
+  ])("refuses %s", async (user, status) => {
+    expect(await ask(user)).toMatchObject({ kind: "error", status });
   });
 });
