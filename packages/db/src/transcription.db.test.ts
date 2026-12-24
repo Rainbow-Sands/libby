@@ -17,7 +17,7 @@ import {
   registerRecordingSegment,
 } from "./recording.ts";
 import { clearProcessingRunWait, interruptProcessingRunWait } from "./run-waiting.ts";
-import { processingRuns, sessions, sessionSegments } from "./schema.ts";
+import { sessionArtifacts, processingRuns, sessions, sessionSegments } from "./schema.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import {
   artifactWrite,
@@ -1098,6 +1098,7 @@ describe("the text a clip has while it is transcribed again", () => {
             eq(sessionSegments.segmentId, "clip-2"),
           ),
         );
+      await db.update(sessionArtifacts).set({ gapSegmentIds: ["clip-2"] });
       return made;
     }
 

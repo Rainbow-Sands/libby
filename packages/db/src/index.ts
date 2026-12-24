@@ -336,6 +336,8 @@ export {
   failRunWithoutSpeech,
   noteUnsavedAudioTold,
   hasUnpublishedText,
+  listTranscriptsWithoutGaps,
+  noteTranscriptGaps,
   waitsForMissingClips,
   startTranscriptRebuild,
   startTranscriptRegeneration,

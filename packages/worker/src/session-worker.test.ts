@@ -47,6 +47,16 @@ const db = vi.hoisted(() => ({
   beginAiOutage: vi.fn(),
   claimAiOutageProbe: vi.fn(),
   endAiOutage: vi.fn(),
+  listTranscriptsWithoutGaps: vi.fn(),
+  noteTranscriptGaps: vi.fn(),
+}));
+const files = vi.hoisted(() => ({
+  loadTranscriptArtifact: vi.fn(
+    async (..._args: unknown[]): Promise<unknown> => ({
+      version: 1,
+      segments: [{ segmentId: "clip-1" }],
+    }),
+  ),
 }));
 const notify = vi.hoisted(() => ({
   postSessionLink: vi.fn(),
@@ -71,7 +81,7 @@ vi.mock("@rainbot/storage", async () => ({
   artifactObjectKey: () => "key",
   getArtifactStorage: () => ({ uploadArtifact: async () => ({}) }),
   getAudioStorage: () => ({ downloadFile: async () => {} }),
-  loadTranscriptArtifact: async () => ({ version: 1, segments: [{ segmentId: "clip-1" }] }),
+  ...files,
   loadSessionLedgerArtifact: async () => ({}),
 }));
 vi.mock("./tasks.ts", () => tasks);
@@ -81,6 +91,7 @@ const {
   MODEL_WAIT_SECONDS,
   PROVIDER_WAIT_SECONDS,
   linkCampaignRecapsStep,
+  noteOldTranscriptGaps,
   processRun,
   transcribeOne,
   WORLD_UPDATE_ATTEMPTS,
@@ -88,6 +99,7 @@ const {
   updateCampaignWorldStep,
   worldUpdateRetrySeconds,
 } = await import("./session-worker.ts");
+const { StorageUnavailableError } = await import("./storage-outage.ts");
 const { OUTAGE_MAX_HOLD_SECONDS, SLOW_HOLD_LIMIT, TRANSCRIPTION_SLOW_HOLD_LIMIT } =
   await import("./outage.ts");
 
@@ -1252,5 +1264,52 @@ describe("sweepOrphans", () => {
       undefined,
     );
     expect(errors).toHaveBeenCalled();
+  });
+});
+
+const old = (id: string) => ({ id, objectKey: `${id}.json` });
+
+describe("noteOldTranscriptGaps", () => {
+  it("stores what each file says, and goes on after one it can't read", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const first = Array.from({ length: 50 }, (_, index) => old(`a-${index}`));
+    db.listTranscriptsWithoutGaps.mockResolvedValueOnce(first).mockResolvedValueOnce([old("b")]);
+    files.loadTranscriptArtifact
+      .mockResolvedValueOnce({ version: 1, segments: [], gaps: [{ segmentId: "clip-2" }] })
+      .mockRejectedValueOnce(new Error("damaged"));
+    await noteOldTranscriptGaps(new AbortController().signal);
+
+    // The next round starts after the last one read, so a bad file ends nothing.
+    expect(db.listTranscriptsWithoutGaps.mock.calls.map(([, after]) => after)).toEqual([
+      undefined,
+      "a-49",
+    ]);
+    expect(db.noteTranscriptGaps).toHaveBeenCalledTimes(50);
+    expect(db.noteTranscriptGaps).toHaveBeenCalledWith("a-0", ["clip-2"]);
+    expect(db.noteTranscriptGaps).not.toHaveBeenCalledWith("a-1", expect.anything());
+    expect(db.noteTranscriptGaps).toHaveBeenCalledWith("b", []);
+    expect(errors).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops at once while storage is away, and leaves the rest for the next start", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.listTranscriptsWithoutGaps.mockReset().mockResolvedValueOnce([old("a"), old("b")]);
+    db.noteTranscriptGaps.mockClear();
+    files.loadTranscriptArtifact
+      .mockClear()
+      .mockRejectedValueOnce(new StorageUnavailableError("down", true));
+    await noteOldTranscriptGaps(new AbortController().signal);
+    expect(files.loadTranscriptArtifact).toHaveBeenCalledTimes(1);
+    expect(db.noteTranscriptGaps).not.toHaveBeenCalled();
+  });
+
+  it("never throws, and stops with the worker", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.listTranscriptsWithoutGaps.mockReset().mockRejectedValueOnce(new Error("down"));
+    await expect(noteOldTranscriptGaps(new AbortController().signal)).resolves.toBeUndefined();
+    db.listTranscriptsWithoutGaps.mockClear();
+    await noteOldTranscriptGaps(AbortSignal.abort());
+    expect(db.listTranscriptsWithoutGaps).not.toHaveBeenCalled();
   });
 });

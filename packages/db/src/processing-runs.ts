@@ -39,6 +39,7 @@ import { runJobAliveSql } from "./stuck-run-check.ts";
 import { useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
 import {
+  clipsLeftOut,
   advanceTranscriptionBarrier,
   everyoneLeftOut,
   hasLinesNow,
@@ -203,6 +204,7 @@ export async function storeAggregatedTranscript(
       .for("update");
     if (!run || run.status !== "aggregating") return false;
 
+    const withGaps = { ...artifact, gapSegmentIds: await clipsLeftOut(tx, run.sessionId, runId) };
     await tx
       .insert(sessionArtifacts)
       .values({
@@ -210,11 +212,11 @@ export async function storeAggregatedTranscript(
         generatedByRunId: runId,
         kind: "transcript",
         isCurrent: !run.hasPublishedTranscript,
-        ...artifact,
+        ...withGaps,
       })
       .onConflictDoUpdate({
         target: [sessionArtifacts.generatedByRunId, sessionArtifacts.kind],
-        set: artifact,
+        set: withGaps,
       });
 
     const updated = await tx

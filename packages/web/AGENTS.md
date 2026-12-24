@@ -181,7 +181,12 @@ for workspace-wide conventions.
   `describeSessionFailure`, linked to AI providers where that is the place)
   and one "Run again" for after the fix; lost audio gets "Finish without
   lost clips" instead. Audio that isn't in the bucket is said as such, naming
-  the bucket (`audioNotFoundFix`), and keeps "Run again". With `AUDIO_KEEP_DAYS`
+  the bucket (`audioNotFoundFix`), and keeps "Run again". Gaps stay listed, and in
+  the session page's note, until a run has published their words: while one is
+  under way (`running`) the entry has nothing to run, and says so unless the run is
+  held or stuck, which has its own entry; clips Libby
+  has transcribed since (`gaps.transcribed`) are "not in the transcript yet", with
+  a "Run again" that only writes them. With `AUDIO_KEEP_DAYS`
   set, audio past its date is said to have expired instead (`audioExpiredFix`),
   and Run again asks storage first (`findMissedAudio`): 409 while it still has
   none. Wrong or differing values of the setting are warnings at the top

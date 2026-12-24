@@ -45,11 +45,19 @@ function clipsGone(gaps: TranscriptGapSummary): string {
 }
 
 function clipsNote(
-  gaps: TranscriptGapSummary | null,
+  gaps: SessionGapSummary | null,
   unusedClips: number | null,
   kept: KeptResults,
 ): string | null {
   if (!gaps?.clips && !unusedClips) return null;
+  // Libby has the words of some, so "couldn't transcribe" isn't true of all.
+  if (gaps?.transcribed) {
+    const missing = `${describeGaps(gaps)} ${gaps.clips === 1 ? "isn't" : "aren't"} in the transcript yet`;
+    const effect = kept.hasTranscript
+      ? `, so ${whatIsKept(kept)} may miss what was said then.`
+      : ".";
+    return [missing + effect, clipsNote(null, unusedClips, kept)].filter(Boolean).join(" ");
+  }
   const others = `${unusedClips} ${unusedClips === 1 ? "other" : "others"}`;
   const clips = `${unusedClips} ${unusedClips === 1 ? "clip" : "clips"}`;
   const missing = !gaps?.clips
@@ -206,9 +214,9 @@ export type IfNoneWorks = "writes" | "nothing" | null;
 
 // It writes for words that no transcript has yet, and tries every failed clip
 // again: that may give new words, unless its audio wasn't there the last time.
-// Words that are published already are written up again only along with such a
-// clip, or in a session that never finished. A finished one keeps its results
-// when there is nothing to do.
+// Words that are published already are never written up again, so a finished
+// session keeps its results without news; one that never finished goes on with
+// the words it has.
 export function ifNoneWorks(
   finished: boolean,
   clips: Pick<ClipFailures, "retryableClips" | "notFoundClips" | "clipsWithWords">,
@@ -216,7 +224,7 @@ export function ifNoneWorks(
 ): IfNoneWorks {
   const { retryableClips, notFoundClips, clipsWithWords } = clips;
   if (unpublishedText || notFoundClips < retryableClips) return "writes";
-  if (clipsWithWords > 0 && (!finished || retryableClips > 0)) return "writes";
+  if (clipsWithWords > 0 && !finished) return "writes";
   return finished && retryableClips === 0 ? "nothing" : null;
 }
 

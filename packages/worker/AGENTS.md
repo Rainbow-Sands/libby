@@ -179,6 +179,10 @@ of truth for workflow state:
 - On startup, and every minute, `sweepUploads` makes the sessions of uploads the
   web app stored but couldn't finish (`sweepStoredUploads` in
   `@rainbot/storage`). It goes through `useStorage`, so it finds outages too.
+- On startup, once, `noteOldTranscriptGaps` reads the files of published
+  transcripts from before `gap_segment_ids` and stores which clips they lack, so
+  that no failed run hides those gaps. A file it can't read is only logged, and
+  tried again at the next start.
 - On startup, `reconcilePendingJobs` gives a run in progress with no live
   job a new `advance-processing-run` job under a fresh id: the run id is
   its first job's id, and pg-boss keeps that row after it finishes, so
