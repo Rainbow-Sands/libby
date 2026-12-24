@@ -769,10 +769,18 @@ export async function reconcilePendingJobs(): Promise<void> {
       .where(
         and(eq(processingRuns.status, "detecting"), isNull(processingRuns.billingWaitingSince)),
       );
-    await enqueueMissingSpeakerDetectionJobs(
+    const restarted = await enqueueMissingSpeakerDetectionJobs(
       tx,
       detectingRuns.map((run) => ({ sessionId: run.sessionId, runId: run.id })),
     );
+    // Detection writes nothing while it works, so this is the run's newest
+    // change, as when an admin restarts it: losing this job too is a new stall.
+    if (restarted.length > 0) {
+      await tx
+        .update(processingRuns)
+        .set({ updatedAt: new Date() })
+        .where(inArray(processingRuns.id, restarted));
+    }
 
     // Per-player tracks still waiting to be cut into clips.
     await enqueueMissingTrackSplitJobs(tx, await waitingTracks(tx));

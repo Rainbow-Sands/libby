@@ -404,6 +404,23 @@ describe("a world chain stopped at a session with no world update", () => {
     expect(await countOpenSessionProblems()).toBe(1);
   });
 
+  it("lists a stop again when the rewriting an admin started was lost", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 3, { ledger: false });
+    const at = await stuckAt(sessionId);
+    await markWorldHeadHandled(sessionId, DM);
+    expect(await restartStuckWorldUpdate(sessionId, at)).toEqual({
+      kind: "backfill-started",
+      campaignId,
+    });
+    expect(await listStuckWorldUpdates()).toEqual([]);
+    await db.execute(sql`
+      delete from pgboss.job where name = ${JOB_QUEUES.backfillCampaignRecaps}`);
+    expect(await listStuckWorldUpdates()).toEqual([
+      expect.objectContaining({ sessionId, stage: "needs-recap", handledAt: null }),
+    ]);
+  });
+
   it("never marks a chain that never started handled", async () => {
     const campaignId = await campaign();
     const { sessionId } = await unstartedSession(campaignId, 2);

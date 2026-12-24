@@ -837,17 +837,20 @@ export async function getSessionPeople(
   };
 }
 
+// A recording that is stopped had no stall, or one that is over: a "Mark
+// handled" it was given must not hide that the session gets stuck closing.
 export async function beginClosingSession(sessionId: string, runId: string): Promise<void> {
-  await db
-    .update(sessions)
-    .set({ status: "closing" })
-    .where(
-      and(
-        eq(sessions.id, sessionId),
-        eq(sessions.activeRunId, runId),
-        eq(sessions.status, "recording"),
-      ),
-    );
+  await db.execute(sql`
+    with closed as (
+      update ${sessions} set status = 'closing'
+      where ${sessions.id} = ${sessionId} and ${sessions.activeRunId} = ${runId}
+        and ${sessions.status} = 'recording'
+      returning 1
+    )
+    delete from ${handledSessionProblems}
+    where ${handledSessionProblems.runId} = ${runId} and ${handledSessionProblems.kind} = 'stuck'
+      and exists (select 1 from closed)
+  `);
 }
 
 // endedAt is when the recording stopped, if that was longer ago than now: a

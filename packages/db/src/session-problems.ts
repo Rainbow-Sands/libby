@@ -50,6 +50,7 @@ import {
   readWithoutJit,
   recordingActivitySql,
   recordingStallMs,
+  stallSql,
   stalledRecordingSql,
   runActivitySql,
   runJobAliveSql,
@@ -186,6 +187,12 @@ function epochMs(column: unknown) {
 //   isn't listed when no clip of it was transcribed: no name can give it a
 //   recap, its missing clips are listed as gaps, and its old notes are put away
 //   whatever becomes of the run (putAwayNotesWithoutLines). "Mark handled" is per run, so a retry that fails again is a new problem.
+//
+// Some trouble comes back under the same run. A mark then no longer counts:
+// - stuck: the run moved after the mark (`at` is its last sign of life), so
+//   this is another stall than the one the admin saw;
+// - partial: transcribing the clips again failed after the mark. The session
+//   keeps its old transcript, so its gaps still belong to the run that made it.
 function problemsQuery(options: { openOnly: boolean }) {
   const s = sessions;
   const r = processingRuns;
@@ -323,6 +330,11 @@ function problemsQuery(options: { openOnly: boolean }) {
     ) names
     left join ${handledSessionProblems}
       on ${handledSessionProblems.runId} = p.run_id and ${handledSessionProblems.kind} = p.kind
+        and case p.kind
+          when 'stuck' then ${handledSessionProblems.handledAt} >= p.at
+          when 'partial' then not ${retryFailedSinceMarkSql(sql`p.session_id`)}
+          else true
+        end
     left join ${users} on ${users.id} = ${handledSessionProblems.handledByUserId}
     ${options.openOnly ? sql`where ${handledSessionProblems.runId} is null` : sql``}
     order by p.at desc
@@ -750,7 +762,8 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
 }
 
 // Marks a campaign's world chain, stopped at this session from before
-// ledgers ("needs-recap"), handled while it stays there. Marking it again at
+// ledgers ("needs-recap"), handled while it stays there and nobody starts the
+// rewriting of its recap (restartWorldHead takes the mark away). Marking it again at
 // the same session keeps the first admin and time; once the chain stops at
 // another session, the entry is open again.
 export async function markWorldHeadHandled(sessionId: string, userId: string): Promise<void> {
@@ -826,16 +839,49 @@ export async function reopenWorldUpdate(sessionId: string): Promise<void> {
   await db.delete(handledWorldUpdates).where(eq(handledWorldUpdates.sessionId, sessionId));
 }
 
-// Marking a problem handled twice keeps the first admin and time.
+// Whether transcribing the session's clips again failed after the mark in scope
+// as handled_session_problems.
+function retryFailedSinceMarkSql(sessionId: SQL): SQL {
+  return sql`exists (
+    select 1 from ${processingRuns} retry
+    where retry.session_id = ${sessionId} and retry.kind = 'retranscription'
+      and retry.status = 'failed' and retry.finished_at > ${handledSessionProblems.handledAt}
+  )`;
+}
+
+// Marking a problem handled twice keeps the first admin and time, unless the
+// trouble came back in between (see problemsQuery). A run that moved on since
+// the page loaded isn't marked: the mark would hide its next stall.
 export async function markSessionProblemHandled(
   runId: string,
   kind: SessionProblemKind,
   userId: string,
 ): Promise<void> {
-  await db
-    .insert(handledSessionProblems)
-    .values({ runId, kind, handledByUserId: userId })
-    .onConflictDoNothing();
+  const r = processingRuns;
+  const h = handledSessionProblems;
+  const cameBack = {
+    stuck: sql`${h.handledAt} < (
+      select case when ${sessions.status} = 'recording' then ${recordingActivitySql()}
+        else ${runActivitySql()} end
+      from ${r} join ${sessions} on ${sessions.activeRunId} = ${r.id} where ${r.id} = ${h.runId}
+    )`,
+    partial: retryFailedSinceMarkSql(
+      sql`(select ${r.sessionId} from ${r} where ${r.id} = ${h.runId})`,
+    ),
+    failed: sql`false`,
+    names: sql`false`,
+  }[kind];
+  await db.execute(sql`
+    insert into ${h} (run_id, kind, handled_by_user_id)
+    select ${r.id}, ${kind}, ${userId}
+    from ${r} join ${sessions} on ${sessions.id} = ${r.sessionId}
+    where ${r.id} = ${runId}
+      ${kind === "stuck" ? sql`and ${sessions.activeRunId} = ${r.id} and ${stallSql()} is not null` : sql``}
+    on conflict (run_id, kind) do update set
+      handled_by_user_id = excluded.handled_by_user_id,
+      handled_at = now()
+    where ${cameBack}
+  `);
 }
 
 export async function reopenSessionProblem(runId: string, kind: SessionProblemKind): Promise<void> {
