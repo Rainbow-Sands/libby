@@ -210,7 +210,14 @@ describe("/start", () => {
     ["none at all", null],
   ])("records the campaign it is given %s for", async (_what, asked) => {
     const interaction = fakeInteraction();
-    interaction.options = { getString: () => asked } as never;
+    // As discord.js does it: an option that is asked for as required throws
+    // when it was left out.
+    interaction.options = {
+      getString: (_name: string, required = false) => {
+        if (asked === null && required) throw new TypeError("Required option not found");
+        return asked;
+      },
+    } as never;
     await start.handler(interaction as unknown as StartInteraction);
     expect(worker.startRecordingSession).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ campaignId: "campaign-1" }),

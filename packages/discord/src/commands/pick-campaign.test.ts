@@ -53,6 +53,27 @@ describe("pickCampaign", () => {
     expect(pickCampaign([strahd, twin], "c-3")).toEqual({ campaign: twin });
   });
 
+  // Zero-width space, joiner and word joiner, soft hyphen, direction mark,
+  // variation selector and Hangul filler.
+  it.each(["\u200b", "\u200d", "\u2060", "\u00ad", "\u200e", "\ufe0f", "\u3164"])(
+    "doesn't choose between names that differ only in the invisible %j",
+    (invisible) => {
+      const vaults = [linked("c-3", "Vault"), linked("c-4", `Vault${invisible}`, "Alex")];
+      expect(pickCampaign(vaults, "Vault")).toEqual({
+        reply: expect.stringContaining("More than one campaign in this server has that name."),
+      });
+      expect([...campaignNames(vaults).values()]).toEqual([
+        "Vault (DM: Morgan)",
+        `Vault${invisible} (DM: Alex)`,
+      ]);
+    },
+  );
+
+  it("takes a name whose characters are typed in another form", () => {
+    const cafe = linked("c-3", "Caf\u00e9 2");
+    expect(pickCampaign([cafe, tomb], "Cafe\u0301 \uff12")).toEqual({ campaign: cafe });
+  });
+
   it("takes the only campaign when none is given, and offers the choices of several", () => {
     expect(pickCampaign([strahd], null)).toEqual({ campaign: strahd });
     expect(pickCampaign(both, null)).toEqual({
@@ -81,6 +102,14 @@ describe("pickCampaign", () => {
   it("shows a name as it is, whatever Markdown it holds", () => {
     const { reply } = pickCampaign([linked("c-3", "*Tomb* of __Doom__")], "x") as { reply: string };
     expect(reply.split("\n")[1]).toBe("- \\*Tomb\\* of \\_\\_Doom\\_\\_");
+  });
+
+  it.each([
+    ["# Doom", "- \\# Doom"],
+    ["[Doom](https://example.com)", "- \\[Doom](https://example.com)"],
+  ])("shows %j as text, not as a heading or a link", (name, line) => {
+    const { reply } = pickCampaign([linked("c-3", name)], "x") as { reply: string };
+    expect(reply.split("\n")[1]).toBe(line);
   });
 
   it("stays within what Discord takes", () => {
@@ -113,6 +142,15 @@ describe("campaignNames", () => {
     ]);
   });
 
+  it("adds the time only to those from the same day", () => {
+    const later = { ...linked("b", "Vault"), createdAt: new Date("2026-11-03T14:05:00Z") };
+    expect(names(linked("a", "Vault"), later, linked("c", "Vault", "Morgan", 9))).toEqual([
+      "Vault (DM: Morgan, since Nov 3, 2026, 23:30 UTC)",
+      "Vault (DM: Morgan, since Nov 3, 2026, 14:05 UTC)",
+      "Vault (DM: Morgan, since Nov 9, 2026)",
+    ]);
+  });
+
   it("does without a DM", () => {
     expect(names(linked("a", "Vault", null), linked("b", "Vault", null, 9))).toEqual([
       "Vault (since Nov 3, 2026)",
@@ -126,9 +164,13 @@ describe("campaignNames", () => {
       linked("a", long),
       linked("b", long, "Alex"),
       linked("c", "y".repeat(200)),
+      linked("d", long, "Sam"),
+      linked("e", long, "Sam"),
     )) {
       expect(name.length).toBeLessThanOrEqual(100);
-      expect(name).toMatch(/^(🐉+… \(DM: (Morgan|Alex)\)|y{99}…)$/u);
+      expect(name).toMatch(
+        /^(🐉+… \(DM: (Morgan|Alex|Sam, since Nov 3, 2026, 23:30 UTC)\)|y{99}…)$/u,
+      );
     }
   });
 });

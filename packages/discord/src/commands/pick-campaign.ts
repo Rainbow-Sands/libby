@@ -15,7 +15,7 @@ function listNames(campaigns: readonly LinkedCampaign[]): string {
   const names = [...campaignNames(campaigns).values()];
   let list = "";
   for (const [index, name] of names.entries()) {
-    const line = `- ${escapeMarkdown(name)}\n`;
+    const line = `- ${escapeMarkdown(name, { heading: true, maskedLink: true })}\n`;
     if (list.length + line.length > MAX_LISTED) return `${list}and ${names.length - index} more`;
     list += line;
   }

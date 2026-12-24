@@ -32,20 +32,35 @@ describe("campaignAutocomplete", () => {
     expect(interaction.respond).toHaveBeenCalledWith([{ name: "Curse of Strahd", value: "c-1" }]);
   });
 
+  it.each(["curse of strahd ", "Curse  of", "of strahd e\u0301", "\u200bcurse", "\uff23urse"])(
+    "suggests a campaign that /start would take for %j",
+    async (typed) => {
+      db.getCampaignsForGuild.mockResolvedValue([
+        { id: "c-1", name: "Curse of  Strahd \u00c9lite" },
+      ]);
+      const interaction = fakeInteraction(typed);
+
+      await campaignAutocomplete(interaction as unknown as Interaction);
+
+      expect(interaction.respond).toHaveBeenCalledWith([
+        { name: "Curse of  Strahd \u00c9lite", value: "c-1" },
+      ]);
+    },
+  );
+
   it("tells campaigns of the same name apart, and each keeps its own id", async () => {
-    const twin = { name: "Vault", dm: "Morgan", createdAt: new Date("2026-11-03T12:00:00Z") };
+    const twin = { name: "Vault", dm: "Morgan" };
     db.getCampaignsForGuild.mockResolvedValue([
-      { ...twin, id: "c-1" },
-      { ...twin, id: "c-2" },
+      { ...twin, id: "c-1", createdAt: new Date("2026-11-03T00:05:00Z") },
+      { ...twin, id: "c-2", createdAt: new Date("2026-11-03T14:05:00Z") },
     ]);
     const interaction = fakeInteraction("vault");
 
     await campaignAutocomplete(interaction as unknown as Interaction);
 
-    // Nothing is left to tell these two apart by.
     expect(interaction.respond).toHaveBeenCalledWith([
-      { name: "Vault (DM: Morgan, since Nov 3, 2026)", value: "c-1" },
-      { name: "Vault (DM: Morgan, since Nov 3, 2026)", value: "c-2" },
+      { name: "Vault (DM: Morgan, since Nov 3, 2026, 00:05 UTC)", value: "c-1" },
+      { name: "Vault (DM: Morgan, since Nov 3, 2026, 14:05 UTC)", value: "c-2" },
     ]);
   });
 
