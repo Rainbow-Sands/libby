@@ -9,6 +9,8 @@ import {
   getMissedAudio,
   getRecordingStoppedAt,
   LOST_CLIP_MESSAGE,
+  countFailedTranscriptions,
+  hasUnpublishedText,
   listOrphanedAudioObject,
   listUnsplitTracks,
   markSegmentAudioFailed,
@@ -347,7 +349,9 @@ async function hasTracksToCut(sessionId: string, finished: boolean): Promise<boo
 // `transcript` is the one people read now. While some of the audio is missing,
 // it isn't replaced by one that is part old and part new: "audio-missing", and
 // nothing starts. If its own file is lost, it is put together again from the
-// text the clips have, unless some of that is lost too: "transcript-lost".
+// text the clips have, unless some of that is lost too: "transcript-lost". Text that
+// an earlier run got and never published is worth a new one: then only the clips
+// without text are transcribed again.
 export async function requestTranscriptRegeneration(
   sessionId: string,
   transcript: SessionArtifactRef | null = null,
@@ -363,9 +367,17 @@ export async function requestTranscriptRegeneration(
     const keys = refs.map((ref) => ref.audioObjectKey);
     const missing = await missingAudio(sessionId, keys);
     if (missing.length > 0) {
-      if (!(await isTranscriptLost(transcript))) return "audio-missing";
+      const lost = await isTranscriptLost(transcript);
+      if (!lost) {
+        if (!(await hasUnpublishedText(sessionId))) return "audio-missing";
+        if ((await countFailedTranscriptions(sessionId)) > 0) {
+          await startFailedTranscriptionRetry(sessionId);
+          return "started";
+        }
+      }
       const rebuild = await startTranscriptRebuild(sessionId, missing);
       if (rebuild.kind === "started") return "started";
+      if (!lost) return "audio-missing";
       if (rebuild.kind === "text-lost") return "transcript-lost";
     }
   }

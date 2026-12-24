@@ -93,6 +93,17 @@ Session 5 · Dec 18: until January 14 <https://libby.example/campaigns/c1/sessio
     for (const content of posts()) expect(content.length).toBeLessThan(2000);
   });
 
+  it("takes fewer to a message when their titles are long", async () => {
+    const long = reminder(...Array.from({ length: 10 }, (_, i) => i));
+    for (const session of long.sessions) session.title = "The Drowned Bell ".repeat(12);
+    db.listAudioReminders.mockResolvedValue([long]);
+    await sweepAudioWaits();
+    expect(posts().length).toBeGreaterThan(1);
+    for (const content of posts()) expect(content.length).toBeLessThanOrEqual(2000);
+    const told = db.markAudioReminded.mock.calls.flatMap(([ids]) => ids as string[]);
+    expect(told).toEqual(long.sessions.map(({ id }) => id));
+  });
+
   it("isn't sent when someone subscribed just before", async () => {
     db.listAudioReminders.mockResolvedValueOnce([reminder(4)]).mockResolvedValueOnce([]);
     await sweepAudioWaits();

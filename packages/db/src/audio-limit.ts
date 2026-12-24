@@ -2,6 +2,7 @@ import { inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { serviceSettings, sessionSegments } from "./schema.ts";
 import type { LibbyService, SessionStatus } from "./domain.ts";
+import { TRACK_RECORDING_GONE, TRACK_SPLIT_EXHAUSTED } from "./unsplit-tracks.ts";
 
 // AUDIO_KEEP_DAYS: how many days a rule on the audio bucket keeps a file. Libby
 // deletes nothing by it. It is what the pages and messages say, and what tells
@@ -109,8 +110,8 @@ const uploadSlack = () =>
 // When the oldest file that Libby still needs of the session in scope as
 // sessions was stored, or earlier. It needs the audio of clips without a
 // transcription, and a recording of the whole table until its voices are found.
-// Null when she needs none.
-export function audioKeptFromSql(): SQL<Date | null> {
+// Null when she needs none. `needed` says which clips count.
+export function audioKeptFromSql(needed = needsAudioSql()): SQL<Date | null> {
   return sql`(case
     when "sessions"."source" = 'room' and "sessions"."recording_object_key" is not null
       and not exists (
@@ -122,7 +123,7 @@ export function audioKeptFromSql(): SQL<Date | null> {
     )
     else (
       select min("session_segments"."created_at") from "session_segments"
-      where "session_segments"."session_id" = "sessions"."id" and ${needsAudioSql()}
+      where "session_segments"."session_id" = "sessions"."id" and ${needed}
     )
   end - ${uploadSlack()})`.mapWith(sessionSegments.createdAt) as SQL<Date | null>;
 }
@@ -134,6 +135,13 @@ export function needsAudioSql(): SQL<boolean> {
   return sql<boolean>`("session_segments"."audio_status" in ('ready', 'recording')
     and "session_segments"."transcript" is null
     and "session_segments"."transcription_status" is distinct from 'completed')`;
+}
+
+// The same for a run that an admin starts, which also cuts the players' tracks
+// again that weren't cut or that storage didn't have (unsplitTrackSql).
+export function retryNeedsAudioSql(): SQL<boolean> {
+  return sql<boolean>`(${needsAudioSql()} or ("session_segments"."audio_status" = 'failed'
+    and coalesce("session_segments"."error" in (${TRACK_SPLIT_EXHAUSTED}, ${TRACK_RECORDING_GONE}), false)))`;
 }
 
 // --- What each service was started with ---

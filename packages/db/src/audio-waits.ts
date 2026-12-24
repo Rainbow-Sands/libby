@@ -7,11 +7,13 @@ import {
   daysLeft,
   hasExpired,
   needsAudioSql,
+  retryNeedsAudioSql,
   type AudioKept,
 } from "./audio-limit.ts";
 import { mayRunAiSql } from "./billing-wait-sql.ts";
 import { db } from "./client.ts";
 import { startJobQueue } from "./jobs.ts";
+import { LOST_CLIP_MESSAGE } from "./recording.ts";
 import { SESSION_AUDIO_EXPIRED, failRun } from "./run-failure.ts";
 import { campaignReminders, processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { ROOM_RECORDING_GONE } from "./speakers.ts";
@@ -20,6 +22,7 @@ import {
   clipAudioExpired,
   clipAudioExpiredSql,
   clipAudioNotFoundSql,
+  hasUnpublishedText,
   lockRun,
   sessionAudioExpired,
 } from "./transcription.ts";
@@ -133,10 +136,14 @@ export interface ExpiredWait {
 }
 
 // Whether the session in scope has text of any clip, or a clip that hasn't
-// reached the storage, such as one the bot still holds: then it isn't lost.
+// reached the storage: then it isn't lost. The bot keeps the file of a clip whose
+// upload failed and tries it again, unless the clip's error says it is lost.
 const notLost = () => sql`exists (
   select 1 from ${sessionSegments} where ${sessionSegments.sessionId} = ${sessions.id}
-    and (${sessionSegments.transcript} is not null or ${sessionSegments.audioStatus} = 'recording')
+    and (${sessionSegments.transcript} is not null
+      or ${sessionSegments.audioStatus} = 'recording'
+      or (${sessions.source} = 'discord' and ${sessionSegments.audioStatus} = 'failed'
+        and ${sessionSegments.error} is distinct from ${LOST_CLIP_MESSAGE}))
 )`;
 
 // Sessions waiting for billing all of whose audio may have expired and of which
@@ -215,8 +222,9 @@ export interface MissedAudio {
 
 // The audio a run would need, when storage said the last time that it has none
 // of it, so that running the session again only helps if that has changed. Null
-// when a run can do anything besides. A finished session's clips count only once
-// they expired: until then nobody knows why they are missing.
+// when a run can do anything besides, such as publish text that an earlier one got.
+// A finished session's clips count only once they expired: until then nobody knows
+// why they are missing.
 export async function getMissedAudio(sessionId: string): Promise<MissedAudio | null> {
   const [[session], clips, [lastRun], unsplitTracks] = await Promise.all([
     db
@@ -263,16 +271,16 @@ export async function getMissedAudio(sessionId: string): Promise<MissedAudio | n
       ? { what: "session", audioObjectKeys }
       : null;
   }
-  return session.status === "done" && missed.every(({ expired }) => expired)
-    ? { what: "clips", audioObjectKeys }
-    : null;
+  if (session.status !== "done" || !missed.every(({ expired }) => expired)) return null;
+  return !(await hasUnpublishedText(sessionId)) ? { what: "clips", audioObjectKeys } : null;
 }
 
-// Until when all the audio is there that a run of this session would need.
+// Until when all the audio is there that a run of this session would need, also
+// that of players' tracks it would look for again.
 export async function getAudioKept(sessionId: string): Promise<AudioKept | null> {
   if (audioLimit().days === null) return null;
   const [session] = await db
-    .select({ from: audioKeptFromSql() })
+    .select({ from: audioKeptFromSql(retryNeedsAudioSql()) })
     .from(sessions)
     .where(eq(sessions.id, sessionId));
   return audioKept(session?.from ?? null);

@@ -90,6 +90,17 @@ the audit trail as grandfathered. Free access includes opening campaigns, so
 an existing DM who wasn't set to active can now open more, even with billing
 off.
 
+## Before turning billing on
+
+Do these two first, or players are promised a recap whose audio may be gone by the
+time someone pays:
+
+1. Deploy a version in which `/start` and `/stop` name the days that audio is kept.
+2. Set `AUDIO_KEEP_DAYS=30`, matching the rule on the audio bucket, for the bot,
+   the worker and the web app. See
+   [deployment.md](deployment.md#storage) and step 1 of
+   [Setting up Paddle](#setting-up-paddle).
+
 ## How Paddle billing works
 
 [Paddle Billing](https://developer.paddle.com) is the merchant of record: it

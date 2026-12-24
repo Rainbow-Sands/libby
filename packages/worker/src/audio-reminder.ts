@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { AudioReminder, AudioReminderSession } from "@rainbot/db";
 import { postMessage, recentMessages, sessionPage } from "./notify.ts";
 
-// Discord takes 2,000 characters.
+const MESSAGE_CHARACTERS = 2_000; // Discord takes no more.
 const SESSIONS_PER_MESSAGE = 10;
 const BEGINS = "Libby hasn't written up ";
 
@@ -49,8 +49,15 @@ export async function sendAudioReminder(
   };
   await told(reminder.sessions.filter(isIn).map(({ id }) => id));
   const left = reminder.sessions.filter((session) => !isIn(session));
-  for (let start = 0; start < left.length; start += SESSIONS_PER_MESSAGE) {
-    const batch = left.slice(start, start + SESSIONS_PER_MESSAGE);
+  while (left.length > 0) {
+    let count = Math.min(left.length, SESSIONS_PER_MESSAGE);
+    while (
+      count > 1 &&
+      reminderMessage(reminder, left.slice(0, count)).length > MESSAGE_CHARACTERS
+    ) {
+      count--;
+    }
+    const batch = left.splice(0, count);
     const ids = batch.map(({ id }) => id);
     const nonce = createHash("sha256").update(`audio:${ids.join()}`).digest("hex").slice(0, 25);
     await postMessage(reminder.channelId, reminderMessage(reminder, batch), nonce);

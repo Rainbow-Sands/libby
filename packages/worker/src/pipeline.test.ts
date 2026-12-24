@@ -11,6 +11,9 @@ const db = vi.hoisted(() => ({
   startFailedTranscriptionRetry: vi.fn(),
   startTranscriptRebuild: vi.fn(),
   startTranscriptRegeneration: vi.fn(),
+  getMissedAudio: vi.fn(),
+  countFailedTranscriptions: vi.fn(async () => 0),
+  hasUnpublishedText: vi.fn(async () => false),
   getRecordingStoppedAt: vi.fn(),
   LOST_CLIP_MESSAGE: "lost",
   markSegmentReady: vi.fn(),
@@ -51,6 +54,7 @@ vi.mock("@rainbot/storage", () => ({
 const {
   CLIP_RETRY_DELAYS_MS,
   completeAudioSegment,
+  findMissedAudio,
   removeAudioSegments,
   requestWorldUpdateRetry,
   requestTranscriptRegeneration,
@@ -469,6 +473,28 @@ describe("requestWorldUpdateRetry", () => {
   });
 });
 
+describe("findMissedAudio", () => {
+  const audioObjectKeys = ["audio/s1/1.ogg", "audio/s1/2.ogg"];
+
+  it("refuses only when storage still has none of it", async () => {
+    db.getMissedAudio.mockResolvedValue({ what: "clips", audioObjectKeys });
+    storage.findMissing.mockResolvedValue(audioObjectKeys);
+    expect(await findMissedAudio("s1")).toBe("clips");
+    expect(storage.findMissing).toHaveBeenCalledWith("audio/s1/", audioObjectKeys, 10_000);
+    storage.findMissing.mockResolvedValue(audioObjectKeys.slice(1));
+    expect(await findMissedAudio("s1")).toBeNull();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    storage.findMissing.mockRejectedValue(new Error("ECONNREFUSED"));
+    expect(await findMissedAudio("s1")).toBeNull();
+  });
+
+  it("asks nothing when a run can help anyway", async () => {
+    db.getMissedAudio.mockResolvedValue(null);
+    expect(await findMissedAudio("s1")).toBeNull();
+    expect(storage.findMissing).not.toHaveBeenCalled();
+  });
+});
+
 describe("requestTranscriptRegeneration", () => {
   beforeEach(() => {
     db.startSpeakerDetectionAgain.mockResolvedValue("detecting-run");
@@ -555,6 +581,26 @@ describe("requestTranscriptRegeneration", () => {
       db.startTranscriptRebuild.mockResolvedValue({ kind: "needs-transcribing" });
       await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
       expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", refs);
+    });
+
+    it("puts text that was never published into it, though audio is missing", async () => {
+      db.hasUnpublishedText.mockResolvedValue(true);
+      db.countFailedTranscriptions.mockResolvedValue(1);
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
+      expect(db.startFailedTranscriptionRetry).toHaveBeenCalledWith("s1");
+      expect(db.startTranscriptRebuild).not.toHaveBeenCalled();
+
+      // Every clip has its text, so there is nothing to transcribe.
+      db.countFailedTranscriptions.mockResolvedValue(0);
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
+      expect(db.startTranscriptRebuild).toHaveBeenCalledWith("s1", ["audio/s1/2.ogg"]);
+      for (const kind of ["text-lost", "needs-transcribing"]) {
+        db.startTranscriptRebuild.mockResolvedValue({ kind });
+        await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe(
+          "audio-missing",
+        );
+      }
+      expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
     });
 
     it("cuts a player's track that was gone only once it is back", async () => {

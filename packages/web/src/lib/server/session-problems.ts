@@ -179,7 +179,8 @@ function namesReason(leftOut: number): string {
 }
 
 // Why Libby has no text of the failed clips, when one reason holds for all.
-function clipsMissedFor({ failedClips, notFoundClips, expiredClips }: SessionProblem): string {
+function clipsMissedFor({ failedClips, clipFailures }: SessionProblem): string {
+  const { notFoundClips, expiredClips } = clipFailures;
   if (expiredClips > 0 && expiredClips === failedClips) return "whose audio Libby no longer has";
   if (notFoundClips > 0 && notFoundClips === failedClips) return "whose audio Libby couldn't find";
   return "Libby couldn't transcribe";
@@ -188,12 +189,14 @@ function clipsMissedFor({ failedClips, notFoundClips, expiredClips }: SessionPro
 // Nothing while storage has said that some of it isn't there: then a date would
 // promise too much, and the reason and the fix say what is wrong.
 function audioLine(problem: SessionProblem, failure: SessionFailureReason | null): string | null {
-  const { audioKept, failedClips, expiredClips, notFoundClips } = problem;
+  const { audioKept, failedClips, clipFailures } = problem;
+  const { expiredClips, notFoundClips, goneTracks } = clipFailures;
   if (problem.kind !== "failed" && problem.kind !== "partial") return null;
   if (isSessionExpired(problem.error) || (expiredClips > 0 && expiredClips === failedClips)) {
     return "Audio gone";
   }
-  if (!audioKept?.until || notFoundClips > 0 || failure?.recoverable === false) return null;
+  if (!audioKept?.until || failure?.recoverable === false) return null;
+  if (notFoundClips > 0 || goneTracks.length > 0) return null;
   if (problem.error === ROOM_RECORDING_GONE) return null;
   const until = keptUntil(audioKept.until, "short");
   return audioKept.passed ? `Audio may be gone since ${until}` : `All audio kept until ${until}`;
@@ -373,8 +376,8 @@ function problemRetry(
 function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
   if (failure) return failure.fix;
   if (problem.kind !== "partial") return null;
-  const { failedClips, notFoundClips, expiredClips, audioBucket, audioKept } = problem;
-  const { goneTracks } = problem.clipFailures;
+  const { failedClips, audioBucket, audioKept } = problem;
+  const { goneTracks, notFoundClips, expiredClips } = problem.clipFailures;
   if (failedClips === 0) return goneTracks.length > 0 ? audioNotFoundFix(null, audioKept) : null;
   if (notFoundClips < failedClips) {
     const fix = clipFailureFix({ ...problem.clipFailures, audioKept });
@@ -383,7 +386,7 @@ function problemFix(problem: SessionProblem, failure: SessionFailureReason | nul
   const { days } = audioLimit();
   return expiredClips === failedClips && days !== null
     ? audioExpiredFix(days)
-    : audioNotFoundFix(audioBucket, audioKept);
+    : audioNotFoundFix(audioBucket, audioKept, expiredClips);
 }
 
 // The newest run of a session listed for its names can be a later

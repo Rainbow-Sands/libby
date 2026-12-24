@@ -41,8 +41,8 @@ export const SESSION_AUDIO_EXPIRED = "Libby no longer has this session's audio";
 // session's previous notes, the world chain and the backfill. The failed run
 // keeps its status and error.
 //
-// Audio that expired gives no notice: Libby isn't looking into that, and the
-// channel was told how long she keeps it.
+// Audio that expired gives no notice: Libby isn't looking into that. The channel
+// had a reminder before, unless it couldn't be sent, and the page says it.
 export async function failRun(
   tx: DatabaseTransaction,
   runId: string,

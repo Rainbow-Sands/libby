@@ -42,8 +42,12 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: () => [] }));
 
 const { actions, load } = await import("./+page.server.ts");
-const { AUDIO_MISSING_REFUSAL, roomRecordingRefusal, transcriptLostRefusal } =
-  await import("$lib/server/session-failure");
+const {
+  AUDIO_MISSING_REFUSAL,
+  audioStillGoneRefusal,
+  roomRecordingRefusal,
+  transcriptLostRefusal,
+} = await import("$lib/server/session-failure");
 
 const CAMPAIGN = "campaign-1";
 const SESSION = "session-1";
@@ -176,6 +180,33 @@ it("keeps the recap when a lost transcript can't be put together again", async (
   );
   expect(transcriptLostRefusal(true)).toBe(`${message} The recap stays as it is.`);
   expect(transcriptLostRefusal(false)).toBe(message);
+});
+
+describe("running a session again whose audio was gone", () => {
+  const press = (name: "retryFailedTranscriptions" | "regenerateTranscript") =>
+    (actions[name] as (event: never) => Promise<unknown>)(event(ADMIN));
+  const starts = {
+    retryFailedTranscriptions: worker.requestFailedTranscriptionRetry,
+    regenerateTranscript: worker.requestTranscriptRegeneration,
+  };
+
+  it.each(["retryFailedTranscriptions", "regenerateTranscript"] as const)(
+    "asks storage first: %s",
+    async (name) => {
+      const session = await db.getSessionDetail(SESSION);
+      db.getSessionDetail.mockResolvedValue({ ...session, status: "failed" });
+      worker.findMissedAudio.mockResolvedValueOnce("session");
+      expect(await press(name)).toMatchObject({
+        status: 409,
+        data: { message: audioStillGoneRefusal("session") },
+      });
+      expect(worker.findMissedAudio).toHaveBeenCalledWith(SESSION);
+      expect(starts[name]).not.toHaveBeenCalled();
+
+      expect(await outcome(() => press(name))).toMatchObject({ status: 303 });
+      expect(starts[name]).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("running a recording of the table again", () => {

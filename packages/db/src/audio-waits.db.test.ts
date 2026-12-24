@@ -15,7 +15,12 @@ import { db } from "./client.ts";
 import { setDmFreeAccess } from "./dm-access.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queries.ts";
-import { beginClosingSession, finishClosingSession } from "./recording.ts";
+import {
+  LOST_CLIP_MESSAGE,
+  beginClosingSession,
+  finishClosingSession,
+  markSegmentReady,
+} from "./recording.ts";
 import {
   campaignMembers,
   processingRuns,
@@ -26,7 +31,7 @@ import {
 } from "./schema.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { describeMissingRecording } from "./speakers.ts";
-import { storeAggregatedTranscript } from "./processing-runs.ts";
+import { failProcessingRun, storeAggregatedTranscript } from "./processing-runs.ts";
 import {
   artifactWrite,
   jobs,
@@ -44,8 +49,12 @@ import {
   describeMissingClipAudio,
   failSegmentTranscription,
   getAudioSegmentRefs,
+  getTranscriptSegments,
+  hasUnpublishedText,
+  getSessionsMissingOnlyLateClips,
   getTranscriptGapSummary,
   startFailedTranscriptionRetry,
+  startLateClipTranscription,
 } from "./transcription.ts";
 
 // Audio that a rule on the bucket deletes after AUDIO_KEEP_DAYS, while sessions
@@ -205,8 +214,11 @@ describe("the reminder that audio won't be kept much longer", () => {
 
     process.env.AUDIO_KEEP_DAYS = "30";
     await ageClips(made.sessionId, 24);
-    await setDmFreeAccess(DM, ADMIN, true);
+    // Billing is back, and the session still waits for the sweep that starts it.
+    await db.update(users).set({ dmFreeAccessSince: new Date() }).where(eq(users.id, DM));
+    expect((await run(made.runId)).billingWaitingSince).not.toBeNull();
     expect(await listAudioReminders(made.campaignId)).toEqual([]);
+    expect(await listAudioReminders()).toEqual([]);
   });
 
   it("isn't for a session that only waits for its recap", async () => {
@@ -224,6 +236,14 @@ describe("the reminder that audio won't be kept much longer", () => {
   });
 });
 
+// The upload failed; the bot keeps the file and tries it again.
+async function notUploaded(sessionId: string, error = "S3 said no") {
+  await db
+    .update(sessionSegments)
+    .set({ audioStatus: "failed", transcriptionStatus: "failed", error })
+    .where(sql`${sessionSegments.sessionId} = ${sessionId} and segment_id = 'clip-2'`);
+}
+
 describe("a waiting session all of whose audio expired", () => {
   it("fails without using a trial session or telling the channel, and can be run again", async () => {
     const made = await waiting(31);
@@ -237,7 +257,10 @@ describe("a waiting session all of whose audio expired", () => {
     expect(await run(made.runId)).toMatchObject({ error, notificationStatus: null });
     expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toEqual([]);
     expect(await listSessionProblems()).toEqual([
-      expect.objectContaining({ kind: "failed", expiredClips: 2, notFoundClips: 2 }),
+      expect.objectContaining({
+        kind: "failed",
+        clipFailures: expect.objectContaining({ expiredClips: 2, notFoundClips: 2 }),
+      }),
     ]);
     expect(await endExpiredWait(wait!, "clips")).toBe(false);
 
@@ -277,6 +300,64 @@ describe("a waiting session all of whose audio expired", () => {
     expect(await endExpiredWait(wait!, "clips")).toBe(false);
     expect((await session(made.sessionId)).status).not.toBe("failed");
   });
+
+  it("goes on waiting while the bot has a clip it couldn't upload, unless that is lost", async () => {
+    const made = await waiting(31);
+    const [wait] = await listExpiredWaits();
+    await notUploaded(made.sessionId);
+    expect(await listExpiredWaits()).toEqual([]);
+    expect(await endExpiredWait(wait!, "clips")).toBe(false);
+
+    await notUploaded(made.sessionId, LOST_CLIP_MESSAGE);
+    const [only] = await listExpiredWaits();
+    expect(only!.audioObjectKeys).toHaveLength(1);
+    expect(await endExpiredWait(only!, "clips")).toBe(true);
+  });
+
+  it("goes on waiting for no track that can't be had", async () => {
+    const made = await waiting(33);
+    await db.update(sessions).set({ source: "tracks" }).where(eq(sessions.id, made.sessionId));
+    await notUploaded(made.sessionId, TRACK_RECORDING_GONE);
+    expect(await listExpiredWaits()).toHaveLength(1);
+  });
+
+  it.each([false, true])(
+    "goes on by itself when a clip is saved after all, with billing: %s",
+    async (billing) => {
+      const made = await waiting(31);
+      await notUploaded(made.sessionId, LOST_CLIP_MESSAGE);
+      const [wait] = await listExpiredWaits();
+      expect(await endExpiredWait(wait!, "clips")).toBe(true);
+      if (billing) await setDmFreeAccess(DM, ADMIN, true);
+      expect(await getSessionsMissingOnlyLateClips()).toEqual([]);
+
+      await markSegmentReady(made.sessionId, made.runId, "clip-2");
+      expect((await getSessionsMissingOnlyLateClips()).map(({ id }) => id)).toEqual([
+        made.sessionId,
+      ]);
+      const next = (await startLateClipTranscription(made.sessionId))!;
+      expect(await startLateClipTranscription(made.sessionId)).toBeNull();
+      expect(await session(made.sessionId)).toMatchObject({
+        status: "transcribing",
+        activeRunId: next,
+      });
+      expect((await run(next)).notificationChannelId).toBe("text-1");
+      expect(await claimInference(made.sessionId)).toBe(billing);
+      const job = async (id: string) => (await segment(made.sessionId, id))!.transcriptionJobId!;
+      if (billing) {
+        const gone = await describeMissingClipAudio(made.sessionId, "clip-1", "clips");
+        const jobId = await job("clip-1");
+        await failSegmentTranscription(jobId, next, made.sessionId, "clip-1", gone);
+        await transcribeClip(made.sessionId, "clip-2");
+        expect((await run(next)).status).toBe("aggregating");
+        return;
+      }
+      for (const id of ["clip-1", "clip-2"]) {
+        await parkSegment(await job(id), next, made.sessionId, id);
+      }
+      expect((await getSessionDetail(made.sessionId))!.waitingFor).toBe("billing");
+    },
+  );
 
   it("goes on waiting without a limit", async () => {
     await waiting(300);
@@ -328,7 +409,10 @@ describe("a file that storage doesn't have", () => {
       }
       expect((await run(made.runId)).error).toContain(`Libby ${says} this session's audio`);
       expect(await listSessionProblems()).toEqual([
-        expect.objectContaining({ sessionId: made.sessionId, expiredClips: expired }),
+        expect.objectContaining({
+          sessionId: made.sessionId,
+          clipFailures: expect.objectContaining({ expiredClips: expired }),
+        }),
       ]);
     },
   );
@@ -404,6 +488,67 @@ describe("the audio a run would need", () => {
       .set({ status: "done", activeRunId: null })
       .where(eq(sessions.id, made.sessionId));
     expect((await getMissedAudio(made.sessionId))?.what).toBe(what);
+  });
+
+  // One of two expired clips was restored, and the recap failed once after that.
+  it("is nothing while a clip has text that was never published", async () => {
+    const made = await startRecording();
+    const { sessionId, runId } = made;
+    for (const [minute, id] of ["clip-0", "clip-1", "clip-2"].entries()) {
+      await recordClip(made, id, minute);
+    }
+    await beginClosingSession(sessionId, runId);
+    await finishClosingSession(sessionId, runId);
+    await ageClips(sessionId, 31);
+    await transcribeClip(sessionId, "clip-0");
+    await failClips(made, ["clip-1", "clip-2"]);
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await db
+      .update(processingRuns)
+      .set({ status: "done", finishedAt: new Date() })
+      .where(eq(processingRuns.id, runId));
+    await db
+      .update(sessions)
+      .set({ status: "done", activeRunId: null })
+      .where(eq(sessions.id, sessionId));
+    expect((await getMissedAudio(sessionId))?.what).toBe("clips");
+    expect(await hasUnpublishedText(sessionId)).toBe(false);
+
+    const next = await startFailedTranscriptionRetry(sessionId);
+    await transcribeClip(sessionId, "clip-1");
+    await failClips({ ...made, runId: next }, ["clip-2"]);
+    expect((await run(next)).status).toBe("aggregating");
+    await failProcessingRun(next, "The model said no");
+    expect(await hasUnpublishedText(sessionId)).toBe(true);
+    expect(await getMissedAudio(sessionId)).toBeNull();
+
+    const third = await startFailedTranscriptionRetry(sessionId);
+    await failClips({ ...made, runId: third }, ["clip-2"]);
+    expect((await run(third)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(third)).map(({ segmentId }) => segmentId)).toEqual([
+      "clip-0",
+      "clip-1",
+    ]);
+  });
+
+  // An expired track shouldn't read as one that is missing too early.
+  it("has the date of a player's track that is gone too", async () => {
+    const { sessionId, runId } = await waiting(3);
+    await db.update(sessions).set({ source: "tracks" }).where(eq(sessions.id, sessionId));
+    await ageClips(sessionId, 33, "clip-2");
+    await db
+      .update(sessionSegments)
+      .set({ audioStatus: "failed", error: TRACK_RECORDING_GONE })
+      .where(eq(sessionSegments.segmentId, "clip-2"));
+    expect((await getAudioKept(sessionId))!.passed).toBe(true);
+    await failProcessingRun(runId, "The model said no");
+    expect((await listSessionProblems())[0]!.audioKept!.passed).toBe(true);
+    // One that can't be read is a gap for good.
+    await db
+      .update(sessionSegments)
+      .set({ error: "Libby couldn't read this recording" })
+      .where(eq(sessionSegments.segmentId, "clip-2"));
+    expect((await getAudioKept(sessionId))!.passed).toBe(false);
   });
 
   it("is nothing for tracks that a run looks for by itself", async () => {

@@ -16,7 +16,10 @@ const NOW = new Date("2026-12-23T18:00:00Z");
 beforeEach(() => vi.stubEnv("AUDIO_KEEP_DAYS", "30"));
 afterEach(() => vi.unstubAllEnvs());
 
-function problem(overrides: Partial<SessionProblem>): SessionProblem {
+function problem(
+  overrides: Partial<SessionProblem>,
+  clipFailures: Partial<SessionProblem["clipFailures"]> = {},
+): SessionProblem {
   return {
     kind: "partial",
     runId: "aaaaaaaa-0000-0000-0000-000000000001",
@@ -36,8 +39,6 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     lostClips: 0,
     unsplitTracks: 0,
     failedClips: 2,
-    notFoundClips: 0,
-    expiredClips: 0,
     audioBucket: "audio",
     audioKept: AHEAD,
     transcribedClips: 3,
@@ -53,7 +54,10 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
       storageClips: 0,
       storageHeldFor: null,
       lostClips: 0,
+      notFoundClips: 0,
+      expiredClips: 0,
       goneTracks: [],
+      ...clipFailures,
     },
     ...overrides,
   } as SessionProblem;
@@ -76,6 +80,13 @@ describe("a session whose audio expired", () => {
     );
     expect(failure.next).toBe("She can't write a transcript or recap for it any more.");
     expect(failure.fix?.text).toMatch(/^The audio was older than 30 days .* then run it again\.$/);
+  });
+
+  it("isn't what an admin is told when some was missing too early", () => {
+    const counts = { audioKept: PASSED, notFoundClips: 2, expiredClips: 1 };
+    expect(describeSessionFailure(NOT_FOUND, counts).fix.text).toMatch(
+      /shouldn't have expired yet/,
+    );
   });
 
   it("isn't what is said of audio that shouldn't be gone yet", () => {
@@ -103,6 +114,13 @@ describe("the date to run a session again by", () => {
     expect(fix(null)).toBe(fix(PASSED));
   });
 
+  it("isn't said beside audio that is gone already", () => {
+    const goneTracks = [{ username: "Pip", hasMore: false }];
+    for (const gone of [{ goneTracks }, { notFoundClips: 1 }]) {
+      expect(clipFailureFix({ retryableClips: 2, audioKept: AHEAD, ...gone }).text).toBe(fix(null));
+    }
+  });
+
   it("names the setting to an admin who has none", () => {
     vi.stubEnv("AUDIO_KEEP_DAYS", "");
     expect(audioNotFoundFix("audio").text).toMatch(/set AUDIO_KEEP_DAYS to its number of days/);
@@ -110,24 +128,40 @@ describe("the date to run a session again by", () => {
 });
 
 describe("the failures page", () => {
-  const view = (overrides: Partial<SessionProblem>) => toProblemView(problem(overrides), NOW);
+  const view = (
+    overrides: Partial<SessionProblem>,
+    clipFailures: Partial<SessionProblem["clipFailures"]> = {},
+  ) => toProblemView(problem(overrides, clipFailures), NOW);
 
   it("says until when the audio a retry needs is there", () => {
     expect(view({}).audio).toBe("All audio kept until Jan 14");
     expect(view({ audioKept: PASSED }).audio).toBe("Audio may be gone since Jan 14");
     expect(view({ audioKept: null }).audio).toBeNull();
     // Some of it was missing before its date.
-    expect(view({ notFoundClips: 1 }).audio).toBeNull();
+    expect(view({}, { notFoundClips: 1 }).audio).toBeNull();
+  });
+
+  it("gives no date beside a player's track that is gone", () => {
+    const {
+      audio,
+      reason,
+      fix: advice,
+    } = view({ audioKept: AHEAD }, { goneTracks: [{ username: "Pip", hasMore: false }] });
+    expect(reason).toContain("Libby no longer has Pip's recording");
+    expect(audio).toBeNull();
+    expect(advice?.text).not.toMatch(/Run it again by/);
   });
 
   it("tells expired clips from ones that shouldn't be missing", () => {
-    const gone = view({ notFoundClips: 2, expiredClips: 2 });
+    const gone = view({}, { notFoundClips: 2, expiredClips: 2 });
     expect(gone.reason).toContain("whose audio Libby no longer has");
     expect(gone.audio).toBe("Audio gone");
     expect(gone.fix?.text).toMatch(/^The audio was older than 30 days/);
-    const mixed = view({ notFoundClips: 2, expiredClips: 1 });
+    const mixed = view({}, { notFoundClips: 2, expiredClips: 1 });
     expect(mixed.reason).toContain("whose audio Libby couldn't find");
     expect(mixed.fix?.text).toMatch(/shouldn't have expired yet/);
+    const later = view({ audioKept: PASSED }, { notFoundClips: 2, expiredClips: 1 });
+    expect(later.fix?.text).toBe(mixed.fix?.text);
   });
 
   it("looks for a player's missing track in the same words", () => {
@@ -140,7 +174,7 @@ describe("the failures page", () => {
       /^The audio was older than 30 days/,
     );
     const both = view({ clipFailures });
-    expect(both.fix?.text).toMatch(/Run it again by January 14/);
+    expect(both.fix?.text).toMatch(/^Check that the transcription provider/);
     expect(both.fix?.also).toMatch(/shouldn't have expired yet/);
   });
 });

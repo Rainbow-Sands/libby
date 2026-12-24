@@ -75,10 +75,13 @@ export function clipFailureFix({
   retryableClips = 0,
   storageClips: count = 0,
   storageHeldFor,
+  notFoundClips = 0,
+  goneTracks = [],
   audioKept,
 }: SessionFailureContext): FailureFix {
+  const allThere = notFoundClips === 0 && goneTracks.length === 0;
   const inTime =
-    audioKept?.until && !audioKept.passed
+    allThere && audioKept?.until && !audioKept.passed
       ? ` Run it again by ${keptUntil(audioKept.until)}, while all of its audio is there.`
       : "";
   const provider = { ...CLIP_TRANSCRIPTION_FIX, text: `${CLIP_TRANSCRIPTION_FIX.text}${inTime}` };
@@ -91,13 +94,16 @@ export function clipFailureFix({
 
 // Clips, or a whole session's audio, that weren't in the bucket. Libby doesn't
 // know why, and looks again at each run. By the time someone reads it the audio
-// may have expired anyway (`audioKept`), and then that is what a run would say.
+// may have expired anyway (`audioKept`), and then that is what a run would say. Not
+// when `expiredClips` of them had: the others were missing too early, which only
+// this fix says.
 export function audioNotFoundFix(
   bucket: string | null,
   audioKept: AudioKept | null = null,
+  expiredClips = 0,
 ): FailureFix {
   const { days } = audioLimit();
-  if (days !== null && audioKept?.passed) return audioExpiredFix(days);
+  if (days !== null && audioKept?.passed && expiredClips === 0) return audioExpiredFix(days);
   const missing = `The storage answered, but the audio isn't in ${bucket ? `the bucket "${bucket}"` : "the audio bucket"}`;
   return noLink(
     days === null
@@ -208,7 +214,8 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /couldn't find this session's audio: it isn't in the bucket "(.*)"$/,
     reason: () => "Libby couldn't find this session's audio.",
     summary: () => "Libby couldn't find this session's audio",
-    fix: ([, bucket], { audioKept }) => audioNotFoundFix(bucket!, audioKept),
+    fix: ([, bucket], { audioKept, expiredClips }) =>
+      audioNotFoundFix(bucket!, audioKept, expiredClips),
   },
   // worker/src/storage-outage.ts storageGaveUpMessage: work held for the object
   // storage for as long as a hold may last fails with this. It carries the

@@ -95,6 +95,8 @@ async function keyOf(sessionId: string, segmentId: string) {
   return (await segment(sessionId, segmentId))!.audioObjectKey;
 }
 
+const notFound = (notFoundClips: number) => expect.objectContaining({ notFoundClips });
+
 describe("transcribing a clip", () => {
   it("claims it once per job, and not for a stale job", async () => {
     const recording = await startRecording();
@@ -951,7 +953,7 @@ describe("the text a clip has while it is transcribed again", () => {
         error: "Libby couldn't find this session's audio: it isn't in the bucket \"wrong\"",
       });
       expect(await listed(sessionId)).toEqual([
-        expect.objectContaining({ kind: "failed", failedClips: 3, notFoundClips: 3 }),
+        expect.objectContaining({ kind: "failed", failedClips: 3, clipFailures: notFound(3) }),
       ]);
 
       const next = await startFailedTranscriptionRetry(sessionId);
@@ -985,7 +987,7 @@ describe("the text a clip has while it is transcribed again", () => {
         expect.objectContaining({
           kind: "partial",
           failedClips: 2,
-          notFoundClips: 2,
+          clipFailures: notFound(2),
           audioBucket: "wrong",
         }),
       ]);
@@ -1056,7 +1058,11 @@ describe("the text a clip has while it is transcribed again", () => {
       await finish(sessionId, rebuilt);
       expect(await getTranscriptGapSummary(sessionId)).toMatchObject({ clips: 1, notFound: 1 });
       expect(await listed(sessionId)).toEqual([
-        expect.objectContaining({ failedClips: 1, notFoundClips: 1, audioBucket: "wrong" }),
+        expect.objectContaining({
+          failedClips: 1,
+          clipFailures: notFound(1),
+          audioBucket: "wrong",
+        }),
       ]);
     });
 

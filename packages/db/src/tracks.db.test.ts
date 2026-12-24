@@ -516,6 +516,8 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       storageClips: 1,
       storageHeldFor: "1.5 days",
       lostClips: 1,
+      notFoundClips: 0,
+      expiredClips: 0,
       goneTracks: [{ username: "PIP", player: "track-02", hasMore: false }],
     };
     expect(await getClipFailures(sessionId)).toEqual(failures);
@@ -638,6 +640,8 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       storageClips: 0,
       storageHeldFor: null,
       lostClips: 0,
+      notFoundClips: 0,
+      expiredClips: 0,
       goneTracks: [],
     });
   });

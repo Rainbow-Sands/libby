@@ -333,6 +333,7 @@ export {
   startLateClipTranscription,
   failRunWithoutSpeech,
   noteUnsavedAudioTold,
+  hasUnpublishedText,
   waitsForMissingClips,
   startTranscriptRebuild,
   startTranscriptRegeneration,
