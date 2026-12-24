@@ -8,8 +8,15 @@ const db = vi.hoisted(() => ({
 vi.mock("@rainbot/db", () => db);
 vi.mock("./env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
-const { closeRecordingNotice, parseStopButtonId, recordingNotice, showRecording, stopButtonId } =
-  await import("./recording-notice.ts");
+const {
+  closeRecordingNotice,
+  parseStopButtonId,
+  recordingNotice,
+  showRecording,
+  startedReply,
+  stopButtonId,
+  tellPlayersReply,
+} = await import("./recording-notice.ts");
 
 const RECAP = "The recap will be posted here when it's ready.";
 
@@ -86,6 +93,30 @@ describe("showRecording", () => {
     ]);
     await showRecording(closed.client, "run-1", false, always);
     expect(closed.message.edit).not.toHaveBeenCalled();
+  });
+});
+
+describe("startedReply", () => {
+  it("is as true after the recording as during it", () => {
+    const reply = startedReply({
+      campaignName: "The Sunken Library",
+      voiceChannelId: "voice-1",
+      startedAt: new Date(1797636720_000),
+    });
+    expect(reply).toBe(
+      "Libby started recording **The Sunken Library** in <#voice-1> at <t:1797636720:t>. `/stop` ends the recording.",
+    );
+  });
+});
+
+describe("tellPlayersReply", () => {
+  it.each([
+    [false, "here or in the voice channel's chat"],
+    [true, "in this channel"],
+  ])("says where the notice couldn't go (only one channel: %s)", (one, where) => {
+    expect(tellPlayersReply("Libby started.", one)).toBe(
+      `Libby started.\nLibby couldn't post the recording notice ${where}, so please tell your players about the recording.`,
+    );
   });
 });
 

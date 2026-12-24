@@ -129,7 +129,7 @@ describe("/start", () => {
       "startRecordingSession",
     ]);
     expect(calls.slice(-3)).toEqual([
-      "editReply:[object Object]",
+      "editReply:Libby started recording **The Sunken Library** in <#voice-1> at <t:1797636720:t>. `/stop` ends the recording.",
       "followUp:notice",
       "deleteReply",
     ]);

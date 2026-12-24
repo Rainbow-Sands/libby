@@ -94,6 +94,26 @@ export function recordingNotice(input: RecordingNoticeInput) {
   };
 }
 
+// What only the person who ran /start sees, for as long as the notice isn't
+// posted or when it can't be. Discord lets it be changed for 15 minutes only, so
+// it must still be true once the recording has ended.
+export function startedReply(
+  input: Pick<RecordingNoticeInput, "campaignName" | "voiceChannelId" | "startedAt">,
+): string {
+  const unix = Math.floor(input.startedAt.getTime() / 1000);
+  return (
+    `Libby started recording **${input.campaignName}** in <#${input.voiceChannelId}> ` +
+    `at <t:${unix}:t>. \`/stop\` ends the recording.`
+  );
+}
+
+// The same once neither that channel nor the voice channel's own chat, unless
+// they are one, takes the notice. It stays there too.
+export function tellPlayersReply(reply: string, onlyOneChannel: boolean): string {
+  const where = onlyOneChannel ? "in this channel" : "here or in the voice channel's chat";
+  return `${reply}\nLibby couldn't post the recording notice ${where}, so please tell your players about the recording.`;
+}
+
 export interface StoppedNoticeInput {
   sessionId: string;
   // The session page the Transcript button links to.
