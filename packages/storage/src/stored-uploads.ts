@@ -121,7 +121,13 @@ export async function sweepStoredUploads(): Promise<void> {
   for (const { sessionId, since } of await listStoredUploads()) {
     try {
       const upload = await readStoredUpload(sessionId);
-      const result = await settleStoredUpload({ ...upload, storedAt: upload.storedAt ?? since });
+      // The earlier one: a copied note is newer than its audio, and the web app's
+      // clock may have been ahead.
+      const { storedAt = since } = upload;
+      const result = await settleStoredUpload({
+        ...upload,
+        storedAt: storedAt < since ? storedAt : since,
+      });
       const { campaignId, userId } = upload;
       if (result === "created") {
         console.log(`[uploads] made session ${sessionId}, uploaded at ${since.toISOString()}`);

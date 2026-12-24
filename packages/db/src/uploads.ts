@@ -17,8 +17,9 @@ const common = {
   userId: z.string().min(1),
   startedAt: date,
   // When its audio was stored; its files may be up to a day older. Notes from before
-  // this was kept have none.
-  storedAt: date.optional(),
+  // this was kept have none. One that can't be read counts as none: it must not
+  // keep the session from being made.
+  storedAt: date.optional().catch(undefined),
 };
 export const storedUploadSchema = z.discriminatedUnion("kind", [
   z.object({

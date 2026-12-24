@@ -39,8 +39,14 @@ const storage = {
 };
 vi.mock("./object-storage.ts", () => ({ getAudioStorage: () => storage }));
 
-const { isUploadNoted, listStoredUploads, noteStoredUpload, sweepStoredUploads, uploadObjectKey } =
-  await import("./stored-uploads.ts");
+const {
+  isUploadNoted,
+  listStoredUploads,
+  noteStoredUpload,
+  readStoredUpload,
+  sweepStoredUploads,
+  uploadObjectKey,
+} = await import("./stored-uploads.ts");
 
 function upload(sessionId = "room-1"): StoredUpload {
   return {
@@ -95,24 +101,34 @@ describe("sweepStoredUploads", () => {
     },
   );
 
-  it("passes on when the audio was stored, by an older note's own date", async () => {
-    vi.useFakeTimers({ now: new Date("2026-12-13T01:00:00.000Z"), toFake: ["Date"] });
-    try {
-      const { sessionId } = await store();
-      const old = upload("room-0");
-      bucket.objects.set("uploads/room-0.json", JSON.stringify(old));
-      vi.setSystemTime(new Date("2026-12-20T01:00:00.000Z"));
-      await sweepStoredUploads();
-      const passed = db.createUploadedSession.mock.calls.map(([made]) => made as StoredUpload);
-      expect(new Map(passed.map((made) => [made.sessionId, made.storedAt]))).toEqual(
-        new Map([
-          [sessionId, new Date("2026-12-13T01:00:00.000Z")],
-          ["room-0", new Date(0)],
-        ]),
-      );
-    } finally {
-      vi.useRealTimers();
-    }
+  // The note's own date is the bucket's: here the 14th, a day after.
+  it.each([
+    ["the time in the note", "2026-12-13T01:00:00.000Z", "2026-12-13T01:00:00.000Z"],
+    ["the note's own date without one", undefined, "2026-12-14T01:00:00.000Z"],
+    [
+      "the note's own date when the web app's clock was ahead",
+      "2027-01-20T01:00:00.000Z",
+      "2026-12-14T01:00:00.000Z",
+    ],
+    ["the note's own date when the time can't be read", "soon", "2026-12-14T01:00:00.000Z"],
+  ])("goes by %s for when the audio was stored", async (_what, storedAt, expected) => {
+    bucket.objects.set("uploads/room-1.json", JSON.stringify({ ...upload(), storedAt }));
+    storage.listObjects.mockResolvedValueOnce([
+      { objectKey: "uploads/room-1.json", modifiedAt: new Date("2026-12-14T01:00:00.000Z") },
+    ]);
+    await sweepStoredUploads();
+    expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith({
+      ...upload(),
+      storedAt: new Date(expected),
+    });
+  });
+
+  it("notes when the audio was stored", async () => {
+    const before = Date.now();
+    await store();
+    const { storedAt } = await readStoredUpload("room-1");
+    expect(storedAt!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(storedAt!.getTime()).toBeLessThanOrEqual(Date.now());
   });
 
   it.each(["duplicate", "deleted"] satisfies UploadSessionResult[])(

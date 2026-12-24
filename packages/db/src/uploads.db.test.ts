@@ -94,6 +94,15 @@ describe.each([
     expect(Math.abs((await keptFrom()) - (Date.now() - DAY_MS))).toBeLessThan(60_000);
   });
 
+  it("is made though the time its audio was stored can't be read", async () => {
+    for (const storedAt of [null, "soon", 5, "2026-12-13T01:00:00+00:00"]) {
+      const note = storedUploadSchema.parse(JSON.parse(JSON.stringify({ ...upload(), storedAt })));
+      expect(note.storedAt).toBeUndefined();
+      expect(await createUploadedSession(note)).toBe("created");
+      await db.delete(sessions);
+    }
+  });
+
   it("is made once when the web app and the worker do it at the same moment", async () => {
     const results = await Promise.all(
       Array.from({ length: 6 }, () => createUploadedSession(upload())),
