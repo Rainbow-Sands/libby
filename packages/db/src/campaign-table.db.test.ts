@@ -8,7 +8,7 @@ import {
   linkCampaignToGuild,
   removeCampaignMember,
 } from "./campaigns.ts";
-import { getCampaignsForGuild, getCampaignTable } from "./queries.ts";
+import { getCampaignsForGuild, getCampaignTable, listCampaignRoster } from "./queries.ts";
 import { campaignMembers, sessions, users } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { nextWorldStep } from "./world-store.ts";
@@ -49,6 +49,26 @@ describe("getCampaignsForGuild", () => {
     expect(await listed()).toHaveLength(2);
     await db.delete(campaignMembers);
     expect((await listed()).map(({ dm }) => dm)).toEqual([null, null]);
+  });
+});
+
+describe("listCampaignRoster", () => {
+  it("lists members in the order they joined, by id when they joined together", async () => {
+    const { id: campaignId } = await createCampaign({
+      name: "Vault",
+      dm: { id: "u-moss", username: "mossgrave" },
+    });
+    for (const id of ["u-zed", "u-kat", "u-abe"]) {
+      await addCampaignMember({ campaignId, user: { id, username: id }, characterName: id });
+    }
+    const joined = { "u-moss": 2, "u-zed": 1, "u-kat": 3, "u-abe": 3 };
+    for (const [userId, day] of Object.entries(joined)) {
+      await db
+        .update(campaignMembers)
+        .set({ joinedAt: new Date(Date.UTC(2026, 0, day)) })
+        .where(eq(campaignMembers.userId, userId));
+    }
+    expect(await listCampaignRoster(campaignId)).toEqual(["u-zed", "u-moss", "u-abe", "u-kat"]);
   });
 });
 

@@ -37,6 +37,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     ]),
     getWorldSummary: vi.fn(async () => []),
     getSessionRecapLinks: vi.fn(async () => []),
+    listCampaignRoster: vi.fn(async () => ["dm", "player"]),
     getSessionWorldChanges: vi.fn(async () => []),
     countSessionWorldChanges: vi.fn(async () => 0),
     countFailedTranscriptions: vi.fn(async () => 0),
@@ -198,6 +199,7 @@ describe("session page", () => {
     expect(data.canViewDetails).toBe(false);
     expect(data.world).toBeNull();
     expect(data.session).toMatchObject({ recap: null, recapSections: null });
+    expect(data.roster).toEqual([]);
     // The preview is plain text, for link unfurls.
     expect(data.preview).toEqual({
       title: "Into the stacks",

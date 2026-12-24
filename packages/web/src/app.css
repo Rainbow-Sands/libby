@@ -37,6 +37,17 @@ html {
   --info-soft: #d6e2ea;
   --recap: #6b4f12;
   --recap-soft: #efe1bd;
+  /* Who is speaking (see lib/speakers.ts). Any two are clearly different, also
+     with protanopia, deuteranopia and tritanopia, and each is at least 3:1 on
+     --surface and --surface-sunken; speakers.test.ts checks this. */
+  --speaker-1: #b73a4f;
+  --speaker-2: #4e3104;
+  --speaker-3: #9e7b07;
+  --speaker-4: #036b06;
+  --speaker-5: #068997;
+  --speaker-6: #173291;
+  --speaker-7: #8763ce;
+  --speaker-8: #6f0660;
   color-scheme: light;
 }
 
@@ -66,6 +77,14 @@ html {
     --info-soft: #1c2a35;
     --recap: #e4c27a;
     --recap-soft: #33280f;
+    --speaker-1: #fbc2b0;
+    --speaker-2: #b54f05;
+    --speaker-3: #a5ab20;
+    --speaker-4: #208160;
+    --speaker-5: #00ecfb;
+    --speaker-6: #65a2ff;
+    --speaker-7: #7c56b8;
+    --speaker-8: #e072aa;
     color-scheme: dark;
   }
 }
@@ -93,6 +112,14 @@ html {
   --info-soft: #1c2a35;
   --recap: #e4c27a;
   --recap-soft: #33280f;
+  --speaker-1: #fbc2b0;
+  --speaker-2: #b54f05;
+  --speaker-3: #a5ab20;
+  --speaker-4: #208160;
+  --speaker-5: #00ecfb;
+  --speaker-6: #65a2ff;
+  --speaker-7: #7c56b8;
+  --speaker-8: #e072aa;
   color-scheme: dark;
 }
 

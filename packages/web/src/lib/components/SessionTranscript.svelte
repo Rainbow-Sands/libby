@@ -3,7 +3,7 @@
   import { page } from "$app/state";
   import type { AudioKept, RecordingDoubt, SessionWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
   import { findHint, transcriptNote, type SessionStep } from "$lib/sessions";
-  import { speakerHue } from "$lib/speakers";
+  import { speakerColour, speakerSlots } from "$lib/speakers";
   import { formatDate } from "$lib/dates";
   import { readerTimeZone } from "$lib/reader-time.svelte";
   import {
@@ -32,6 +32,7 @@
     stalled = false,
     recordingDoubt = null,
     recap = null,
+    roster = [],
     failureShown = false,
     everyoneLeftOut = false,
     voices = $bindable(0),
@@ -55,6 +56,8 @@
     recordingDoubt?: RecordingDoubt | null;
     // The finished session's recap, for epic moments and timeline markers.
     recap?: SessionRecap | null;
+    // The campaign's members in the order they joined, for speakers' colours.
+    roster?: string[];
     // The page's failure panel already says Libby couldn't finish.
     failureShown?: boolean;
     // Every voice is left out in Who's who, so no line shows.
@@ -331,6 +334,19 @@
   let speakers = $derived(
     stats.speakers.toSorted((a, b) => Number(b.userId === dmUserId) - Number(a.userId === dmUserId)),
   );
+
+  // The recap's speakers first, so they have the colours the recap tab gives
+  // them.
+  let slots = $derived(
+    speakerSlots(
+      roster,
+      recap?.stats.speakers.map((speaker) => speaker.userId) ?? [],
+      stats.speakers.map((speaker) => speaker.userId),
+    ),
+  );
+  function colour(userId: string): string {
+    return speakerColour(slots.get(userId) ?? 0);
+  }
 
   // How a speaker is named on the timeline: their character, else their
   // name; the player (or the DM's name) underneath.
@@ -1052,7 +1068,7 @@
 
       <div class="speaker-key" class:live aria-label="Speakers in this transcript">
         {#each speakers as speaker (speaker.userId)}
-          <span class="speaker-chip" style={`--speaker-hue: ${speakerHue(speaker.userId)}`}>
+          <span class="speaker-chip" style={`--speaker: ${colour(speaker.userId)}`}>
             <span class="speaker-dot" aria-hidden="true"></span>
             {#if speaker.userId === dmUserId}
               <strong>DM</strong>
@@ -1122,7 +1138,7 @@
               class:with-moment={row.moments.length > 0}
               class:cited={citedTurn === turn.id}
               class:current={currentMatchTurn === turn.id}
-              style={`--speaker-hue: ${speakerHue(turn.userId)}`}
+              style={`--speaker: ${colour(turn.userId)}`}
               aria-posinset={live ? undefined : row.number}
               aria-setsize={live ? undefined : stats.turns}
             >
@@ -1196,7 +1212,7 @@
                 href="#at-{band.from}"
                 aria-label="{speakerLabel(band.userId).name} from {formatElapsed(band.from)}"
                 tabindex="-1"
-                style={`top: ${percent(band.from)}%; height: ${percent(band.to) - percent(band.from)}%; background: hsl(${speakerHue(band.userId)} 48% 42%)`}
+                style={`top: ${percent(band.from)}%; height: ${percent(band.to) - percent(band.from)}%; background: ${colour(band.userId)}`}
                 onpointerenter={() => showBandTip(band)}
                 onclick={() => (pinnedMarker = null)}
               ></a>
@@ -1352,7 +1368,7 @@
   .speaker-dot {
     width: 0.55rem;
     height: 0.55rem;
-    background: hsl(var(--speaker-hue) 48% 42%);
+    background: var(--speaker);
     border-radius: 50%;
   }
   .find {
@@ -1606,7 +1622,7 @@
     font-family: var(--font-display);
     font-size: 0.86rem;
     font-weight: 600;
-    color: color-mix(in srgb, hsl(var(--speaker-hue) 55% 42%) 70%, var(--ink));
+    color: color-mix(in srgb, var(--speaker) 60%, var(--ink));
   }
   .who span {
     font-size: 0.82rem;
@@ -1625,7 +1641,7 @@
     font-family: var(--font-display);
     font-size: 0.7rem;
     letter-spacing: 0.1em;
-    color: color-mix(in srgb, hsl(var(--speaker-hue) 55% 42%) 70%, var(--ink));
+    color: color-mix(in srgb, var(--speaker) 60%, var(--ink));
   }
   .turn-text {
     grid-area: text;

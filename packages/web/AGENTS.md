@@ -43,6 +43,12 @@ for workspace-wide conventions.
   live lines that match join the results. A finished transcript also
   gets a timeline rail (speaker bands from `transcriptTimeline`, markers from
   the recap's `at` fields) and inline epic moments.
+- Speakers' colours come from `speakerSlots` in `lib/speakers.ts` and the
+  `--speaker-1` to `--speaker-8` tokens in `app.css` (one set per theme). No two
+  speakers of a session share one until all eight are used, and a campaign's
+  first eight members keep theirs in every session. Give it the campaign's
+  roster (`listCampaignRoster`) and always show the name with the colour.
+  `speakers.test.ts` checks the tokens' contrast and colour blindness.
 - The Detailed Record tab (`?tab=record`, old links use `?tab=summary`) shows
   the session ledger (`SessionLedger.svelte`), or the markdown detailed record
   for sessions processed before the ledger. Entity, thread and loot names link

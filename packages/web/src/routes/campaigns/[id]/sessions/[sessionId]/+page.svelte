@@ -697,6 +697,7 @@
       {waitingFor}
       {stalled}
       {recordingDoubt}
+      roster={data.roster}
       bind:voices
       onstatus={(status, waiting, nowStalled, nowDoubt, nowKept) => {
         streamedStatus = status;
@@ -807,6 +808,7 @@
           recap={data.session.recapSections}
           world={data.world}
           links={data.recapLinks}
+          roster={data.roster}
         />
       {:else if data.session.recap}
         <div class="prose">{@html renderMarkdown(data.session.recap)}</div>
@@ -860,6 +862,7 @@
         {waitingFor}
         step={regeneration?.step ?? null}
         recap={data.session.recapSections}
+        roster={data.roster}
         failureShown={Boolean(data.failure)}
         everyoneLeftOut={data.session.everyoneLeftOut}
         {stalled}

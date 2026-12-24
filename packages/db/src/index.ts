@@ -223,6 +223,7 @@ export {
   isAdmin,
   getCampaignMeta,
   getCampaignRoleHolders,
+  listCampaignRoster,
   getCampaignCast,
   getCampaignTable,
   getCampaignDetail,

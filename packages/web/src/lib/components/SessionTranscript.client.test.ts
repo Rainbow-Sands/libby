@@ -11,6 +11,7 @@ import {
 } from "../../../../db/src/transcript.ts";
 import type { SessionRecap } from "@rainbot/db";
 import { page } from "../../test/app-state.svelte.ts";
+import SessionRecapView from "./SessionRecap.svelte";
 import SessionTranscript from "./SessionTranscript.svelte";
 
 const SESSION_URL = "http://localhost/campaigns/c1/sessions/s1?tab=transcript";
@@ -181,6 +182,8 @@ const rows = () => [...target.querySelectorAll<HTMLElement>("li.turn")];
 const numbers = () => rows().map((row) => Number(row.getAttribute("aria-posinset")));
 const firstLine = (row: HTMLElement) => Number(/line (\d+)/.exec(row.textContent ?? "")![1]);
 const cited = () => target.querySelector<HTMLElement>("li.turn.cited");
+const colourOf = (element: Element | null) =>
+  /var\(--speaker-\d+\)/.exec(element?.getAttribute("style") ?? "")?.[0];
 // Where scrollToTurn puts a turn: a third of the way down the viewport.
 const readingTop = () => window.innerHeight / 3 - 4;
 
@@ -242,6 +245,7 @@ describe("SessionTranscript citations", () => {
         rulings: [],
         epicMoments: [{ description: "The bell rings.", quote: "", speaker: "", at: "0:50:00" }],
       },
+      stats: { durationSeconds: 0, speakers: [] },
     } as unknown as SessionRecap;
     await open(`${SESSION_URL}#at-3000`, recap);
     const turn = cited()!;
@@ -427,6 +431,45 @@ describe("SessionTranscript windowing", () => {
     await settle();
     await settle();
     expectWhole();
+  });
+});
+
+describe("SessionTranscript speaker colours", () => {
+  it("are the same on the names, the turns, the timeline and the recap", async () => {
+    withTimeline = true;
+    const recap: SessionRecap = {
+      version: 1,
+      sections: {
+        recap: "",
+        leftOff: "",
+        openThreads: [],
+        loot: [],
+        epicMoments: [],
+        newFaces: [],
+        rulings: [],
+      },
+      stats: {
+        durationSeconds: 12_000,
+        speakers: ["user-1", "user-0"].map((userId) => ({
+          userId,
+          name: userId,
+          characterName: null,
+          words: 10,
+        })),
+      },
+    };
+    await open(SESSION_URL, recap);
+    const chips = [...target.querySelectorAll(".speaker-chip")].map(colourOf);
+    expect(new Set(chips).size).toBe(2);
+    // user-0 speaks first, user-1 second.
+    expect(rows().slice(0, 4).map(colourOf)).toEqual([...chips, ...chips]);
+    expect(colourOf(target.querySelector(".band"))).toBe(chips[0]);
+
+    const stats = document.createElement("div");
+    const view = mount(SessionRecapView, { target: stats, props: { recap } });
+    expect([...stats.querySelectorAll(".bar i")].map(colourOf)).toEqual(chips.toReversed());
+    expect([...stats.querySelectorAll(".legend li")].map(colourOf)).toEqual(chips.toReversed());
+    unmount(view);
   });
 });
 

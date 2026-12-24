@@ -29,6 +29,7 @@ import {
   getWorldUpdateAfterRegeneration,
   getWorldUpdateRetry,
   isAdmin,
+  listCampaignRoster,
   listSpellingFixes,
   openProposedRenames,
   SessionDeletionError,
@@ -108,6 +109,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     worldChangeCount,
     spelling,
     currentWorld,
+    roster,
   ] = await Promise.all([
     getSessionDetail(params.sessionId),
     user ? getCampaignAccess(params.id, user.id) : null,
@@ -123,6 +125,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // Renames a session proposed are shown only while the world still needs
     // them.
     user && tab === "world" ? getWorldSummary(params.id) : [],
+    // For the speakers' colours in the recap and the transcript.
+    user ? listCampaignRoster(params.id) : [],
   ]);
   const worldChanges = storedWorldChanges && {
     ...correctSessionWorldChangesSpelling(storedWorldChanges, spelling),
@@ -168,6 +172,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       },
       world: null,
       recapLinks: [],
+      roster: [],
       worldChanges: null,
       worldChangeCount: null,
       hasRecord: false,
@@ -321,6 +326,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       pages: toWorldLinkPages(worldPages),
     },
     recapLinks,
+    roster,
     worldChanges,
     worldChangeCount,
     hasRecord: Boolean(session.ledgerArtifact ?? session.detailedRecordArtifact),
