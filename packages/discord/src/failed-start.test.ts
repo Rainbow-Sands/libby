@@ -39,6 +39,7 @@ vi.mock("@rainbot/db", () => ({
     return row?.sessionId === id && row.status === "recording";
   },
   isDatabaseUnreachable: (error: Error) => /down|closed/.test(error.message),
+  isDatabaseTrouble: (error: Error) => /down|closed/.test(error.message),
   failProcessingRun: async (runId: string) => {
     reach();
     database.rows.get(runId)!.status = "failed";

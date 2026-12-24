@@ -141,6 +141,7 @@ export const fakeDb = {
   RecordingIdUsedError: class extends Error {},
   isDataError: () => false,
   isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
+  isDatabaseTrouble: (error: { code?: string }) => error.code === "ECONNREFUSED",
   getAudioSegmentsForRecovery: () =>
     answer(
       rowsBut("discarded").map((row) => ({

@@ -13,7 +13,6 @@ import {
   getClosedSessionDirs,
   getProcessingRun,
   getRecoverableSessionsForGuild,
-  isDatabaseUnreachable,
   isRecordedElsewhere,
   recordRecordingHeartbeat,
   type RecoverableSession,
@@ -57,7 +56,7 @@ import {
 import { closeNeverStarted, forgetFailedStart, hasNoClips } from "./failed-start.ts";
 import { warnAboutMissingFolders } from "./clip-folder.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
-import { createShutdownFailures } from "./shutdown-failures.ts";
+import { createDatabaseFaults, createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
 import { readWaiting } from "./waiting-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
@@ -91,8 +90,8 @@ import {
 // (closeLater). A guild whose sessions can't be listed is tried again on the
 // same schedule.
 // Close together, since nothing records meanwhile, and
-// for about 13 minutes in all. Tries that fail because the database is away
-// or a note of a stop can't be read don't count: people may still be playing, so
+// for about 13 minutes in all. Tries that fail because the database is away or has
+// trouble of its own (createDatabaseFaults), or a note of a stop can't be read don't count: people may still be playing, so
 // it is tried again until that is over, and MAX_AWAY_MS then decides whether the session goes on.
 // /start, /stop and the Stop button bring the next try forward (tryRecoveryNow).
 const RETRY_DELAYS_MS: readonly number[] = [5_000, ...Array.from({ length: 25 }, () => 30_000)];
@@ -362,7 +361,6 @@ class TakeoverError extends Error {}
 // ends the session if it goes on.
 function mayPass(error: unknown): boolean {
   return (
-    isDatabaseUnreachable(error) ||
     error instanceof UnreadableNoteError ||
     error instanceof UnreadableStrangersError ||
     error instanceof TakeoverError
@@ -748,6 +746,7 @@ async function retrySession(
   let lastError = firstError;
   let failed = false;
   let waiting = true;
+  const isDatabasesFault = createDatabaseFaults();
   let toldUnsure: Promise<(() => Promise<unknown>) | null> | null = null;
   const stillWaiting = () => waiting && !getTakenOver(session.id);
   const unsureSince = Date.now();
@@ -769,7 +768,7 @@ async function retrySession(
       if (unsure() && !toldUnsure && Date.now() - unsureSince >= TELL_UNSURE_AFTER_MS) {
         toldUnsure = sayUnsure(bot, session, stillWaiting);
       }
-      return mayPass(error) ? "not-counted" : false;
+      return isDatabasesFault(error) || mayPass(error) ? "not-counted" : false;
     }
   };
   const giveUp = async () => {
@@ -780,8 +779,8 @@ async function retrySession(
         await recoverSession(bot, guild, session, state);
         return;
       }
-      // Nothing is wrong with the session itself while the database is away.
-      if (isDatabaseUnreachable(lastError)) throw lastError;
+      // Nothing is wrong with the session itself then.
+      if (isDatabasesFault(lastError)) throw lastError;
       await failUnrecovered(session, lastError);
       failed = true;
       if (noteClosed(guild.id, { sessionId: session.id, outcome: "failed" })) {
@@ -884,6 +883,7 @@ async function retryGuild(
   retryDelaysMs: readonly number[],
 ): Promise<void> {
   let retries: Promise<void>[] = [];
+  const isDatabasesFault = createDatabaseFaults();
   const attempt = async () => {
     try {
       const sessions = await listLeftSessions(guild.id);
@@ -891,7 +891,7 @@ async function retryGuild(
       return true;
     } catch (error) {
       console.error(`[recovery] could not load sessions for guild ${guild.id}:`, error);
-      return isDatabaseUnreachable(error) ? "not-counted" : false;
+      return isDatabasesFault(error) ? "not-counted" : false;
     }
   };
   await keepTrying(guild.id, retryDelaysMs, attempt, () => closeGuildLater(bot, guild.id));

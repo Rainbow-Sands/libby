@@ -2,7 +2,12 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { PgBoss } from "pg-boss";
 import postgres from "postgres";
 import { describe, expect, it, vi } from "vitest";
-import { isDatabaseRefusing, isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
+import {
+  isDatabaseRefusing,
+  isDatabaseTrouble,
+  isDatabaseUnreachable,
+  isFromDatabase,
+} from "./connection-errors.ts";
 
 const withCode = (code: string) => Object.assign(new Error(code), { code });
 
@@ -50,6 +55,22 @@ describe("isDatabaseUnreachable", () => {
     server.close();
     expect(error).toMatchObject({ message: expect.stringContaining("Connection terminated") });
     expect(isDatabaseUnreachable(error)).toBe(true);
+  });
+});
+
+describe("isDatabaseTrouble", () => {
+  it.each(["42P01", "42501", "53100", "55P03", "57014", "58030", "XX001", "ECONNREFUSED"])(
+    "knows %s",
+    (code) => {
+      expect(isDatabaseTrouble(withCode(code))).toBe(true);
+      expect(isDatabaseTrouble(new Error("Failed query", { cause: withCode(code) }))).toBe(true);
+    },
+  );
+
+  // The second kind has five letters too, but is the bot's own disk.
+  it.each(["23503", "22P02", "P0001", "EPERM", "ENOENT"])("leaves %s to what it is", (code) => {
+    expect(isDatabaseTrouble(new Error("Failed query", { cause: withCode(code) }))).toBe(false);
+    expect(isDatabaseTrouble(new Error("no code"))).toBe(false);
   });
 });
 
