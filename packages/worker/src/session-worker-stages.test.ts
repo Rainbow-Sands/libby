@@ -103,6 +103,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
   TRACK_SPLIT_EXHAUSTED: (await importOriginal<typeof import("@rainbot/db")>())
     .TRACK_SPLIT_EXHAUSTED,
+  workQueue: (await importOriginal<typeof import("@rainbot/db")>()).workQueue,
   dmBillingEnabled: () => false,
   ...db,
 }));
@@ -861,13 +862,19 @@ function segmentJob(jobId: string) {
 describe("runSessionWorker", () => {
   type Handler = (jobs: unknown[]) => Promise<unknown>;
   let handlers: Map<string, Handler>;
+  let loops: string[];
+  const notifyWorker = vi.fn();
 
   async function startWorker(): Promise<void> {
     handlers = new Map();
+    loops = [];
+    notifyWorker.mockReset();
     db.startJobQueue.mockResolvedValue({
       work: vi.fn(async (queue: string, options: unknown, handler?: Handler) => {
         handlers.set(queue, (handler ?? options) as Handler);
+        return `${queue}:${loops.push(queue)}`;
       }),
+      notifyWorker,
       offWork: vi.fn(async () => {}),
     });
     db.reconcilePendingJobs.mockResolvedValue(undefined);
@@ -892,6 +899,22 @@ describe("runSessionWorker", () => {
     // its graceful wait, which would fail running jobs and spend an attempt.
     expect(db.releaseActiveJobs).not.toHaveBeenCalled();
     expect(db.stopJobQueue).toHaveBeenCalledExactlyOnceWith({ graceful: false });
+  });
+
+  // With boss.work alone, jobs already waiting on these queues would be picked
+  // up only every 30 seconds.
+  it.each([
+    [JOB_QUEUES.transcribeSegment, 1],
+    [JOB_QUEUES.advanceProcessingRun, 2],
+    [JOB_QUEUES.detectSpeakers, 1],
+    [JOB_QUEUES.splitTrack, 2],
+  ])("looks for the next %s job as soon as one is done, in %i loops", async (queue, count) => {
+    await startWorker();
+    expect(loops.filter((name) => name === queue)).toHaveLength(count);
+
+    await handlers.get(queue)!([]);
+
+    expect(notifyWorker).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(`^${queue}:`));
   });
 
   it("drops a clip whose transcription ran out of retries", async () => {
