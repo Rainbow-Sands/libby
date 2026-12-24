@@ -863,6 +863,7 @@ describe("/start while another campaign is being recorded", () => {
     setActiveSession("guild-1", {
       sessionId: "s1",
       campaignId: "campaign-1",
+      inVoice: true,
       voiceChannelId: () => "voice-9",
       isWaiting: () => false,
       control: { record },
@@ -936,6 +937,7 @@ describe("/start while Libby waits for a session's people", () => {
   const waiting = {
     sessionId: "s1",
     campaignId: "campaign-1",
+    inVoice: true,
     voiceChannelId: () => "voice-1",
     isWaiting: vi.fn(() => true),
     carryOn: vi.fn(async () => ({ outcome: "unseen" })),
@@ -1009,6 +1011,37 @@ describe("/start while Libby waits for a session's people", () => {
     expect(waiting.makeWay).not.toHaveBeenCalled();
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
     expect(lastReply(interaction)).toBe(ALREADY);
+  });
+
+  // Nobody gains anything if she then can't record the new one either.
+  it.each([
+    ["she may not join their channel", { permissionsFor: () => new PermissionsBitField([]) }],
+    [
+      "their channel is full",
+      { full: true, permissionsFor: () => new PermissionsBitField(["ViewChannel", "Connect"]) },
+    ],
+  ])("doesn't end the waiting session for another campaign when %s", async (_why, state) => {
+    db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-2", name: "Storm" }]);
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => "campaign-2";
+    Object.assign(interaction.client, { user: { id: "libby" } });
+    Object.assign(interaction.guild, { available: true, shard: { status: Status.Ready } });
+    Object.assign(interaction.guild.channels.cache.get("voice-1")!, state);
+    await run(interaction);
+    expect(waiting.makeWay).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe("full" in state ? FULL_REPLY : NOT_ALLOWED_REPLY);
+
+    // For the campaign she waits for, that session says it, with where she is.
+    db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-1", name: "Tale" }]);
+    for (const asked of ["campaign-1", null]) {
+      waiting.carryOn.mockClear();
+      waiting.carryOn.mockResolvedValueOnce({ outcome: "refused" });
+      interaction.options.getString = () => asked as never;
+      await run(interaction);
+      expect(waiting.carryOn).toHaveBeenCalledOnce();
+      expect(lastReply(interaction)).toContain("she's still waiting for");
+    }
   });
 
   it("doesn't end the waiting session when the new one was stopped just before", async () => {
@@ -1085,6 +1118,8 @@ describe("/start before Libby is in voice", () => {
     inVoice: false,
     startedAt: new Date(),
     joined: null as unknown as Promise<StartEnd | null>,
+    isWaiting: () => false,
+    control: { record: () => null },
     post: vi.fn(async (_: string): Promise<(() => Promise<unknown>) | undefined> => undefined),
     recordedMs: () => 0,
   };
@@ -1239,6 +1274,34 @@ describe("/start before Libby is in voice", () => {
     settleJoined("denied");
     await running;
     expect(live.post).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES.denied);
+  });
+
+  it.each([
+    ["the same campaign", "campaign-1"],
+    ["another campaign", "campaign-2"],
+    ["a campaign that isn't there", "Strom"],
+  ])("never says that she records to a /start that comes in between, for %s", async (_, asked) => {
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => asked;
+    db.getCampaignsForGuild.mockImplementation(async () => {
+      setActiveSession("guild-1", {
+        ...live,
+        campaignId: "campaign-1",
+        voiceChannelId: () => "voice-1",
+        control: {
+          record: () => ({ campaignName: "Tale", control: "members", memberIds: new Set() }),
+        },
+      } as never);
+      return [
+        { id: "campaign-1", name: "Tale" },
+        { id: "campaign-2", name: "Storm" },
+      ];
+    });
+    await (
+      await run(interaction)
+    ).running;
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toContain("Libby is still trying to get into the voice channel");
   });
 
   it("tells another /start that she is still trying", async () => {

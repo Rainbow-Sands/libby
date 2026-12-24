@@ -59,7 +59,7 @@ import {
   listOrphanedObjects,
 } from "./orphaned-objects.ts";
 import { deleteSession } from "./session-deletion.ts";
-import { campaignMembers, users } from "./schema.ts";
+import { campaignMembers, sessionSegments, users } from "./schema.ts";
 
 async function orphans() {
   return (await listOrphanedObjects()).map(({ kind, bucket, objectKey }) => ({
@@ -845,6 +845,16 @@ describe("closing a session", () => {
   });
 });
 
+const clipTimes = () =>
+  db
+    .select({
+      id: sessionSegments.segmentId,
+      at: sessionSegments.recordedAt,
+      end: sessionSegments.endedAt,
+    })
+    .from(sessionSegments)
+    .orderBy(sessionSegments.segmentId);
+
 describe("recovery after a crash", () => {
   it("finds a guild's closed sessions, with the disk they were recorded on", async () => {
     const guildId = "guild-1";
@@ -929,12 +939,16 @@ describe("recovery after a crash", () => {
     ]);
     expect(await getRecoverableSessionsForGuild("guild-2")).toEqual([]);
 
+    // Saved late, it moves no clip that is stored already.
     const startedAt = new Date("2026-06-01T19:00:00Z");
+    const unmoved = await clipTimes();
+    expect(unmoved).not.toEqual([]);
     await recordRecordingHeartbeat(recording.sessionId, recording.runId, { startedAt });
     await recordRecordingHeartbeat(recording.sessionId, recording.runId);
     expect(await getRecoverableSessionsForGuild("guild-1")).toEqual([
       expect.objectContaining({ startedAt, voiceLostAt }),
     ]);
+    expect(await clipTimes()).toEqual(unmoved);
 
     const clips = await getAudioSegmentsForRecovery(recording.sessionId);
     expect(clips.map((clip) => [clip.segmentId, clip.audioStatus]).toSorted()).toEqual([

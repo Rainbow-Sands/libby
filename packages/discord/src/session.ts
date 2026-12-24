@@ -1630,7 +1630,8 @@ export function attachRecordingSession(
       unsureLooks = 0;
       saidUnsure = false;
       company.admit();
-      endWait();
+      // Before she is in voice she never waits: an empty channel ends the session.
+      if (session.inVoice) endWait();
       unseen.confirmed();
       strangerClips.update();
       if (!session.inVoice) unsavedStart = new Date();

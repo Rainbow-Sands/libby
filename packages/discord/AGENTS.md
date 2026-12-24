@@ -328,7 +328,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   `onJoined`, which also sets `startedAt` (the next heartbeat saves it). `/start` waits for `joined`
   (`untilInVoice`): after 10 seconds it tells the person that she is still trying,
   after 2 minutes the channel. Until then an empty voice channel ends the
-  session at once, `/stop` and a removal end it as always, and `joined` says why.
+  session at once, without the grace period, `/stop` and a removal end it as always, and `joined` says why.
   Such a session is taken away (`closeNeverStarted`, `removeEmptyRecording`), so
   there is no empty one on the web app and no "nobody spoke". `failed-start.json`
   says `"underway": true` meanwhile: after a restart, recovery doesn't join, and
@@ -489,8 +489,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   that person is there or heard. While voice doesn't connect, she goes on trying their channel
   (`wantedNow`). For another campaign (`makeWay`) the waiting session ends as with
   `/stop`, within the turn of `openRecording`, and the new one doesn't wait for it to be saved.
-  That is only done once the database said who may start the new one, so an outage leaves the
-  waiting session alone. Going on with the waiting one doesn't need the database when its
+  That is only done once the database said who may start the new one and `whyNotJoinable`
+  finds nothing, so an outage or a channel she can't join leaves the waiting session alone.
+  Going on with it (`carryOn`) comes before that check and has its own answers. Going on with the waiting one doesn't need the database when its
   suggestion was picked (`findWaiting`). A `/start` that still waits for the
   database looks at what Libby records on every try.
   When she changes channels, Discord usually says so before her voice connection changes, which

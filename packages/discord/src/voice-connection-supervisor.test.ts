@@ -1288,6 +1288,32 @@ describe("a voice connection nobody was recorded on yet", () => {
     expect(onLost).not.toHaveBeenCalled();
   });
 
+  it.each(["from the start", "later"])(
+    "waits for the session's people first when all have left, Ready %s",
+    async (when) => {
+      let who: "empty" | "known" = "empty";
+      const company = () => who;
+      const onJoined = vi.fn();
+      const { connection } = connect({ readyOnJoin: () => false });
+      if (when === "later") disconnect(connection);
+      const { awaitPeople, mayRecord } = supervise(connection, {
+        onJoined,
+        company,
+        waitsForPeople: () => true,
+      });
+      // Nobody was being recorded yet.
+      expect(awaitPeople()).toBe(false);
+      await sleep(5);
+      if (when === "later") becomeReady(connection);
+      await sleep(30);
+      expect(onJoined).not.toHaveBeenCalled();
+      expect(mayRecord()).toBe(false);
+      who = "known";
+      await vi.waitFor(() => expect(onJoined).toHaveBeenCalledOnce());
+      expect(mayRecord()).toBe(true);
+    },
+  );
+
   it("has missed nothing before that, so a later return says nothing of it", async () => {
     const { connection, notify, onJoined, voiceReplaced } = joining();
     voiceReplaced(null);

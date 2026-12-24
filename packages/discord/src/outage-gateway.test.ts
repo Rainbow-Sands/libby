@@ -1665,7 +1665,13 @@ describe("a voice channel that the session's people have left", () => {
     const MADE_WAY =
       "Everyone from the session had left and another recording is starting, so Libby stopped recording **The Sunken Library**. The session lasted";
 
-    const run = (one: Command) => start.handler(one as never);
+    // She gets into voice soon after she begins another recording.
+    const run = (one: Command) => {
+      const joins = setInterval(() => {
+        if (getActiveSession(GUILD)?.inVoice === false) setVoice(VoiceConnectionStatus.Ready);
+      }, 10);
+      return start.handler(one as never).finally(() => clearInterval(joins));
+    };
     const live = () => getActiveSession(GUILD)!;
 
     beforeEach(() => {
@@ -1792,8 +1798,9 @@ describe("a voice channel that the session's people have left", () => {
         await finish(Promise.all(both.map(run)));
         expect(database.others.size).toBe(1);
         expect(both.map((one) => one.followUp.mock.calls.length)).toEqual([1, 0]);
-        expect(reply(both[1]!)).toBe(
-          "A recording has already started in this server. To record something else, use `/stop` first.",
+        // At that moment she isn't in voice yet.
+        expect(reply(both[1]!)).toContain(
+          "Libby is still trying to get into the voice channel, so she isn't recording yet.",
         );
       });
 

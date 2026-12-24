@@ -150,11 +150,10 @@ async function readRequest(
   const asked = interaction.options.getString("campaign");
   const picked = pickCampaign(await getCampaignsForGuild(guildId), asked);
   const records = recordsNow(guildId);
-  if ("reply" in picked) return records ? { reply: ALREADY_RECORDING_REPLY } : picked;
+  const live = getActiveSession(guildId);
+  if ("reply" in picked) return records ? { reply: alreadyStartedReply(live) } : picked;
   const { campaign } = picked;
-  if (records && getActiveSession(guildId)?.campaignId === campaign.id) {
-    return { reply: ALREADY_RECORDING_REPLY };
-  }
+  if (records && live?.campaignId === campaign.id) return { reply: alreadyStartedReply(live) };
   const control = await checkRecordingControl(interaction.user.id, campaign.id, "start");
   return control.allowed ? { campaign, record: control.record } : control;
 }
@@ -170,7 +169,7 @@ async function readWhileRecording(
   } catch (error) {
     if (!recordsNow(guildId)) throw error;
     console.error("[start] could not read which campaign was to be recorded:", error);
-    return { reply: ALREADY_RECORDING_REPLY };
+    return { reply: alreadyStartedReply(getActiveSession(guildId)) };
   }
 }
 
@@ -202,7 +201,9 @@ function recordingReply(
   campaign: { id: string; name: string },
 ): string {
   const record = active?.control.record();
-  if (!active || !record || campaign.id === active.campaignId) return ALREADY_RECORDING_REPLY;
+  if (!active?.inVoice || !record || campaign.id === active.campaignId) {
+    return alreadyStartedReply(active);
+  }
   const userId = interaction.user.id;
   const channel = interaction.guild?.channels.cache.get(active.voiceChannelId());
   const seen = channel?.permissionsFor(userId)?.has(PermissionFlagsBits.ViewChannel) === true;
@@ -283,6 +284,7 @@ async function startRecording(
     if (waits) return waits;
     const live = getActiveSession(guildId);
     if (live && !live.inVoice) return { reply: alreadyStartedReply(live) };
+    // Not while she waits: going on with that session has its own rules (carryOn).
     const notJoinable =
       !live && voiceChannel && whyNotJoinable(voiceChannel, interaction.client.user);
     if (notJoinable) return { reply: notJoinable };
@@ -308,6 +310,9 @@ async function startRecording(
     }
     if (active?.campaignId === campaignId) return { waiting: active, campaignName };
     if (!voiceChannel) return { reply: NO_VOICE_REPLY };
+    // Again, as the session of another campaign may end for this one below.
+    const notJoinable = whyNotJoinable(voiceChannel, interaction.client.user);
+    if (notJoinable) return { reply: notJoinable };
     const channelId = voiceChannel.id;
     const { sessionId, runId, sessionDir } = ids;
     const wasUnsure = mayBeOpen;
@@ -531,7 +536,9 @@ export const start = {
       const { waited } = attempt;
       // Unless people of the session she waited for came back meanwhile.
       const records = /away|empty/.test(error.reason) && recordsNow(guildId);
-      const reply = records ? ALREADY_RECORDING_REPLY : ENDED_REPLIES[error.reason];
+      const reply = records
+        ? alreadyStartedReply(getActiveSession(guildId))
+        : ENDED_REPLIES[error.reason];
       await sayEnded(interaction, { waited, waitingPosted }, reply);
       return;
     } finally {

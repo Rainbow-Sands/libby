@@ -621,7 +621,7 @@ export function superviseVoiceConnection(
   // is up can't tell.
   const confirm = async () => {
     const waiting = () =>
-      !stopped && isReady() && (unconfirmed || (awaiting && outageSince !== null));
+      !stopped && isReady() && (unconfirmed || (awaiting && (outageSince !== null || !joined)));
     while (waiting() && !mayRecord()) {
       nowAway();
       await sleep(t.gatewayPollMs);
@@ -665,7 +665,12 @@ export function superviseVoiceConnection(
   };
 
   const isRecording = () =>
-    !stopped && outageSince === null && !unconfirmed && !awaiting && !presence?.unsureLeft;
+    !stopped &&
+    joined &&
+    outageSince === null &&
+    !unconfirmed &&
+    !awaiting &&
+    !presence?.unsureLeft;
   // Posts the return message that is owed. If the bot is away again before
   // Discord takes it, it is posted on the next return.
   const sayBack = async () => {
@@ -719,15 +724,13 @@ export function superviseVoiceConnection(
       giveUp(TOO_LONG_REASON);
       return;
     }
-    if (unconfirmed || (awaiting && warning !== "none")) {
+    if (unconfirmed || (awaiting && (!joined || warning !== "none"))) {
       void confirm();
-    } else if (!joined) {
-      resumed();
     } else if (awaiting) {
       // Mended, but still nobody to record.
       outageSince = null;
       away = saidAway = false;
-    } else if (warning !== "none") {
+    } else if (!joined || warning !== "none") {
       resumed();
     } else {
       // A drop the library mended by itself in seconds isn't worth a message.
@@ -1015,7 +1018,9 @@ export function superviseVoiceConnection(
     if (isDestroyed()) onDestroyed();
     else if (presence?.removed) onRemoved();
     else if (connection.state.status !== VoiceConnectionStatus.Ready) onNotReady();
-    else if (!joined && !unconfirmed) join();
+    else if (joined || unconfirmed) return;
+    else if (awaiting) void confirm();
+    else join();
   });
 
   const unsureForGood = () => giveUp(restarting ? NOT_RESUMED_REASON : CLOSED_REASON);

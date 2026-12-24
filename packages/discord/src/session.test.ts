@@ -2007,13 +2007,13 @@ describe("ending a session", () => {
       watch.emptySince = leftAt;
       watch.options.onGraceStart!(15 * MINUTE);
       await vi.advanceTimersByTimeAsync(10 * MINUTE);
-      expect(session.lastedMs()).toBe(65 * MINUTE);
+      expect(session.lastedMs()).toBe(5 * MINUTE);
       if (how === "/stop") await session.end();
       else watch.options.onEmpty();
       await settle();
       expect(ended()).toEqual(new Date(leftAt));
       expect(notice.closeRecordingNotice).toHaveBeenCalledWith(expect.anything(), RUN, SAVING, {
-        durationMs: 65 * MINUTE,
+        durationMs: 5 * MINUTE,
       });
     });
 
@@ -2024,7 +2024,7 @@ describe("ending a session", () => {
       receiver.speak("alice", packet("hello"));
       await vi.advanceTimersByTimeAsync(20_000);
       // For as long as they talk, it isn't over.
-      expect(session.lastedMs()).toBe(61 * MINUTE + 20_000);
+      expect(session.lastedMs()).toBe(MINUTE + 20_000);
       const quietAt = Date.now();
       receiver.fallSilent("alice");
       await settle();
@@ -2039,7 +2039,7 @@ describe("ending a session", () => {
       watch.emptySince = Date.now();
       await vi.advanceTimersByTimeAsync(10 * MINUTE);
       watch.emptySince = null;
-      expect(session.lastedMs()).toBe(70 * MINUTE);
+      expect(session.lastedMs()).toBe(10 * MINUTE);
     });
   });
 
@@ -3043,6 +3043,8 @@ describe("someone from the session whom Discord doesn't show in the channel", ()
     voice.real = true;
     db.isRecordingOpen.mockResolvedValue(true);
     const attached = attach();
+    // She is in voice.
+    await settle();
     const present = attached.guild.channels.cache.get("voice-1")!.members;
     present.clear();
     attached.watch.emptySince = Date.now();
@@ -3628,8 +3630,13 @@ describe("a session before Libby is in voice", () => {
     expect(session.startedAt).toEqual(new Date());
     expect(startFailed(sessionDir, RUN)).toBe(false);
     expect(existsSync(sessionDir)).toBe(true);
+    // /start says it.
+    expect(sent).toEqual([]);
     // Saved, for a restart, until the database has it, and only then.
     await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    // However late that is, it is the time she joined, which /stop goes by too.
+    expect(session.startedAt).toBe(startedAt);
+    expect(session.lastedMs()).toBe(3 * MINUTE);
     const saved = db.recordRecordingHeartbeat.mock.calls.map((call) => (call as unknown[])[2]);
     expect(saved.length).toBeGreaterThan(3);
     expect(saved.map((beat) => (beat as { startedAt?: Date }).startedAt)).toEqual([
@@ -3642,7 +3649,23 @@ describe("a session before Libby is in voice", () => {
   type Attached = ReturnType<typeof attach>;
   it.each<[string, string, (attached: Attached) => void]>([
     ["stopped", "someone uses /stop", ({ session }) => void session.end()],
-    ["empty", "the channel empties", ({ watch }) => watch.options.onGraceStart!(120_000)],
+    [
+      "empty",
+      "the channel empties",
+      ({ watch }) => {
+        // As the watch has it by then.
+        watch.emptySince = Date.now();
+        watch.options.onGraceStart!(120_000);
+      },
+    ],
+    [
+      "empty",
+      "the channel empties and no time is given",
+      ({ watch }) => {
+        watch.emptySince = Date.now();
+        watch.options.onEmpty();
+      },
+    ],
     ["removed", "someone disconnects her", ({ supervisor }) => supervisor.onLost(REMOVED_REASON)],
     ["denied", "she may not join", ({ supervisor }) => supervisor.onLost(DENIED_REASON)],
     [
