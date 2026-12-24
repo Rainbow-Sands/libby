@@ -5,6 +5,11 @@ import { parkRun, releaseRun } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
+  forgetUsedObjects,
+  listOrphanedAudioObjects,
+  listOrphanedObjects,
+} from "./orphaned-objects.ts";
+import {
   completeProcessingRun,
   failProcessingRun,
   getProcessingRun,
@@ -16,12 +21,14 @@ import {
   storeRunTitle,
 } from "./processing-runs.ts";
 import { interruptProcessingRunWait } from "./run-waiting.ts";
-import { sessionSegments } from "./schema.ts";
+import { removeRecordedSegments } from "./recording.ts";
+import { orphanedObjects, sessionSegments } from "./schema.ts";
 import { deleteSession } from "./session-deletion.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import {
   completeSpeakerDetection,
+  createRoomRecordingSession,
   failSpeakerDetection,
   getRoomProgress,
   getSessionSpeakers,
@@ -36,6 +43,7 @@ import {
 import { restartStuckRun } from "./stuck-runs.ts";
 import {
   artifactWrite,
+  createCampaign,
   jobs,
   loseTexts,
   run,
@@ -43,6 +51,7 @@ import {
   segment,
   session,
   transcribeClip,
+  takeRunJob,
 } from "./testing/fixtures.ts";
 import {
   CLIPS,
@@ -57,6 +66,7 @@ import {
   named,
   namedRoom,
   uploadRoom,
+  clip,
 } from "./testing/room-fixtures.ts";
 import {
   countFailedTranscriptions,
@@ -74,6 +84,12 @@ import {
   startTranscriptRegeneration,
 } from "./transcription.ts";
 import type { TranscriptSegment } from "./transcript.ts";
+
+// The files the sweep is to remove from storage.
+const toRemove = async () =>
+  (await listOrphanedObjects())
+    .map(({ kind, bucket, objectKey }) => [kind, bucket, objectKey])
+    .toSorted((one, two) => String(one[2]).localeCompare(String(two[2])));
 
 describe("room recordings", () => {
   it("start by finding voices, with one detection job", async () => {
@@ -116,6 +132,126 @@ describe("room recordings", () => {
     expect(await completeSpeakerDetection(room.sessionId, room.runId, SPEAKERS, CLIPS)).toBe(false);
     expect(await getSpeakerDetectionTarget(room.sessionId, room.runId)).toBeNull();
     expect(await jobs(JOB_QUEUES.transcribeSegment)).toHaveLength(3);
+  });
+
+  // Another worker found other turns in the same recording.
+  const others = {
+    clips: [CLIPS[0]!, clip(12, "speaker:1", 19, 31), clip(13, "speaker:2", 31, 34)],
+    speakers: [
+      { ...SPEAKERS[0]!, samples: ["turn-00001", "turn-00012"] },
+      { ...SPEAKERS[1]!, samples: ["turn-00013"] },
+    ],
+  };
+  it("have the files of a detection that lost to another removed", async () => {
+    const room = await uploadRoom();
+    await detected(room);
+    // Told twice, the one that is stored loses nothing.
+    await detected(room);
+    expect(await toRemove()).toEqual([]);
+
+    const lost = await completeSpeakerDetection(
+      room.sessionId,
+      room.runId,
+      others.speakers,
+      others.clips,
+    );
+    expect(lost).toBe(false);
+    const samples = `campaigns/${room.campaignId}/sessions/${room.sessionId}/speakers`;
+    expect(await toRemove()).toEqual([
+      ["audio", null, "audio/turn-00012.ogg"],
+      ["audio", null, "audio/turn-00013.ogg"],
+      ["artifact", null, `${samples}/turn-00012.ogg`],
+      ["artifact", null, `${samples}/turn-00013.ogg`],
+    ]);
+    expect(await getRoomProgress(room.sessionId)).toMatchObject({ turns: 3, speakers: 3 });
+  });
+
+  it("keep the files of a failed run while another may be storing the same ones", async () => {
+    const room = await uploadRoom();
+    await failSpeakerDetection(room.sessionId, room.runId, "worker was killed");
+    const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+    await detected(room);
+    expect(await toRemove()).toEqual([]);
+    await detected({ ...room, runId });
+    // Late once more, now that it is known what is stored.
+    await completeSpeakerDetection(room.sessionId, room.runId, others.speakers, others.clips);
+    expect(await toRemove()).toHaveLength(4);
+  });
+
+  it("keep the files of a detection after one that heard nobody", async () => {
+    const room = await uploadRoom();
+    await completeSpeakerDetection(room.sessionId, room.runId, [], []);
+    expect((await run(room.runId)).status).toBe("aggregating");
+    // Another heard voices, and lost.
+    await detected(room);
+    expect(await toRemove()).toEqual([]);
+    await failProcessingRun(room.runId, "the transcript could not be made");
+    const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+    await detected({ ...room, runId });
+    expect(await getRoomProgress(room.sessionId)).toMatchObject({ turns: 3, speakers: 3 });
+    expect(await toRemove()).toEqual([]);
+  });
+
+  it("take their files off the list of those to remove", async () => {
+    const room = await uploadRoom();
+    const sample = (id: string) =>
+      `campaigns/${room.campaignId}/sessions/${room.sessionId}/speakers/${id}.ogg`;
+    await listOrphanedAudioObjects(["audio/turn-00001.ogg", "audio/turn-00009.ogg"]);
+    await db.insert(orphanedObjects).values([
+      { kind: "artifact", objectKey: sample("turn-00001") },
+      { kind: "artifact", objectKey: sample("turn-00009") },
+      { kind: "artifact", bucket: "old", objectKey: sample("turn-00001") },
+    ]);
+    await detected(room);
+    expect(await toRemove()).toEqual([
+      ["audio", null, "audio/turn-00009.ogg"],
+      ["artifact", "old", sample("turn-00001")],
+      ["artifact", null, sample("turn-00009")],
+    ]);
+  });
+
+  it("keep listed files that they use, except those of a discarded clip", async () => {
+    const campaignId = await createCampaign();
+    const room = { sessionId: "room-swept", campaignId };
+    const audio = (name: string) => `sessions/${room.sessionId}/${name}`;
+    const runId = await createRoomRecordingSession({
+      id: room.sessionId,
+      campaignId,
+      startedAt: PLAYED_AT,
+      recordingObjectKey: audio("attempt/table.m4a"),
+      expectedSpeakers: 3,
+    });
+    const clips = CLIPS.map((one) => ({
+      ...one,
+      audioObjectKey: audio(`activations/${one.segmentId}.ogg`),
+    }));
+    await completeSpeakerDetection(room.sessionId, runId, SPEAKERS, clips);
+    await removeRecordedSegments(room.sessionId, [clips[2]!], "said after the stop");
+    const sample = (id: string, of = room.sessionId) =>
+      `campaigns/${campaignId}/sessions/${of}/speakers/${id}.ogg`;
+    await listOrphanedAudioObjects([
+      clips[0]!.audioObjectKey,
+      audio("attempt/table.m4a"),
+      audio("activations/turn-00009.ogg"),
+    ]);
+    await db.insert(orphanedObjects).values([
+      { kind: "artifact", objectKey: sample("turn-00001") },
+      { kind: "artifact", objectKey: sample("turn-00003") },
+      { kind: "artifact", objectKey: sample("turn-00001", "deleted") },
+    ]);
+
+    const listed = await listOrphanedObjects();
+    expect(listed).toHaveLength(7);
+    const unused = await forgetUsedObjects(listed);
+    expect(unused.map((object) => object.objectKey).toSorted()).toEqual(
+      [
+        clips[2]!.audioObjectKey,
+        audio("activations/turn-00009.ogg"),
+        sample("turn-00003"),
+        sample("turn-00001", "deleted"),
+      ].toSorted(),
+    );
+    expect(await listOrphanedObjects()).toEqual(unused);
   });
 
   it("hold the recap until every voice is named", async () => {
@@ -262,21 +398,18 @@ describe("room recordings", () => {
 
   it("wait for the AI settings without spending attempts, and stop waiting once detected", async () => {
     const room = await uploadRoom();
-    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
-      "began",
-    );
-    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
-      "continued",
-    );
+    const hold = async () => {
+      const attempt = await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId);
+      return waitSpeakerDetection(room, attempt, "diarization_no_model", "No model", 60);
+    };
+    expect(await hold()).toBe("began");
+    expect(await hold()).toBe("continued");
     expect(await run(room.runId)).toMatchObject({
       status: "detecting",
       waitingFor: "diarization_no_model",
     });
-    // One delayed check, however often the same job is redelivered.
-    const queued = await jobs(JOB_QUEUES.detectSpeakers);
-    expect(queued).toHaveLength(2);
-    expect(queued.filter((job) => job.id !== room.runId)).toHaveLength(1);
 
+    const late = await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId);
     await detected(room);
     expect(await run(room.runId)).toMatchObject({
       status: "transcribing",
@@ -284,29 +417,49 @@ describe("room recordings", () => {
       waitingSince: null,
     });
     // A stale job finds detection over and leaves the run alone.
+    const queued = await jobs(JOB_QUEUES.detectSpeakers);
     expect(
-      await waitSpeakerDetection(room, "job-2", "diarization_unreachable", "Down", 30),
+      await waitSpeakerDetection(room, late, "diarization_unreachable", "Down", 30),
     ).toBeNull();
     expect((await run(room.runId)).waitingFor).toBeNull();
+    expect(await jobs(JOB_QUEUES.detectSpeakers)).toHaveLength(queued.length);
   });
 
   // A settings wait that follows an ordinary failure (which ended the last
   // hold's reason but kept its time) is a new wait: logged again, once.
   it("begin a settings wait again after an ordinary failure, on the first hold's clock", async () => {
     const room = await uploadRoom();
-    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
-      "began",
-    );
+    expect(
+      await waitSpeakerDetection(
+        room,
+        await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId),
+        "diarization_no_model",
+        "No model",
+        60,
+      ),
+    ).toBe("began");
     const { waitingSince } = await run(room.runId);
     await interruptProcessingRunWait(room.runId, "500 Internal Server Error");
     expect(await run(room.runId)).toMatchObject({ waitingFor: null, waitingSince });
 
-    expect(await waitSpeakerDetection(room, "job-2", "diarization_no_model", "No model", 60)).toBe(
-      "began",
-    );
-    expect(await waitSpeakerDetection(room, "job-2", "diarization_no_model", "No model", 60)).toBe(
-      "continued",
-    );
+    expect(
+      await waitSpeakerDetection(
+        room,
+        await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId),
+        "diarization_no_model",
+        "No model",
+        60,
+      ),
+    ).toBe("began");
+    expect(
+      await waitSpeakerDetection(
+        room,
+        await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId),
+        "diarization_no_model",
+        "No model",
+        60,
+      ),
+    ).toBe("continued");
     expect(await run(room.runId)).toMatchObject({
       waitingFor: "diarization_no_model",
       waitingSince,

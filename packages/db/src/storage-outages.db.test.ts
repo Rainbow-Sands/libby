@@ -40,6 +40,7 @@ import {
   segment,
   startRecording,
   transcribeClip,
+  takeRunJob,
 } from "./testing/fixtures.ts";
 import { CLIPS, named, namedRoom, SPEAKERS, uploadRoom, writeUp } from "./testing/room-fixtures.ts";
 import { completeTrackSplit, createTrackUploadSession, waitTrackSplit } from "./tracks.ts";
@@ -198,7 +199,13 @@ describe("a session held for the storage", () => {
     await db.update(storageOutages).set({
       checkedAt: sql`(now() at time zone 'UTC') - interval '2 minutes'`,
     });
-    await waitProcessingRun(second.runId, "job-1", STORAGE_WAIT_REASON, DOWN, 180);
+    await waitProcessingRun(
+      second.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, second.runId),
+      STORAGE_WAIT_REASON,
+      DOWN,
+      180,
+    );
     expect((await causes()).toSorted()).toEqual(["storage", "storage-object"]);
     expect(await countOpenSessionProblems()).toBe(1);
 
@@ -212,7 +219,13 @@ describe("a session held for the storage", () => {
   it("stays listed with its outage when the worker dies", async () => {
     const { runId } = await closedSession();
     await recordStorageOutage("audio", "read", DOWN, "worker-1");
-    await waitProcessingRun(runId, "job-1", STORAGE_WAIT_REASON, DOWN, 180);
+    await waitProcessingRun(
+      runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
+      STORAGE_WAIT_REASON,
+      DOWN,
+      180,
+    );
     await ageOutage(30);
     expect(await listStorageOutages()).toHaveLength(1);
     expect(await countOpenSessionProblems()).toBe(1);
@@ -259,7 +272,13 @@ describe("a session held for the storage", () => {
     await db.update(storageOutages).set({
       endedAt: sql`(now() at time zone 'UTC') - interval '1 hour'`,
     });
-    await waitProcessingRun(runId, "job-1", STORAGE_WAIT_REASON, DOWN, 20);
+    await waitProcessingRun(
+      runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
+      STORAGE_WAIT_REASON,
+      DOWN,
+      20,
+    );
     // The other worker has likely done it before anybody could look.
     expect(await causes()).toEqual(["storage"]);
     expect(await countOpenSessionProblems()).toBe(0);
@@ -299,11 +318,23 @@ describe("a session held for the storage", () => {
       .where(eq(processingRuns.id, runId));
     expect(await getStorageHold(runId)).toBeNull();
 
-    await waitProcessingRun(runId, "job-1", STORAGE_WAIT_REASON, DOWN, 180);
+    await waitProcessingRun(
+      runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
+      STORAGE_WAIT_REASON,
+      DOWN,
+      180,
+    );
     const hold = (await getStorageHold(runId))!;
     expect(hold.recording).toBe(false);
     expect(Date.now() - hold.since.getTime()).toBeLessThan(10_000);
-    await waitProcessingRun(runId, "job-2", STORAGE_WAIT_REASON, DOWN, 180);
+    await waitProcessingRun(
+      runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
+      STORAGE_WAIT_REASON,
+      DOWN,
+      180,
+    );
     expect((await getStorageHold(runId))!.since).toEqual(hold.since);
 
     await interruptProcessingRunWait(runId, "something else");
@@ -326,7 +357,13 @@ describe("a session held for the storage", () => {
     const { waitingSince } = await run(runId);
     expect(await run(runId)).toMatchObject({ waitingFor: "transcription_unreachable" });
 
-    await waitProcessingRun(runId, "job-1", STORAGE_WAIT_REASON, DOWN, 180);
+    await waitProcessingRun(
+      runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
+      STORAGE_WAIT_REASON,
+      DOWN,
+      180,
+    );
     await endStorageHold(runId);
     expect(await run(runId)).toMatchObject({
       waitingFor: null,

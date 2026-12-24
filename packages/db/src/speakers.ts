@@ -4,10 +4,12 @@ import { alias } from "drizzle-orm/pg-core";
 import { audioKeptFromSql, audioLimit, hasExpired } from "./audio-limit.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { HoldReason, SessionSource } from "./domain.ts";
-import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
+import { JOB_QUEUES, endJobAttempt, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
+import { listOrphanedAudioObjects } from "./orphaned-objects.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
   campaignMembers,
+  orphanedObjects,
   processingRuns,
   sessionArtifacts,
   sessionSegments,
@@ -27,6 +29,7 @@ import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSession } from "./run-session-status.ts";
 import {
   advanceTranscriptionBarrier,
+  lockRun,
   sessionAudioExpired,
   takeOverClips,
 } from "./transcription.ts";
@@ -217,7 +220,10 @@ export async function completeSpeakerDetection(
       .from(processingRuns)
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.sessionId, sessionId)))
       .for("update");
-    if (run?.status !== "detecting") return false;
+    if (run?.status !== "detecting") {
+      if (run) await removeUnstoredClips(tx, sessionId, speakers, clips);
+      return false;
+    }
 
     await tx.delete(sessionSpeakers).where(eq(sessionSpeakers.sessionId, sessionId));
     if (speakers.length > 0) {
@@ -233,6 +239,8 @@ export async function completeSpeakerDetection(
         })),
       );
     }
+
+    await keepStoredClips(tx, sessionId, speakers, clips);
 
     const segments = clips.map((clip) => ({
       sessionId,
@@ -290,29 +298,95 @@ export async function completeSpeakerDetection(
   });
 }
 
+// Lists the files of a detection that found another one stored, for the sweep to
+// remove (orphaned_objects): deleting the session goes by the clips it has. Those
+// that are stored stay, since a detection told twice that it is done gets here too.
+// A session without clips may be detected again (its run failed, whatever the one
+// stored found), into files with the same names: nothing is listed then, and the
+// files stay behind.
+async function removeUnstoredClips(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  speakers: DetectedSpeaker[],
+  clips: DetectedClip[],
+): Promise<void> {
+  const rows = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .where(eq(sessionSegments.sessionId, sessionId));
+  if (rows.length === 0) return;
+  const stored = new Set(rows.map((row) => row.segmentId));
+  const unstored = clips.filter((clip) => !stored.has(clip.segmentId));
+  await listOrphanedAudioObjects(
+    unstored.map((clip) => clip.audioObjectKey),
+    tx,
+  );
+  const samples = speakers.flatMap((speaker) => speaker.samples).filter((id) => !stored.has(id));
+  if (samples.length === 0) return;
+  await tx.execute(sql`
+    insert into ${orphanedObjects} (kind, object_key)
+    select 'artifact', key from (${sampleKeysSql(sessionId, samples)}) as samples(key)`);
+}
+
+// Takes the files of a detection being stored off that list, should one that lost
+// have named the same.
+async function keepStoredClips(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  speakers: DetectedSpeaker[],
+  clips: DetectedClip[],
+): Promise<void> {
+  const keys = JSON.stringify(clips.map((clip) => clip.audioObjectKey));
+  const samples = speakers.flatMap((speaker) => speaker.samples);
+  await tx.execute(sql`
+    delete from ${orphanedObjects}
+    where ${orphanedObjects.bucket} is null and (
+      (${orphanedObjects.kind} = 'audio'
+        and ${orphanedObjects.objectKey} in (select jsonb_array_elements_text(${keys}::jsonb)))
+      or (${orphanedObjects.kind} = 'artifact'
+        and ${orphanedObjects.objectKey} in (${sampleKeysSql(sessionId, samples)}))
+    )`);
+}
+
+// speakerSampleObjectKey of each, as in deleteSession.
+const sampleKeysSql = (sessionId: string, samples: readonly string[]) => sql`
+  select 'campaigns/' || ${sessions.campaignId} || '/sessions/' || ${sessions.id}
+    || '/speakers/' || sample || '.ogg'
+  from ${sessions}, jsonb_array_elements_text(${JSON.stringify(samples)}::jsonb) as sample
+  where ${sessions.id} = ${sessionId}`;
+
 // Holds speaker detection that needs the AI settings fixed, or a provider
 // that is down, and tries it again after delaySeconds without spending the
-// job's attempts. Nothing is queued once detection is over.
+// job's attempts. Nothing is queued once detection is over. This job ends along with
+// it (endJobAttempt), so the recording always has one; a worker that had lost the job
+// changes nothing.
 export async function waitSpeakerDetection(
   job: { sessionId: string; runId: string; slowHolds?: number },
-  jobId: string,
+  attempt: { id: string; retryCount: number },
   reason: HoldReason,
   message: string,
   delaySeconds: number,
 ): Promise<"began" | "continued" | null> {
-  const wait = await markProcessingRunWaiting(db, job.runId, reason, message, "detecting");
-  if (!wait) return null;
-  const boss = await startJobQueue();
-  await boss.send(
-    JOB_QUEUES.detectSpeakers,
-    {
-      sessionId: job.sessionId,
-      runId: job.runId,
-      ...(job.slowHolds ? { slowHolds: job.slowHolds } : {}),
-    },
-    { id: waitingSpeakerDetectionJobId(jobId), startAfter: delaySeconds },
-  );
-  return wait;
+  await startJobQueue();
+  return db.transaction(async (tx) => {
+    await lockRun(tx, job.runId);
+    if (!(await endJobAttempt(tx, JOB_QUEUES.detectSpeakers, attempt))) return null;
+    const wait = await markProcessingRunWaiting(tx, job.runId, reason, message, "detecting");
+    if (wait) {
+      await enqueueJob(
+        tx,
+        JOB_QUEUES.detectSpeakers,
+        {
+          sessionId: job.sessionId,
+          runId: job.runId,
+          ...(job.slowHolds ? { slowHolds: job.slowHolds } : {}),
+        },
+        waitingSpeakerDetectionJobId(attempt.id),
+        delaySeconds,
+      );
+    }
+    return wait;
+  });
 }
 
 export async function failSpeakerDetection(

@@ -254,7 +254,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   sessions renumber themselves.
 - `orphaned-objects.ts` — stored objects whose rows were deleted
   (`orphaned_objects`), listed, forgotten and put off here; `@rainbot/storage`'s
-  `removeOrphanedObjects`/`sweepOrphanedObjects` remove them. An object storage
+  `removeOrphanedObjects`/`sweepOrphanedObjects` remove them. The sweep first drops
+  those a session uses by now (`forgetUsedObjects`). An object storage
   refuses waits an hour, doubling to a week (`attempts`, `next_try_at` in UTC),
   so refused objects never hold up newer ones.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also

@@ -179,11 +179,11 @@ describe("processRun", () => {
   it("waits for a model instead of spending the job's retries", async () => {
     tasks.summarize.mockRejectedValue(new AiConfigurationError("recaps_no_model", NO_MODEL));
 
-    await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+    await expect(processRun("job-1", { runId: "run-1" }, 2)).resolves.toBeUndefined();
 
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-1",
+      { id: "job-1", retryCount: 2 },
       "recaps_no_model",
       NO_MODEL,
       MODEL_WAIT_SECONDS,
@@ -234,11 +234,11 @@ describe("processRun", () => {
   it("holds the run while its provider is down, without spending retries", async () => {
     tasks.summarize.mockRejectedValue(refused());
 
-    await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+    await expect(processRun("job-1", { runId: "run-1" }, 2)).resolves.toBeUndefined();
 
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-1",
+      { id: "job-1", retryCount: 2 },
       "recaps_unreachable",
       "connect ECONNREFUSED",
       30,
@@ -280,7 +280,7 @@ describe("processRun", () => {
 
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-1",
+      { id: "job-1", retryCount: 0 },
       "recaps_unreachable",
       "connect ECONNREFUSED",
       600,
@@ -297,7 +297,7 @@ describe("processRun", () => {
 
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-1",
+      { id: "job-1", retryCount: 0 },
       "recaps_busy",
       "Home GPU/gemma3 was slow to answer",
       60,
@@ -315,7 +315,7 @@ describe("processRun", () => {
 
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-1",
+      { id: "job-1", retryCount: 0 },
       "recaps_busy",
       "Home GPU/gemma3 was slow to answer",
       60,
@@ -347,7 +347,7 @@ describe("processRun", () => {
 
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-1",
+      { id: "job-1", retryCount: 1 },
       "recaps_busy",
       "Home GPU/gemma3 was slow to answer",
       60,

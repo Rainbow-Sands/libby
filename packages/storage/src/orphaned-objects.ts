@@ -1,6 +1,7 @@
 import {
   deferOrphanedObjects,
   forgetOrphanedObjects,
+  forgetUsedObjects,
   listOrphanedObjects,
   type OrphanedObject,
 } from "@rainbot/db";
@@ -58,6 +59,7 @@ export async function removeOrphanedObjects(
 // Removes every orphaned object that is due, oldest first, a batch at a
 // time. Objects storage refuses are put off, so they drop out of the next
 // batch and never hold up newer ones; the sweep ends when nothing due is left.
+// One that a session uses by now is kept.
 export async function sweepOrphanedObjects(
   stores: OrphanStores = defaultStores,
   batchSize = 1000,
@@ -67,8 +69,9 @@ export async function sweepOrphanedObjects(
   for (;;) {
     const batch = await listOrphanedObjects(batchSize);
     if (!batch.length) return { removed, left };
-    const refused = await removeOrphanedObjects(batch, stores);
-    removed += batch.length - refused.length;
+    const unused = await forgetUsedObjects(batch);
+    const refused = await removeOrphanedObjects(unused, stores);
+    removed += unused.length - refused.length;
     left += refused.length;
     if (batch.length < batchSize) return { removed, left };
   }

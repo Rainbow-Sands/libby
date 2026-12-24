@@ -21,6 +21,12 @@ const db = vi.hoisted(() => ({
   forgetOrphanedObjects: vi.fn(async (ids: readonly string[]) => {
     table.rows = table.rows.filter((row) => !ids.includes(row.id));
   }),
+  // Sessions use the keys that start with "used/".
+  forgetUsedObjects: vi.fn(async (objects: readonly { id: string; objectKey: string }[]) => {
+    const used = objects.filter((object) => object.objectKey.startsWith("used/"));
+    table.rows = table.rows.filter((row) => !used.some((object) => object.id === row.id));
+    return objects.filter((object) => !used.includes(object));
+  }),
   deferOrphanedObjects: vi.fn(async (ids: readonly string[]) => {
     for (const row of table.rows) if (ids.includes(row.id)) row.deferred = true;
   }),
@@ -84,6 +90,14 @@ describe("sweepOrphanedObjects", () => {
     const s = stores(async (keys) => keys.filter((key) => key === "a/4"));
     expect(await sweepOrphanedObjects(s.stores, 2)).toEqual({ removed: 4, left: 1 });
     expect(ids()).toEqual(["4"]);
+  });
+
+  test("keeps a file that a session uses by now", async () => {
+    store(audio("1"), { ...audio("2"), objectKey: "used/2" }, audio("3"));
+    const s = stores(async () => []);
+    expect(await sweepOrphanedObjects(s.stores, 2)).toEqual({ removed: 2, left: 0 });
+    expect(s.audio.deleteObjects.mock.calls).toEqual([[["a/1"]], [["a/3"]]]);
+    expect(ids()).toEqual([]);
   });
 
   // From PR #78's second review: a full batch of objects storage always

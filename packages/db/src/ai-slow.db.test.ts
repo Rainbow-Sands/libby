@@ -1,15 +1,15 @@
-import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { updateAiBusy } from "./ai-busy.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
+import { JOB_QUEUES } from "./jobs.ts";
 import { db } from "./client.ts";
 import { waitProcessingRun } from "./processing-runs.ts";
 import { listAiSettingsWaits } from "./queries.ts";
 import { beginClosingSession, finishClosingSession } from "./recording.ts";
 import { aiModelAssignments, aiProviders } from "./schema.ts";
 import { countOpenSessionProblems, listSessionProblems } from "./session-problems.ts";
-import { recordClip, startRecording, transcribeClip } from "./testing/fixtures.ts";
+import { recordClip, startRecording, transcribeClip, takeRunJob } from "./testing/fixtures.ts";
 
 async function provider(name: string): Promise<string> {
   const [row] = await db
@@ -40,7 +40,7 @@ async function recappingSession() {
 async function holdSlow(runId: string) {
   await waitProcessingRun(
     runId,
-    randomUUID(),
+    await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
     "recaps_busy",
     "Local llama / qwen was slow to answer: no answer within 30 minutes",
     60,
@@ -54,7 +54,13 @@ describe("slow holds", () => {
     const busy = await recappingSession();
     await holdSlow(slow.runId);
     // A 429 hold's next job carries no slowHolds.
-    await waitProcessingRun(busy.runId, randomUUID(), "recaps_busy", "429", 60);
+    await waitProcessingRun(
+      busy.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, busy.runId),
+      "recaps_busy",
+      "429",
+      60,
+    );
 
     const waits = await listAiSettingsWaits();
     const bySession = new Map(waits.map((wait) => [wait.sessionId, wait]));
@@ -132,7 +138,13 @@ describe("slow holds", () => {
 
   it("reads no queue while nothing waits under a busy reason", async () => {
     const recording = await recappingSession();
-    await waitProcessingRun(recording.runId, randomUUID(), "recaps_no_model", "No model", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_no_model",
+      "No model",
+      60,
+    );
     const plan = await db.execute<{ "QUERY PLAN": string }>(
       sql`explain (analyze, costs off, timing off, summary off) ${slowProvidersSql()}`,
     );

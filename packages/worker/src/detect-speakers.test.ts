@@ -32,8 +32,8 @@ vi.mock("@rainbot/storage", async () => {
     ...(await import("./testing/storage-mocks.ts")).storageMock,
     getAudioStorage: () => storage,
     getArtifactStorage: () => storage,
-    audioObjectKey: () => "key",
-    speakerSampleObjectKey: () => "key",
+    audioObjectKey: (_session: string, segmentId: string) => `audio/${segmentId}`,
+    speakerSampleObjectKey: (...ids: string[]) => `samples/${ids.at(-1)}`,
   };
 });
 const diarization = vi.hoisted(() => ({ diarizationModel: vi.fn(), requestDiarization: vi.fn() }));
@@ -101,6 +101,39 @@ it.each([
   work.mockRejectedValue(new FfmpegError("Input/output error", false, "reading"));
   expect(await failure()).toMatchObject({ name: "FfmpegStepError", step });
   expect(db.completeSpeakerDetection).not.toHaveBeenCalled();
+});
+
+it("never writes over the clips of a detection that found other turns", async () => {
+  // Another worker took the job over and has its own answer.
+  const uploads = async (turns: typeof TURNS) => {
+    upload.mockClear();
+    diarization.requestDiarization.mockResolvedValue(turns);
+    expect(await failure()).toBeNull();
+    return upload.mock.calls.map(([key]) => String(key));
+  };
+  const first = await uploads([
+    { speaker: "a", start: 0, end: 10 },
+    { speaker: "b", start: 12, end: 20 },
+  ]);
+  expect(first.toSorted()).toEqual([
+    "audio/turn-00001-0-10000",
+    "audio/turn-00002-12000-20000",
+    "samples/turn-00001-0-10000",
+    "samples/turn-00002-12000-20000",
+  ]);
+  const other = await uploads([
+    { speaker: "a", start: 0, end: 9.5 },
+    { speaker: "b", start: 11, end: 20 },
+  ]);
+  expect(other).toHaveLength(4);
+  expect(other.filter((key) => first.includes(key))).toEqual([]);
+  // What is stored names the clips it was made of.
+  const [, , speakers, clips] = db.completeSpeakerDetection.mock.calls[1]!;
+  expect(clips.map((clip: { audioObjectKey: string }) => clip.audioObjectKey)).toEqual([
+    "audio/turn-00001-0-9500",
+    "audio/turn-00002-11000-20000",
+  ]);
+  expect(speakers[0].samples).toEqual(["turn-00001-0-9500"]);
 });
 
 it("hands the job's signal to every ffmpeg", async () => {

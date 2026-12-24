@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
 import type { SessionArtifactWrite } from "../artifacts.ts";
 import { db } from "../client.ts";
-import { JOB_QUEUES } from "../jobs.ts";
+import { JOB_QUEUES, startJobQueue } from "../jobs.ts";
 import { completeSegmentTranscription, claimSegmentForTranscription } from "../transcription.ts";
 import {
   createRecordingSession,
@@ -203,4 +203,23 @@ export function artifactWrite(name: string): SessionArtifactWrite {
 export function steppedClock(): () => void {
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
   return () => vi.setSystemTime(Date.now() + 1000);
+}
+
+// Gives a run's job in `queue` to a worker, as pg-boss does. A run without one
+// gets one, for tests that begin later.
+export async function takeRunJob(
+  queue: (typeof JOB_QUEUES)[keyof typeof JOB_QUEUES],
+  runId: string,
+): Promise<{ id: string; retryCount: number }> {
+  await startJobQueue();
+  const take = () =>
+    db.execute<{ id: string; retryCount: number }>(sql`
+      update pgboss.job set state = 'active', started_on = now(), heartbeat_on = now()
+      where id = (select id from pgboss.job where name = ${queue} and data->>'runId' = ${runId}
+        and state in ('created', 'retry') order by created_on limit 1)
+      returning id, retry_count as "retryCount"`);
+  const [taken] = await take();
+  if (taken) return taken;
+  await (await startJobQueue()).send(queue, { runId });
+  return (await take())[0]!;
 }

@@ -1,5 +1,6 @@
 import { eq, sql, type SQL } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { JOB_QUEUES } from "./jobs.ts";
 import { db } from "./client.ts";
 import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queries.ts";
 import {
@@ -38,6 +39,7 @@ import {
   recordClip,
   startRecording,
   transcribeClip,
+  takeRunJob,
 } from "./testing/fixtures.ts";
 
 // What players and DMs are told about a held session, on every path that
@@ -202,7 +204,7 @@ describe("the hold players and DMs see", () => {
     });
     await waitSpeakerDetection(
       { sessionId: "room-held", runId },
-      "job-1",
+      await takeRunJob(JOB_QUEUES.detectSpeakers, runId),
       "diarization_refused",
       "401 Unauthorized",
       300,

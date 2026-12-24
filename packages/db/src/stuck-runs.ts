@@ -83,10 +83,10 @@ const PROCESSING_STATUSES: ProcessingRunStatus[] = [
 // A room recording still finding its speakers gets one new speaker-detection
 // job the same way, refused while a detection job is queued, retrying,
 // waiting in the dead-letter queue or running with a live heartbeat. Its old
-// jobs whose worker stopped beating are cancelled first: detection uploads
-// each clip under its position (turn-00001…), so an old job brought back by
-// pg-boss's supervisor and run beside the new one on another worker could
-// overwrite the new job's clips with audio cut from a different speaker plan.
+// jobs whose worker stopped beating are cancelled first, so pg-boss's supervisor
+// doesn't bring one back to do hours of work beside the new one. A worker that is
+// still at it does no harm: the first to finish is stored, and clips cut from
+// different turns have different names (turnId in the worker).
 //
 // A run held for the AI settings, an AI service outage or a busy provider
 // carries on by itself from the delayed job that wakes it, so while that job

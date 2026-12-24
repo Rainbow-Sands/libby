@@ -17,6 +17,7 @@ import {
 } from "./schema.ts";
 import {
   JOB_QUEUES,
+  endJobAttempt,
   enqueueJob,
   enqueueJobs,
   enqueueMissingRunJobs,
@@ -45,6 +46,7 @@ import {
   hasLinesNow,
   hasTranscribedLines,
   takeOverClipsLeftBehind,
+  lockRun,
 } from "./transcription.ts";
 import {
   lockWorld,
@@ -574,21 +576,29 @@ export async function recordProcessingRunError(runId: string, message: string): 
 // say what it is waiting for, and the message as its error. A run that
 // finished meanwhile stops waiting. The next job's id is derived from this
 // one, so a redelivered job does not start a second chain of checks.
+// This job ends along with it (endJobAttempt), so the run always has one; a worker
+// that had lost the job changes nothing.
 export async function waitProcessingRun(
   runId: string,
-  jobId: string,
+  attempt: { id: string; retryCount: number },
   reason: HoldReason,
   message: string,
   delaySeconds: number,
   slowHolds?: number,
 ): Promise<void> {
-  if (!(await markProcessingRunWaiting(db, runId, reason, message))) return;
-  const boss = await startJobQueue();
-  await boss.send(
-    JOB_QUEUES.advanceProcessingRun,
-    { runId, ...(slowHolds ? { slowHolds } : {}) },
-    { id: waitingRunJobId(jobId), startAfter: delaySeconds },
-  );
+  await startJobQueue();
+  await db.transaction(async (tx) => {
+    await lockRun(tx, runId);
+    if (!(await endJobAttempt(tx, JOB_QUEUES.advanceProcessingRun, attempt))) return;
+    if (!(await markProcessingRunWaiting(tx, runId, reason, message))) return;
+    await enqueueJob(
+      tx,
+      JOB_QUEUES.advanceProcessingRun,
+      { runId, ...(slowHolds ? { slowHolds } : {}) },
+      waitingRunJobId(attempt.id),
+      delaySeconds,
+    );
+  });
 }
 
 // Queues the job that posts a finished run's recap link to the /start

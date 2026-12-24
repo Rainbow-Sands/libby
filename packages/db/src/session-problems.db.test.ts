@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { updateAiBusy, type AiBusy } from "./ai-busy.ts";
 import { beginAiOutage } from "./ai-outages.ts";
+import { JOB_QUEUES } from "./jobs.ts";
 import { db } from "./client.ts";
 import {
   completeProcessingRun,
@@ -29,6 +30,7 @@ import {
   recordClip,
   startRecording,
   transcribeClip,
+  takeRunJob,
 } from "./testing/fixtures.ts";
 import {
   listFailedWorldUpdates,
@@ -189,7 +191,7 @@ describe("session problems and the failures badge", () => {
     });
     await waitSpeakerDetection(
       { sessionId: "room-held", runId },
-      "job-1",
+      await takeRunJob(JOB_QUEUES.detectSpeakers, runId),
       "diarization_refused",
       "401 Unauthorized",
       300,
@@ -274,7 +276,13 @@ describe("session problems and the failures badge", () => {
     await transcribeClip(recording.sessionId, "clip-1");
     await beginClosingSession(recording.sessionId, recording.runId);
     await finishClosingSession(recording.sessionId, recording.runId);
-    await waitProcessingRun(recording.runId, "job-1", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_no_model",
+      "No model",
+      60,
+    );
 
     expect(await listSessionProblems()).toEqual([]);
     // The settings hold and the outage, once each.
