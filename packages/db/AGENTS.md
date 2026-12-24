@@ -349,7 +349,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   speaker-detection job, `liveRunJobSql`, since detection writes
   nothing while one attempt can take hours; an upload that waits only for its tracks
   to be cut is stuck only when a track has no live job, or when no track of any
-  session was started or finished for `TRACK_QUEUE_STILL_MS`), plus marking them handled.
+  session was started or finished for `TRACK_QUEUE_STILL_MS`, or after
+  `TRACK_WAIT_MAX_MS` without a change of its own), plus marking them handled.
   Clips the Discord bot couldn't use are listed apart (`unused-clips.ts`).
   A finished session whose transcript or recap lacks the names Who's who has,
   with no run going, is listed as `names`, by its newest run: every rewrite

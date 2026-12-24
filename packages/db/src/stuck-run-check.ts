@@ -9,7 +9,7 @@ import {
   trackQueueMovedAtSql,
 } from "./jobs.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
-import { STUCK_PROCESSING_MS, TRACK_QUEUE_STILL_MS } from "./stuck-times.ts";
+import { STUCK_PROCESSING_MS, TRACK_QUEUE_STILL_MS, TRACK_WAIT_MAX_MS } from "./stuck-times.ts";
 import { barrierWaitingOnClipsSql, speakersPendingSql } from "./transcription.ts";
 
 // The one rule for when a session's active run has stopped, shared by the
@@ -38,6 +38,7 @@ import { barrierWaitingOnClipsSql, speakersPendingSql } from "./transcription.ts
 // for its turn behind other people's, and cutting one takes hours at most. It is
 // stuck once a track has no live job, or once no track of any session has been
 // started or finished for TRACK_QUEUE_STILL_MS: no worker runs, or every slot hangs.
+// After TRACK_WAIT_MAX_MS it is stuck whatever the queue does.
 //
 // A run waiting for its DM's billing (billing_waiting_since) has no job on
 // purpose and may wait for months. It is stuck only if billing has been active
@@ -95,8 +96,9 @@ function onlyTracksWaitSql(): SQL {
 }
 
 // When the queue last moved that the run in scope as processing_runs waits in
-// for its tracks (onlyTracksWaitSql), each with a live job. Null for any other run,
-// and when the queue never moved.
+// for its tracks (onlyTracksWaitSql), each with a live job. Null for any other run.
+// No later than TRACK_WAIT_MAX_MS after the run's own last change: from then on the
+// queue doesn't matter, and an admin's mark on the run holds while it moves.
 export function trackWaitMovedAtSql(): SQL {
   const r = processingRuns;
   const seg = sessionSegments;
@@ -104,7 +106,8 @@ export function trackWaitMovedAtSql(): SQL {
           select 1 from ${seg}
           where ${seg.sessionId} = ${r.sessionId} and ${seg.audioStatus} = 'recording'
             and not ${liveTrackJobSql(r.id, seg.segmentId)}
-        ) then ${trackQueueMovedAtSql()} end)`;
+        ) then least(${trackQueueMovedAtSql()},
+          ${runActivitySql()} + make_interval(secs => ${TRACK_WAIT_MAX_MS / 1000})) end)`;
 }
 
 // Whether a quiet run (quietActiveRunSql) in scope as processing_runs still
@@ -121,8 +124,9 @@ export function runJobAliveSql(): SQL {
           -- provider is on hold, not stuck, while a job is left to wake it.
           when ${r.waitingFor} is not null then ${liveRunJobSql(r.id, RUN_JOB_QUEUES)}
           -- So is one whose tracks wait their turn in a queue that moves.
-          else coalesce(${trackWaitMovedAtSql()}
-            > now() - make_interval(secs => ${TRACK_QUEUE_STILL_MS / 1000}), false)
+          else ${runActivitySql()} > now() - make_interval(secs => ${TRACK_WAIT_MAX_MS / 1000})
+            and coalesce(${trackWaitMovedAtSql()}
+              > now() - make_interval(secs => ${TRACK_QUEUE_STILL_MS / 1000}), false)
         end)`;
 }
 

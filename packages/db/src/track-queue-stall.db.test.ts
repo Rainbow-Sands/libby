@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "./client.ts";
-import { JOB_QUEUES } from "./jobs.ts";
+import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { users } from "./schema.ts";
 import {
@@ -70,6 +70,8 @@ async function listed({ sessionId, runId }: Upload): Promise<"open" | "handled" 
   expect(problem.kind).toBe("stuck");
   return problem.handledAt ? "handled" : "open";
 }
+
+const markedAt = async () => (await listSessionProblems())[0]!.handledAt;
 
 describe("an upload whose tracks wait to be cut", () => {
   it("isn't stuck while tracks of others are started or finished", async () => {
@@ -139,6 +141,83 @@ describe("an upload whose tracks wait to be cut", () => {
     await cutting(1, other);
     await db.execute(sql`delete from pgboss.job
       where data->>'runId' = ${mine.runId} and data->>'segmentId' = 'track-02'`);
+    expect(await listed(mine)).toBe("open");
+  });
+
+  it("is stuck when the worker that cut one of its tracks went silent", async () => {
+    const other = await upload();
+    const mine = await upload();
+    await quietFor(9, mine);
+    await cutting(1, other);
+    await cutting(1, mine, "track-01");
+    expect(await listed(mine)).toBeNull();
+    await db.execute(sql`update pgboss.job set heartbeat_on = ${ago(0.5)}
+      where data->>'runId' = ${mine.runId} and data->>'segmentId' = 'track-01'`);
+    expect(await listed(mine)).toBe("open");
+  });
+
+  it("is stuck when the job of a track ended without cutting it", async () => {
+    const other = await upload();
+    const mine = await upload();
+    await quietFor(9, mine);
+    await cutting(1, other);
+    await db.execute(sql`update pgboss.job set state = 'completed', completed_on = now()
+      where data->>'runId' = ${mine.runId} and data->>'segmentId' = 'track-01'`);
+    expect(await listed(mine)).toBe("open");
+  });
+
+  it("isn't stuck while the job that gives a track up waits", async () => {
+    const other = await upload();
+    const mine = await upload();
+    await quietFor(9, mine);
+    await cutting(1, other);
+    await db.execute(sql`update pgboss.job set name = ${JOB_QUEUES.splitTrackDead}
+      where data->>'runId' = ${mine.runId} and data->>'segmentId' = 'track-01'`);
+    expect(await listed(mine)).toBeNull();
+  });
+
+  it("is stuck when only other kinds of work move", async () => {
+    const mine = await upload();
+    await quietFor(9, mine);
+    const boss = await startJobQueue();
+    for (const queue of [JOB_QUEUES.transcribeSegment, JOB_QUEUES.splitTrackDead]) {
+      await boss.send(queue, { runId: randomUUID(), segmentId: "clip" });
+      expect(await boss.fetch(queue)).toHaveLength(1);
+    }
+    expect(await listed(mine)).toBe("open");
+  });
+
+  it("is listed after a day even though the queue moves, and stays marked", async () => {
+    const other = await upload();
+    const mine = await upload();
+    await cutting(1, other);
+    await quietFor(23.9, mine);
+    expect(await listed(mine)).toBeNull();
+    await quietFor(24.1, mine);
+    expect(await listed(mine)).toBe("open");
+    await markSessionProblemHandled(mine.runId, "stuck", ADMIN);
+    expect(await listed(mine)).toBe("handled");
+    // The queue goes on moving.
+    await db.execute(sql`update handled_session_problems set handled_at = ${ago(5)}`);
+    await quietFor(40, mine);
+    expect(await listed(mine)).toBe("handled");
+    await cutting(0, other);
+    expect(await listed(mine)).toBe("handled");
+    // Marking it once more keeps the first mark.
+    const first = await markedAt();
+    await markSessionProblemHandled(mine.runId, "stuck", ADMIN);
+    expect(await markedAt()).toEqual(first);
+  });
+
+  it("is listed again after a day when it was marked while the queue stood still", async () => {
+    const other = await upload();
+    const mine = await upload();
+    await quietFor(30, mine);
+    await cutting(28, other);
+    await markSessionProblemHandled(mine.runId, "stuck", ADMIN);
+    await db.execute(sql`update handled_session_problems set handled_at = ${ago(24)}`);
+    expect(await listed(mine)).toBe("handled");
+    await finished(1, other);
     expect(await listed(mine)).toBe("open");
   });
 

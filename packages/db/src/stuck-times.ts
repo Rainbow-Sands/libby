@@ -8,3 +8,8 @@ export const STUCK_PROCESSING_MS = 2 * 60 * 60 * 1000;
 // may take (LIMIT_MS in the worker's clip-audio.ts), since long ones may hold
 // every slot meanwhile.
 export const TRACK_QUEUE_STILL_MS = 3 * 60 * 60 * 1000;
+
+// After this long without a change of its own, an upload is listed although the
+// queue moves: a worker that is stopped over and over, or a track that hangs beside
+// others, looks like movement too.
+export const TRACK_WAIT_MAX_MS = 24 * 60 * 60 * 1000;

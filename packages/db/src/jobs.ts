@@ -570,11 +570,12 @@ export function liveTrackJobSql(runId: SQLWrapper, segmentId: SQLWrapper): SQL {
   )`;
 }
 
-// When a worker last started or finished cutting a track of any session, or null.
+// When a worker last started or finished cutting a track of any session, or
+// -infinity (least and greatest pass over a null).
 // pg-boss keeps finished jobs for days (startJobQueue).
 export function trackQueueMovedAtSql(): SQL {
   return sql`(
-    select max(greatest(j.started_on, j.completed_on)) from ${sql.raw(PG_BOSS_SCHEMA)}.job j
+    select coalesce(max(greatest(j.started_on, j.completed_on)), '-infinity') from ${sql.raw(PG_BOSS_SCHEMA)}.job j
     where j.name = ${JOB_QUEUES.splitTrack}
   )`;
 }
