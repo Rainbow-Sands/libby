@@ -4,7 +4,6 @@ import {
   goneTracksNote,
   keptTextNotes,
   missingAudioNote,
-  willMissTracksNote,
 } from "./transcript-gaps.ts";
 
 const gone = (...names: (string | null)[]) =>
@@ -59,7 +58,6 @@ describe("partial transcript notice", () => {
     const morgan =
       "Libby no longer has one of Morgan's recordings, so the transcript and recap may miss some of what Morgan said.";
     expect(goneTracksNote(partly("Morgan"), both)).toBe(morgan);
-    expect(willMissTracksNote(partly("Morgan"))).toBe(morgan);
     expect(goneTracksNote(partly("Morgan"), transcript)).toBe(
       "Libby no longer has one of Morgan's recordings, so the transcript may miss some of what Morgan said.",
     );
@@ -78,16 +76,6 @@ describe("partial transcript notice", () => {
     expect(goneTracksNote([...gone("Pip"), ...partly("Morgan", "Quill")], neither)).toBe(
       "Libby no longer has Pip's recording. Libby no longer has one of Morgan's recordings. Libby no longer has one of Quill's recordings.",
     );
-  });
-
-  test("says before writing a recap whom it will miss", () => {
-    expect(willMissTracksNote(gone("Morgan"))).toBe(
-      "Libby no longer has Morgan's recording, so what Morgan said will be missing from the transcript and recap.",
-    );
-    expect(willMissTracksNote(gone("Morgan", "Pip"))).toBe(
-      "Libby no longer has the recordings of Morgan and Pip, so what they said will be missing from the transcript and recap.",
-    );
-    expect(willMissTracksNote(gone())).toBeNull();
   });
 
   test("tells a gone recording apart from clips that couldn't be transcribed", () => {

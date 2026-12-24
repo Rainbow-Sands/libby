@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { STORAGE_WAIT_REASON } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
@@ -8,7 +8,7 @@ import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
-import { TRACK_SPLIT_EXHAUSTED, unsplitTrackSql } from "./unsplit-tracks.ts";
+import { TRACK_SPLIT_EXHAUSTED, goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
 
 // Per-player ("tracks") uploads: one long recording per speaker, all starting
 // together, such as a Craig export. Each track is stored whole, then the
@@ -257,6 +257,22 @@ export async function failTrackSplit(job: SplitTrackJob, message: string): Promi
       .returning({ segmentId: sessionSegments.segmentId });
     if (failed.length > 0) await advanceTranscriptionBarrier(tx, job.runId);
   });
+}
+
+export interface UnsplitTrack {
+  audioObjectKey: string;
+  // Storage didn't have it the last time it was asked.
+  gone: boolean;
+}
+
+export async function listUnsplitTracks(sessionId: string): Promise<UnsplitTrack[]> {
+  return db
+    .select({
+      audioObjectKey: sessionSegments.audioObjectKey,
+      gone: sql<boolean>`${goneTrackSql()}`,
+    })
+    .from(sessionSegments)
+    .where(and(eq(sessionSegments.sessionId, sessionId), unsplitTrackSql()));
 }
 
 // How many of a session's tracks never became clips (unsplitTrackSql). "Run

@@ -402,7 +402,7 @@ describe("failed sessions", () => {
     const gone = toProblemView(
       problem({
         ...partial,
-        lostClips: 1,
+        unsplitTracks: 1,
         clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
       }),
       now,
@@ -410,11 +410,15 @@ describe("failed sessions", () => {
     expect(gone.reason).toBe(
       "Libby no longer has Morgan's recording, so what Morgan said is missing from the transcript and recap.",
     );
-    expect(gone.retry).toBeNull();
+    expect(gone.fix?.text).toMatch(
+      /^The storage answered, but the audio isn't in the audio bucket/,
+    );
+    expect(gone.retry).toMatchObject({ action: "retryFailedTranscriptions", label: "Run again" });
     const gaps = { lost: 0, failed: 2, seconds: 0 };
     const both = toProblemView(
       problem({
         ...partial,
+        failedClips: 2,
         gaps,
         clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
       }),
@@ -423,22 +427,14 @@ describe("failed sessions", () => {
     expect(both.reason).toBe(
       `Libby finished this session with 2 gaps in the transcript: 2 clips Libby couldn't transcribe. ${gone.reason}`,
     );
+    expect(both.fix?.also).toBe(gone.fix?.text);
   });
 
   it("says what is lost before it finishes without it", () => {
-    const confirm = (lostClips: number) =>
-      toProblemView(
-        problem({
-          hasTranscript: false,
-          lostClips: lostClips + 1,
-          clipFailures: { lostClips, goneTracks: [{ username: "Morgan", hasMore: false }] },
-        }),
-        now,
-      ).retry?.confirm;
-    const gone =
-      "Libby no longer has Morgan's recording, so what Morgan said will be missing from the transcript and recap. Write its recap and title without them?";
-    expect(confirm(0)).toBe(gone);
-    expect(confirm(2)).toBe(`Some clips of "The Drowned Bell" were never saved. ${gone}`);
+    const view = toProblemView(problem({ hasTranscript: false, lostClips: 2 }), now);
+    expect(view.retry?.confirm).toBe(
+      'Some clips of "The Drowned Bell" were never saved. Write its recap and title without them?',
+    );
   });
 
   it("blames the storage for clips it kept failing on", () => {

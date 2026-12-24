@@ -299,7 +299,10 @@ function problemsQuery(options: { openOnly: boolean }) {
         (count(*) filter (where ${seg.audioStatus} = 'ready'
           and ${seg.transcriptionStatus} is distinct from 'completed'
           and ${clipAudioNotFoundSql()}))::int as not_found_clips,
-        max(${audioBucketSql()}) filter (where ${clipAudioNotFoundSql()}) as audio_bucket,
+        (array_agg(${audioBucketSql()} order by ${seg.updatedAt} desc)
+          filter (where ${seg.audioStatus} = 'ready'
+            and ${seg.transcriptionStatus} is distinct from 'completed'
+            and ${clipAudioNotFoundSql()}))[1] as audio_bucket,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'
           and not gone.is_gone))::int as gaps_lost,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'ready'))::int as gaps_failed,

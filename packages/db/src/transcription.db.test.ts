@@ -91,6 +91,10 @@ async function failedSession() {
   return recording;
 }
 
+async function keyOf(sessionId: string, segmentId: string) {
+  return (await segment(sessionId, segmentId))!.audioObjectKey;
+}
+
 describe("transcribing a clip", () => {
   it("claims it once per job, and not for a stale job", async () => {
     const recording = await startRecording();
@@ -996,16 +1000,32 @@ describe("the text a clip has while it is transcribed again", () => {
       expect((await run(runId)).error).toMatch(/^Libby couldn't find this session's audio/);
     });
 
-    it("puts a lost transcript together again from the clips' text", async () => {
-      const { sessionId } = await published();
+    // A clip that was a gap in the published transcript, for want of its audio.
+    async function publishedWithGap() {
+      const made = await published();
       await db
         .update(sessionSegments)
         .set({ transcript: null, transcriptionStatus: "failed", error: NOT_FOUND })
         .where(
-          and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, "clip-2")),
+          and(
+            eq(sessionSegments.sessionId, made.sessionId),
+            eq(sessionSegments.segmentId, "clip-2"),
+          ),
         );
+      return made;
+    }
+
+    async function rebuild(sessionId: string, missing: string[]) {
+      const keys = await Promise.all(missing.map((id) => keyOf(sessionId, id)));
+      const result = await startTranscriptRebuild(sessionId, keys);
+      if (result.kind !== "started") throw new Error(result.kind);
+      return result.runId;
+    }
+
+    it("puts a lost transcript together again from the clips' text", async () => {
+      const { sessionId } = await publishedWithGap();
       const queued = (await jobs(JOB_QUEUES.transcribeSegment)).length;
-      const rebuilt = (await startTranscriptRebuild(sessionId))!;
+      const rebuilt = await rebuild(sessionId, ["clip-2", "clip-3"]);
       expect((await run(rebuilt)).status).toBe("aggregating");
       expect((await jobs(JOB_QUEUES.transcribeSegment)).length).toBe(queued);
       // The lost file isn't read for the clip without text, which is a gap.
@@ -1014,20 +1034,74 @@ describe("the text a clip has while it is transcribed again", () => {
         OLD[0],
         OLD[2],
       ]);
-      expect(await getTranscriptGaps(sessionId, rebuilt)).toHaveLength(1);
+      expect(await getTranscriptGaps(sessionId, rebuilt)).toEqual([
+        expect.objectContaining({ reason: "audio_missing" }),
+      ]);
+      // Another request meanwhile starts nothing.
+      await expect(startTranscriptRebuild(sessionId, [])).rejects.toThrow(
+        "already being processed",
+      );
 
       // It failed, and the file is back after all: a later run may read it.
       await failProcessingRun(rebuilt, "stopped");
       await db.transaction((tx) => takeOverClips(tx, sessionId, rebuilt));
       expect((await getPublishedLinesToKeep(rebuilt))?.segmentIds).toEqual(["clip-2"]);
+      expect((await segment(sessionId, "clip-2"))!.error).toBe(NOT_FOUND);
     });
 
-    it("can't do that without any text, and leaves nothing behind", async () => {
-      const { sessionId } = await published();
-      await loseTexts(sessionId);
-      expect(await startTranscriptRebuild(sessionId)).toBeNull();
-      expect(await session(sessionId)).toMatchObject({ status: "done", activeRunId: null });
-      expect(await runsOf(sessionId)).toHaveLength(1);
+    it("still says that the audio is missing once that is done", async () => {
+      const { sessionId } = await publishedWithGap();
+      const rebuilt = await rebuild(sessionId, ["clip-2"]);
+      await storeAggregatedTranscript(rebuilt, artifactWrite("transcript"));
+      await finish(sessionId, rebuilt);
+      expect(await getTranscriptGapSummary(sessionId)).toMatchObject({ clips: 1, notFound: 1 });
+      expect(await listed(sessionId)).toEqual([
+        expect.objectContaining({ failedClips: 1, notFoundClips: 1, audioBucket: "wrong" }),
+      ]);
+    });
+
+    // A clip that lost its text to older code: still finished, or given up on
+    // since by a run that found no audio.
+    it.each([
+      { transcriptionStatus: "completed" as const, error: null },
+      { transcriptionStatus: "failed" as const, error: NOT_FOUND, transcriptionRunId: null },
+    ])(
+      "doesn't give up lines that only the lost transcript had ($transcriptionStatus)",
+      async (left) => {
+        const { sessionId } = await published();
+        await loseTexts(sessionId);
+        await db.update(sessionSegments).set(left).where(eq(sessionSegments.sessionId, sessionId));
+        await db
+          .update(sessionSegments)
+          .set({ transcript: { text: OLD[0] } as never, transcriptionStatus: "completed" })
+          .where(
+            and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, "clip-1")),
+          );
+        const missing = [await keyOf(sessionId, "clip-1"), await keyOf(sessionId, "clip-3")];
+        expect(await startTranscriptRebuild(sessionId, missing)).toEqual({ kind: "text-lost" });
+        // The clips that lost theirs still have their audio.
+        expect(await startTranscriptRebuild(sessionId, [missing[0]!])).toEqual({
+          kind: "needs-transcribing",
+        });
+        expect(await session(sessionId)).toMatchObject({ status: "done", activeRunId: null });
+        expect(await runsOf(sessionId)).toHaveLength(1);
+      },
+    );
+
+    it("names the bucket that was asked for the clips it lists", async () => {
+      const { sessionId, runId } = await recorded();
+      await transcribeClip(sessionId, "clip-1");
+      await failClip(sessionId, "clip-2", NOT_FOUND);
+      await failClip(sessionId, "clip-3", NOT_FOUND);
+      await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+      await finish(sessionId, runId);
+      await db
+        .update(sessionSegments)
+        .set({ error: clipAudioNotFound("zebra") })
+        .where(
+          and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, "clip-1")),
+        );
+      expect((await listed(sessionId))[0]).toMatchObject({ audioBucket: "wrong" });
     });
   });
 

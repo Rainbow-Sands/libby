@@ -117,7 +117,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`clipAudioNotFoundSql`, `audioBucketSql`), so change them together. It is
   never final: a retry asks storage again, since the bucket's name may have been
   wrong. `startTranscriptRebuild` puts a lost transcript file together again
-  from the clips' text, transcribing nothing.
+  from the clips' text, transcribing nothing. It refuses (`text-lost`) while a clip
+  that wasn't a gap has neither text nor audio: its line was only in the lost file,
+  so the recap knows more than a new one would.
   `startLateClipTranscription` starts one failed-clip retry without an admin,
   only for a session that failed because no clip had reached storage and
   whose clips have come in since (`onlyMissedLateClips`).
@@ -126,9 +128,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   Who's who names, remembered voices, and re-aggregating with new names.
   When detection failed there are no clips to transcribe again, so
   `startSpeakerDetectionAgain` finds the voices once more in a new run (admins'
-  "Run again"). A recording ffmpeg refuses, or that storage says it doesn't
-  have, fails for good (`ROOM_RECORDING_UNREADABLE`, `ROOM_RECORDING_GONE`),
-  and the session page refuses another run.
+  "Run again"). A recording ffmpeg refuses fails for good
+  (`ROOM_RECORDING_UNREADABLE`), and the session page refuses another run. One
+  that storage says it doesn't have fails at once too (`ROOM_RECORDING_GONE`),
+  but another run looks for it again.
   Saving compares names (`speaker-naming.ts`): only a name that really
   changed starts a rewrite, in the same transaction, and only when the
   transcript or recap shown lacks it. Saving the same names again never does,
@@ -173,7 +176,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   track still waiting or exhausted: its whole recording is still stored, so
   "Run again" (`startFailedTranscriptionRetry`) cuts it in the new run and
   keeps what the other tracks' clips have. A track storage no longer has is a
-  gap (`TRACK_RECORDING_GONE`) that the pages name the player of. Startup
+  gap (`TRACK_RECORDING_GONE`) that the pages name the player of. It counts as uncut
+  too, so a new run asks for it again; a finished session that gets nothing that way
+  keeps its results (`tracksStillGone`). Startup
   reconciliation and `restartStuckRun` queue a waiting track's split again
   rather than writing it off.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.

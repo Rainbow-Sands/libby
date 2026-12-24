@@ -1,6 +1,5 @@
 import type {
   AiSettingsWait,
-  ClipFailures,
   FailedWorldUpdate,
   HandledWorldUpdate,
   SessionProblem,
@@ -10,7 +9,7 @@ import type {
   UnusedClipsProblem,
 } from "@rainbot/db";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
-import { goneTracksNote, willMissTracksNote } from "$lib/transcript-gaps";
+import { goneTracksNote } from "$lib/transcript-gaps";
 import {
   sessionTitle,
   sessionWaitNotice,
@@ -19,6 +18,7 @@ import {
   type SessionName,
 } from "$lib/sessions";
 import {
+  alsoFindTracks,
   audioNotFoundFix,
   clipFailureFix,
   describeSessionFailure,
@@ -303,7 +303,7 @@ function problemRetry(
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Finish without lost clips",
-      confirm: finishConfirm(problem.clipFailures, session),
+      confirm: `Some clips of ${session} were never saved. Write its recap and title without them?`,
     };
   }
   if (problem.hasTranscript) {
@@ -336,24 +336,16 @@ function problemRetry(
   };
 }
 
-function finishConfirm({ lostClips, goneTracks }: ClipFailures, session: string): string {
-  return [
-    lostClips > 0 && `Some clips of ${session} were never saved.`,
-    willMissTracksNote(goneTracks),
-    "Write its recap and title without them?",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
 // A failed session's fix, or for gaps Libby couldn't transcribe, what to check
 // before running the failed clips again. Lost audio and stuck runs have none.
 function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
   if (failure) return failure.fix;
-  if (problem.kind !== "partial" || problem.failedClips === 0) return null;
+  if (problem.kind !== "partial") return null;
+  const { goneTracks } = problem.clipFailures;
+  if (problem.failedClips === 0) return goneTracks.length > 0 ? audioNotFoundFix(null) : null;
   return problem.notFoundClips === problem.failedClips
     ? audioNotFoundFix(problem.audioBucket)
-    : clipFailureFix(problem.clipFailures);
+    : alsoFindTracks(clipFailureFix(problem.clipFailures), goneTracks);
 }
 
 // The newest run of a session listed for its names can be a later

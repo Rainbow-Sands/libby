@@ -707,6 +707,8 @@ export {
   failTrackSplit,
   getTrackSplitTarget,
   countUnsplitTracks,
+  listUnsplitTracks,
+  type UnsplitTrack,
   type CreateTrackUploadInput,
   waitTrackSplit,
   type TrackClip,

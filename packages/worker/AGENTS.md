@@ -67,7 +67,9 @@ conventions.
   `requestTranscriptRegeneration` first asks storage for the session's audio
   and starts nothing (`"audio-missing"`) while any is missing, unless the
   published transcript's own file is damaged or gone: then it is put together
-  from the clips' text. When storage can't say, it goes ahead.
+  from the clips' text, or refused as `"transcript-lost"` when some of that is
+  lost too. When storage can't say, it goes ahead. A player's track that storage
+  didn't have is looked for first, and cut if it is back.
 - `tasks.ts` — whisper and inference calls.
 - `notify.ts` / `notification-messages.ts` — the Discord message posted to the
   /start channel when a run ends: the recap link when it is `done`, or a

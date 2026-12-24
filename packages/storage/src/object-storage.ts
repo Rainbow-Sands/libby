@@ -261,10 +261,14 @@ export class ObjectStorage {
   // Whether a download failed because storage has no such object. A bucket that
   // is missing or refuses, or storage that is down, says nothing about it. Some
   // servers (SeaweedFS) call the object missing when the bucket is, so that is
-  // asked too.
-  async isMissing(downloadError: unknown): Promise<boolean> {
+  // asked too: `bucket` is the one the download was from.
+  async isMissing(
+    downloadError: unknown,
+    bucket = this.#bucket,
+    abortSignal?: AbortSignal,
+  ): Promise<boolean> {
     if (!(downloadError instanceof Error) || downloadError.name !== "NoSuchKey") return false;
-    return this.#client.send(new HeadBucketCommand({ Bucket: this.#bucket })).then(
+    return this.#client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal }).then(
       () => true,
       () => false,
     );
@@ -351,12 +355,14 @@ export class ObjectStorage {
   }
 
   // An object's body, which fails once no byte has come for the idle limit.
-  async #download(objectKey: string, bucket: string): Promise<Readable> {
+  async #download(objectKey: string, bucket: string, abortSignal?: AbortSignal): Promise<Readable> {
     const response = await this.#client.send(
       new GetObjectCommand({ Bucket: bucket, Key: objectKey }),
+      { abortSignal },
     );
     if (!response.Body) throw new Error(`Object has no body: ${objectKey}`);
     const body = response.Body as Readable;
+    if (abortSignal) addAbortSignal(abortSignal, body);
     const stalled = () =>
       body.destroy(
         Object.assign(new Error(`Download of ${objectKey} stalled for ${this.#idleMs}ms`), {
@@ -457,7 +463,12 @@ export class ObjectStorage {
     return refused;
   }
 
-  async downloadText(objectKey: string, bucket = this.#bucket): Promise<string> {
-    return (await buffer(await this.#download(objectKey, bucket))).toString("utf-8");
+  async downloadText(
+    objectKey: string,
+    bucket = this.#bucket,
+    abortSignal?: AbortSignal,
+  ): Promise<string> {
+    const body = await this.#download(objectKey, bucket, abortSignal);
+    return (await buffer(body)).toString("utf-8");
   }
 }

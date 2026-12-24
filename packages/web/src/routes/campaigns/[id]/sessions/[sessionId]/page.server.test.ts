@@ -39,7 +39,8 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: () => [] }));
 
 const { actions, load } = await import("./+page.server.ts");
-const { AUDIO_MISSING_REFUSAL, roomRecordingRefusal } = await import("$lib/server/session-failure");
+const { AUDIO_MISSING_REFUSAL, roomRecordingRefusal, transcriptLostRefusal } =
+  await import("$lib/server/session-failure");
 
 const CAMPAIGN = "campaign-1";
 const SESSION = "session-1";
@@ -158,6 +159,20 @@ it("keeps the transcript while some of the audio is missing", async () => {
     expect.objectContaining({ status: 409, data: { message: AUDIO_MISSING_REFUSAL } }),
   );
   expect(worker.requestTranscriptRegeneration).toHaveBeenCalledWith(SESSION, { key: "transcript" });
+});
+
+it("keeps the recap when a lost transcript can't be put together again", async () => {
+  worker.requestTranscriptRegeneration.mockResolvedValueOnce("transcript-lost");
+  const message =
+    "This session's transcript file is damaged or missing. For some clips Libby has neither the audio nor the text any more, so she can't put it together again.";
+  expect(await (actions.regenerateTranscript as (event: never) => unknown)(event(ADMIN))).toEqual(
+    expect.objectContaining({
+      status: 409,
+      data: { message: expect.stringContaining(message) },
+    }),
+  );
+  expect(transcriptLostRefusal(true)).toBe(`${message} The recap stays as it is.`);
+  expect(transcriptLostRefusal(false)).toBe(message);
 });
 
 describe("running a recording of the table again", () => {

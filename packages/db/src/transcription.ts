@@ -41,7 +41,7 @@ import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
-import { goneTrackSql, playerHasMoreSql, unsplitTrackSql } from "./unsplit-tracks.ts";
+import { TRACK_RECORDING_GONE, goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
 import { rejoinWorldAfter } from "./world-requeue.ts";
 import { transcriptHasLinesSql } from "./silent-transcript.ts";
 
@@ -331,23 +331,24 @@ export function clipAudioNotFoundSql(): SQL<boolean> {
 }
 
 export function audioBucketSql(): SQL<string | null> {
-  return sql<string | null>`substring(${sessionSegments.error} from 'in the bucket "(.*)"$')`;
+  return sql<string | null>`substring(${sessionSegments.error} from 'in the bucket "([^"]*)"')`;
 }
 
 // Why a run got nothing out of its clips: their audio wasn't there, for every
 // one it couldn't transcribe, or anything else. The web app's
 // session-failure.ts knows both.
 function noClipMessage(errors: (string | null)[]): string {
-  const [first] = errors;
+  const [first] = errors.map((error) => error?.replace(NO_LINE_TO_KEEP, ""));
   if (!first || !errors.every((error) => error?.startsWith(CLIP_AUDIO_NOT_FOUND))) {
     return NO_CLIP_MESSAGE;
   }
   return first.replace(CLIP_AUDIO_NOT_FOUND, "Libby couldn't find this session's audio");
 }
 
-// The error of a clip without text in a run that puts together a transcript
-// whose stored file is damaged or gone: it has no line of the clip to give back.
-const NO_LINE_TO_KEEP = "This clip had no text when its damaged transcript was put together again";
+// Ends the error of a clip without text in a run that puts together a transcript
+// whose stored file is damaged or gone: it has no line of the clip to give back,
+// so the file isn't read for it. What the error said before stays true.
+const NO_LINE_TO_KEEP = " (it had no line in the damaged transcript)";
 
 // The error of a clip that kept its text although its last transcription
 // heard no speech.
@@ -378,7 +379,7 @@ export async function takeOverClips(
       transcriptionStatus: sql`case when ${completed} or ${heard} then 'completed' else 'failed' end`,
       transcriptionJobId: null,
       error: sql`case when ${completed} then ${errorTakenOver(sessionId)}
-        else coalesce(nullif(${sessionSegments.error}, ${NO_LINE_TO_KEEP}), ${NEVER_TRANSCRIBED_MESSAGE}) end`,
+        else coalesce(replace(${sessionSegments.error}, ${NO_LINE_TO_KEEP}, ''), ${NEVER_TRANSCRIBED_MESSAGE}) end`,
       updatedAt: new Date(),
     })
     .where(and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.audioStatus, "ready")));
@@ -463,7 +464,7 @@ export async function advanceTranscriptionBarrier(
   if (
     barrier === "ready" &&
     (await hasFinished(tx, run.sessionId)) &&
-    (await gotNothingNew(tx, run.sessionId, clips))
+    ((await gotNothingNew(tx, run.sessionId, clips)) || (await tracksStillGone(tx, runId, clips)))
   ) {
     barrier = "failed";
   }
@@ -553,6 +554,22 @@ async function gotNothingNew(
     .from(sessions)
     .where(eq(sessions.id, sessionId));
   return session?.hasLines ?? false;
+}
+
+// The same for a run that was started only to cut players' tracks again, when
+// storage still has none of them.
+async function tracksStillGone(
+  tx: DatabaseTransaction,
+  runId: string,
+  clips: TerminalClip[],
+): Promise<boolean> {
+  if (clips.some((clip) => clip.ownJob)) return false;
+  const [gone] = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .where(and(eq(sessionSegments.transcriptionRunId, runId), goneTrackSql()))
+    .limit(1);
+  return gone !== undefined;
 }
 
 // Whether a run of the session ever finished, so failRun leaves it done.
@@ -672,7 +689,7 @@ function withoutTranscription(): SQL | undefined {
   return or(
     and(
       eq(sessionSegments.transcriptionStatus, "failed"),
-      sql`${sessionSegments.error} is distinct from ${NO_LINE_TO_KEEP}`,
+      sql`right(${sessionSegments.error}, ${NO_LINE_TO_KEEP.length}) is distinct from ${NO_LINE_TO_KEEP}`,
     ),
     undecidedWithoutText(),
   );
@@ -856,7 +873,7 @@ export interface SessionGapSummary extends TranscriptGapSummary {
 export interface GoneTrack {
   // The player's, null when it isn't known.
   username: string | null;
-  // Libby has something else of the player in this session.
+  // Something else of the player can still be in the transcript.
   hasMore: boolean;
 }
 
@@ -891,6 +908,21 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       .filter(({ gone }) => gone)
       .map(({ username, hasMore }) => ({ username, hasMore })),
   };
+}
+
+// Whether anything else of the player of the track in scope can still be in the
+// transcript: the upload form takes several recordings of one player. A clip or
+// track counts when it has text, or when its audio isn't known to be missing. A
+// track that was cut doesn't: its clips say what became of it.
+function playerHasMoreSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  return sql<boolean>`exists (
+    select 1 from ${seg} "other"
+    where "other"."session_id" = ${seg.sessionId} and "other"."user_id" = ${seg.userId}
+      and "other"."audio_status" is distinct from 'discarded'
+      and ("other"."transcript" is not null
+        or not (coalesce("other"."error" = ${TRACK_RECORDING_GONE}, false)
+          or coalesce(starts_with("other"."error", ${CLIP_AUDIO_NOT_FOUND}), false))))`;
 }
 
 export interface ClipFailures {
@@ -1153,11 +1185,23 @@ export async function startTranscriptRegeneration(
   });
 }
 
+export type TranscriptRebuild =
+  // The run that does it.
+  | { kind: "started"; runId: string }
+  // Some clips' text was only in the lost file, and their audio is gone too.
+  // Nothing starts, since the recap knows more than any new one would.
+  | { kind: "text-lost" }
+  // Every clip whose text is lost still has its audio, or none has any text.
+  | { kind: "needs-transcribing" };
+
 // Puts a finished session's transcript together again from the text its clips
 // have, transcribing nothing: for one whose stored file is damaged or gone while
-// some of the audio is too. Clips without text are gaps, which a retry of failed
-// clips can fill. Null when no clip has text.
-export async function startTranscriptRebuild(sessionId: string): Promise<string | null> {
+// some of the audio is too (`missingKeys`). Clips that were gaps in it stay gaps,
+// which a retry of failed clips can fill.
+export async function startTranscriptRebuild(
+  sessionId: string,
+  missingKeys: string[],
+): Promise<TranscriptRebuild> {
   await startJobQueue();
   const runId = randomUUID();
   return db.transaction(async (tx) => {
@@ -1177,7 +1221,37 @@ export async function startTranscriptRebuild(sessionId: string): Promise<string 
       .from(sessionSegments)
       .where(and(ready, isNotNull(sessionSegments.transcript)))
       .limit(1);
-    if (!withText) return null;
+    const lost = await tx
+      .select({ audioObjectKey: sessionSegments.audioObjectKey })
+      .from(sessionSegments)
+      .leftJoin(
+        sessionArtifacts,
+        and(
+          eq(sessionArtifacts.sessionId, sessionSegments.sessionId),
+          eq(sessionArtifacts.kind, "transcript"),
+          eq(sessionArtifacts.isCurrent, true),
+        ),
+      )
+      .where(
+        and(
+          ready,
+          isNull(sessionSegments.transcript),
+          or(
+            sql`${sessionSegments.transcriptionStatus} is distinct from 'completed'`,
+            undecidedWithoutText(),
+            // Finished, but its text was cleared by older code: a silent clip
+            // has the time it was heard.
+            isNull(sessionSegments.transcribedAt),
+          ),
+          // Null, not false, for a clip without a time.
+          sql`${publishedGapSql()} is not true`,
+        ),
+      );
+    const missing = new Set(missingKeys);
+    if (lost.some(({ audioObjectKey }) => missing.has(audioObjectKey))) {
+      return { kind: "text-lost" as const };
+    }
+    if (lost.length > 0 || !withText) return { kind: "needs-transcribing" as const };
 
     await tx.insert(processingRuns).values({
       id: runId,
@@ -1189,7 +1263,11 @@ export async function startTranscriptRebuild(sessionId: string): Promise<string 
     await takeOverClips(tx, sessionId, runId);
     await tx
       .update(sessionSegments)
-      .set({ transcriptionStatus: "failed", error: NO_LINE_TO_KEEP, updatedAt: new Date() })
+      .set({
+        transcriptionStatus: "failed",
+        error: sql`coalesce(${sessionSegments.error}, ${NEVER_TRANSCRIBED_MESSAGE}) || ${NO_LINE_TO_KEEP}`,
+        updatedAt: new Date(),
+      })
       .where(and(ready, withoutTranscription()));
     await tx
       .update(sessions)
@@ -1202,7 +1280,7 @@ export async function startTranscriptRebuild(sessionId: string): Promise<string 
     ) {
       throw new Error(`Session ${sessionId} still has clips waiting to be saved`);
     }
-    return runId;
+    return { kind: "started" as const, runId };
   });
 }
 

@@ -44,10 +44,10 @@ import { requireCampaignManager } from "$lib/server/campaign-access";
 import {
   describeSessionFailure,
   AUDIO_MISSING_REFUSAL,
+  transcriptLostRefusal,
   roomRecordingRefusal,
   type SessionFailureContext,
 } from "$lib/server/session-failure";
-import { willMissTracksNote } from "$lib/transcript-gaps";
 import { toWorldLinkPages } from "$lib/server/world";
 import {
   failedWorldNote,
@@ -327,14 +327,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     continueFromClips,
     keptTexts,
     // What is lost for good, for the question before finishing without it.
-    lostNote: clipFailures
-      ? [
-          clipFailures.lostClips > 0 && "Some clips' audio was never saved.",
-          willMissTracksNote(clipFailures.goneTracks),
-        ]
-          .filter(Boolean)
-          .join(" ")
-      : "",
+    lostNote: clipFailures?.lostClips ? "Some clips' audio was never saved." : "",
     unsplitTracks: unsplitTracks > 0,
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate
@@ -436,6 +429,9 @@ export const actions: Actions = {
     try {
       const started = await requestTranscriptRegeneration(session.id, session.transcriptArtifact);
       if (started === "audio-missing") return fail(409, { message: AUDIO_MISSING_REFUSAL });
+      if (started === "transcript-lost") {
+        return fail(409, { message: transcriptLostRefusal(keptOf(session).hasRecap) });
+      }
     } catch (err) {
       if (err instanceof Error && err.message.includes("already being processed")) {
         return fail(409, { message: "Regeneration is already running for this session." });

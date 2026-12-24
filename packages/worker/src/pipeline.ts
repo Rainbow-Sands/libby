@@ -3,13 +3,13 @@ import { unlink } from "node:fs/promises";
 import path from "node:path";
 import {
   beginClosingSession,
-  countUnsplitTracks,
   createRecordingSession,
   finishClosingSession,
   getAudioSegmentRefs,
   getRecordingStoppedAt,
   LOST_CLIP_MESSAGE,
   listOrphanedAudioObject,
+  listUnsplitTracks,
   markSegmentAudioFailed,
   markSegmentDiscarded,
   markSegmentReady,
@@ -289,59 +289,72 @@ export async function requestInferenceRegeneration(sessionId: string): Promise<s
   return startInferenceRegeneration(sessionId);
 }
 
-// How long the storage may take to say which audio it has, while an admin waits.
+// How long the storage may take to answer, while an admin waits.
 const AUDIO_CHECK_MS = 10_000;
 
 // Asked each time, never remembered: deleted files may be restored, and a wrong
 // bucket corrected. Storage that can't say is no reason to refuse anything.
-async function someAudioMissing(sessionId: string, objectKeys: string[]): Promise<boolean> {
+async function missingAudio(sessionId: string, objectKeys: string[]): Promise<string[]> {
   try {
     const prefix = audioObjectPrefix(sessionId);
-    const missing = await getAudioStorage().findMissing(prefix, objectKeys, AUDIO_CHECK_MS);
-    return missing.length > 0;
+    return await getAudioStorage().findMissing(prefix, objectKeys, AUDIO_CHECK_MS);
   } catch (error) {
     console.warn(`Could not check whether session ${sessionId} still has its audio:`, error);
-    return false;
+    return [];
   }
 }
 
-// Whether a transcript's stored file is known to be damaged or gone.
+// Whether a transcript's stored file is known to be damaged or gone. It may be
+// in another bucket than new ones are saved in, so that is the one asked about.
 async function isTranscriptLost(transcript: SessionArtifactRef): Promise<boolean> {
+  const storage = getArtifactStorage();
+  const signal = AbortSignal.timeout(AUDIO_CHECK_MS);
   try {
-    await loadTranscriptArtifact(transcript);
+    await loadTranscriptArtifact(transcript, {
+      downloadText: (objectKey, bucket) => storage.downloadText(objectKey, bucket, signal),
+    });
     return false;
   } catch (error) {
     if (error instanceof ArtifactIntegrityError) return true;
-    return getArtifactStorage().isMissing(error);
+    return storage.isMissing(error, transcript.bucket, signal);
   }
+}
+
+// Whether to cut a session's uncut tracks. The clips alone would leave out a
+// player whose track was never cut. One that storage didn't have counts once it
+// is back; until then a finished session is transcribed again without it.
+async function hasTracksToCut(sessionId: string, finished: boolean): Promise<boolean> {
+  const tracks = await listUnsplitTracks(sessionId);
+  if (tracks.length === 0) return false;
+  if (!finished || tracks.some(({ gone }) => !gone)) return true;
+  const keys = tracks.map((track) => track.audioObjectKey);
+  return (await missingAudio(sessionId, keys)).length < keys.length;
 }
 
 // `transcript` is the one people read now. While some of the audio is missing,
 // it isn't replaced by one that is part old and part new: "audio-missing", and
 // nothing starts. If its own file is lost, it is put together again from the
-// text the clips have.
+// text the clips have, unless some of that is lost too: "transcript-lost".
 export async function requestTranscriptRegeneration(
   sessionId: string,
   transcript: SessionArtifactRef | null = null,
-): Promise<"started" | "audio-missing"> {
-  // The clips alone would leave out a player whose track was never cut.
-  if (await countUnsplitTracks(sessionId)) {
+): Promise<"started" | "audio-missing" | "transcript-lost"> {
+  if (await hasTracksToCut(sessionId, transcript !== null)) {
     await startFailedTranscriptionRetry(sessionId);
     return "started";
   }
   const refs = await getAudioSegmentRefs(sessionId);
   // A recording of the whole table has no clips until its voices are found.
   if (refs.length === 0 && (await startSpeakerDetectionAgain(sessionId))) return "started";
-  if (
-    transcript &&
-    refs.length > 0 &&
-    (await someAudioMissing(
-      sessionId,
-      refs.map((ref) => ref.audioObjectKey),
-    ))
-  ) {
-    if (!(await isTranscriptLost(transcript))) return "audio-missing";
-    if (await startTranscriptRebuild(sessionId)) return "started";
+  if (transcript && refs.length > 0) {
+    const keys = refs.map((ref) => ref.audioObjectKey);
+    const missing = await missingAudio(sessionId, keys);
+    if (missing.length > 0) {
+      if (!(await isTranscriptLost(transcript))) return "audio-missing";
+      const rebuild = await startTranscriptRebuild(sessionId, missing);
+      if (rebuild.kind === "started") return "started";
+      if (rebuild.kind === "text-lost") return "transcript-lost";
+    }
   }
   await startTranscriptRegeneration(sessionId, refs);
   return "started";

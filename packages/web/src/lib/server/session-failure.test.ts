@@ -287,18 +287,19 @@ describe("describeSessionFailure", () => {
   it("names whose recording is gone, whatever else failed", () => {
     const goneTracks = [{ username: "Pip", hasMore: false }];
     const gone = "Libby no longer has Pip's recording.";
-    // Nothing is left to run again, though something was saved once.
+    // Running it again asks storage for the recording once more.
     expect(nothingLeft(["Pip"])).toMatchObject({
       reason:
         "Libby couldn't transcribe any of this session's audio, and she no longer has Pip's recording.",
       next: "If you still have the file, upload it as a new session.",
-      recoverable: false,
+      fix: { text: notFoundFix("the audio bucket") },
+      recoverable: true,
     });
     expect(
       describeSessionFailure("No clip could be transcribed", { retryableClips: 2, goneTracks }),
     ).toMatchObject({
       reason: `Libby couldn't transcribe any of this session's audio. ${gone}`,
-      fix: CLIP_TRANSCRIPTION_FIX,
+      fix: { ...CLIP_TRANSCRIPTION_FIX, also: notFoundFix("the audio bucket") },
       recoverable: true,
     });
     expect(nothingLeft(["Morgan", "Pip"])).toMatchObject({
