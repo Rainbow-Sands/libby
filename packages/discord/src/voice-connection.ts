@@ -43,7 +43,25 @@ interface BotPresence {
   // The bot was put in voice under an older gateway session, which Discord may
   // drop by itself some time after a new one began. Not taken for a removal.
   onSessionExpired: (() => void) | null;
+  // Discord says that the bot left, which may be the answer to its own leave from
+  // the recording before. Decided within OWN_LEAVE_MS.
+  unsureLeft: boolean;
+  onUnsureLeft: (() => void) | null;
+  // It asked to join, and Discord hasn't put it in a channel since.
+  asked: boolean;
 }
+
+// When a recording of this process left voice, by server, though it had just asked
+// to join. A recording that takes over right away hears both answers, and the first
+// looks like the answer to its own request.
+const ownLeaves = new Map<string, number>();
+// How long Discord may take to say so, and then to answer the request to join
+// that followed.
+const OWN_LEAVE_MS = 5_000;
+
+/** For tests, which reuse a server within that time. */
+export const forgetOwnLeaves = () => ownLeaves.clear();
+
 // @discordjs/voice asks to join again the moment a connection closes, also when
 // the voice server refuses every one, which would use up what the shard may
 // send. It gets one try of its own in this long; after that it is told the
@@ -88,18 +106,42 @@ export function joinRecordingVoiceChannel(
     voiceSession: null,
     place: new OldVoicePlace(),
     onSessionExpired: null,
+    unsureLeft: false,
+    onUnsureLeft: null,
+    asked: false,
   };
   let libraryJoinedAt: number | null = null;
   const mayJoin = () => {
+    // It would bring back a bot that someone removed, and hide that.
+    if (presence.unsureLeft) return false;
     if (joiningHere) return true;
     const now = performance.now();
     if (libraryJoinedAt !== null && now - libraryJoinedAt < LIBRARY_REJOIN_EVERY_MS) return false;
     libraryJoinedAt = now;
     return true;
   };
+  let requests = 0;
+  // Whether it may be the leave that this process asked for. Counts once. After a
+  // second request to join, the answer to that one could hide a removal.
+  const isOwnLeave = () => {
+    const since = ownLeaves.get(options.guildId);
+    ownLeaves.delete(options.guildId);
+    return requests < 2 && since !== undefined && performance.now() - since < OWN_LEAVE_MS;
+  };
+  let unsureTimer: ReturnType<typeof setTimeout> | undefined;
+  const remove = () => {
+    presence.unsureLeft = false;
+    presence.removed = true;
+    presence.onRemoved?.();
+  };
   const onVoiceState = (state: { channel_id: string | null; session_id: string }) => {
     if (state.channel_id) {
       presence.joined = true;
+      presence.asked = false;
+      if (presence.unsureLeft) {
+        clearTimeout(unsureTimer);
+        presence.unsureLeft = false;
+      }
       // Muting or moving the bot leaves the place the old one.
       if (presence.voiceSession === state.session_id) return;
       presence.voiceSession = state.session_id;
@@ -109,7 +151,8 @@ export function joinRecordingVoiceChannel(
     }
     // Being put in a channel after this is a new place, whatever its id.
     presence.voiceSession = null;
-    if (!presence.joined || presence.removed) return;
+    const mayBeOwn = isOwnLeave();
+    if (!presence.joined || presence.removed || presence.unsureLeft) return;
     const expired = !presence.isCurrent() && presence.place.mayBeDropped();
     console.log(
       `[session] out of voice, taken for ${expired ? "an old gateway session" : "a removal"} — ` +
@@ -120,8 +163,14 @@ export function joinRecordingVoiceChannel(
       presence.onSessionExpired?.();
       return;
     }
-    presence.removed = true;
-    presence.onRemoved?.();
+    if (mayBeOwn) {
+      // Then the answer to its request to join follows. A removal gets none.
+      presence.unsureLeft = true;
+      presence.onUnsureLeft?.();
+      unsureTimer = setTimeout(remove, OWN_LEAVE_MS);
+      return;
+    }
+    remove();
   };
   const adapterCreator: DiscordGatewayAdapterCreator = (methods) => {
     const adapter = options.adapterCreator({
@@ -132,9 +181,22 @@ export function joinRecordingVoiceChannel(
       },
     });
     return {
-      sendPayload: (payload) =>
-        (payload.d.channel_id === null || mayJoin()) && adapter.sendPayload(payload),
-      destroy: () => adapter.destroy(),
+      sendPayload: (payload) => {
+        if (payload.d.channel_id === null) {
+          if (presence.asked) ownLeaves.set(options.guildId, performance.now());
+          return adapter.sendPayload(payload);
+        }
+        const sent = mayJoin() && adapter.sendPayload(payload);
+        if (sent) {
+          presence.asked = true;
+          requests++;
+        }
+        return sent;
+      },
+      destroy: () => {
+        clearTimeout(unsureTimer);
+        adapter.destroy();
+      },
     };
   };
   const connection = joinHere(() => joinVoiceChannel({ ...options, adapterCreator }));
@@ -511,7 +573,7 @@ export function superviseVoiceConnection(
     if (outageIsLong()) unconfirm();
   };
   const mayRecord = () => {
-    if (stopped) return false;
+    if (stopped || presence?.unsureLeft) return false;
     if (!unconfirmed && !awaiting) return true;
     // Away, or it can't be told who is there.
     if (!isReady() || (unconfirmed && !gatewayUp())) return false;
@@ -561,7 +623,8 @@ export function superviseVoiceConnection(
     void sayBack();
   };
 
-  const isRecording = () => !stopped && outageSince === null && !unconfirmed && !awaiting;
+  const isRecording = () =>
+    !stopped && outageSince === null && !unconfirmed && !awaiting && !presence?.unsureLeft;
   // Posts the return message that is owed. If the bot is away again before
   // Discord takes it, it is posted on the next return.
   const sayBack = async () => {
@@ -858,6 +921,11 @@ export function superviseVoiceConnection(
   const onDestroyed = () => giveUp(CLOSED_REASON);
   const presence = presences.get(connection);
   const onRemoved = () => giveUp(REMOVED_REASON);
+  // Nobody is recorded until it is known whether someone removed the bot. The
+  // voice state that says so has everyone looked at again.
+  const onUnsureLeft = () => {
+    if (!stopped) onUnconfirmed();
+  };
   const notReadyStatuses = [
     VoiceConnectionStatus.Disconnected,
     VoiceConnectionStatus.Signalling,
@@ -873,6 +941,7 @@ export function superviseVoiceConnection(
     if (presence?.onRemoved === onRemoved) {
       presence.onRemoved = null;
       presence.onSessionExpired = null;
+      presence.onUnsureLeft = null;
     }
     if (supervisors.get(connection) === stop) supervisors.delete(connection);
   }
@@ -881,6 +950,7 @@ export function superviseVoiceConnection(
   if (presence) {
     presence.onRemoved = onRemoved;
     presence.onSessionExpired = dropOut;
+    presence.onUnsureLeft = onUnsureLeft;
   }
   for (const status of notReadyStatuses) connection.on(status, onNotReady);
   connection.on(VoiceConnectionStatus.Ready, onReady);

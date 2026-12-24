@@ -45,6 +45,7 @@ import {
 import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
 import { ClipRestarts } from "./clip-restarts.ts";
 import { endStarts } from "./start-attempt.ts";
+import { momentAgo, msSince, type Moment } from "./time-passed.ts";
 import { createStreamErrorLog } from "./stream-error-log.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder, type ClipEncoder } from "./clip-encoder.ts";
@@ -113,6 +114,8 @@ const HEARD_FOR_MS = 60_000;
 const CARRY_ON_MS = 60_000;
 const UNSEEN_FOR_MS = 5_000;
 const LOOK_MS = 250;
+// How long her voice connection may take to change with the channel.
+const CHANGE_VOICE_MS = 60_000;
 // How long Discord may take to move her to another channel.
 const MOVE_MS = 10_000;
 // Someone who never stops for that long gets a new clip at their first short
@@ -959,7 +962,6 @@ export function attachRecordingSession(
     endAndTell(
       `Everyone from the session had left and another recording is starting, so Libby stopped recording ${campaign()}.`,
     );
-    await leftVoice;
     return true;
   };
   // Stopped (and its grace timer cleared) by stopListening, whichever way the
@@ -1007,6 +1009,7 @@ export function attachRecordingSession(
     // heartbeat saves it. Not one itself: she may not be back in voice yet.
     onMoved: (movedTo) => {
       wantedChannel = null;
+      moved = { networking: networking(), at: momentAgo() };
       // They were heard in the channel she left.
       if (heardBack) beginWait();
       // Those who stay behind aren't with her any more.
@@ -1058,15 +1061,28 @@ export function attachRecordingSession(
   // the cache is recorded, since we can't tell.
   const isBot = (userId: string) => voiceChannel.guild.members.cache.get(userId)?.user.bot === true;
 
-  // Whether Discord shows them in another voice channel than Libby. When she is
-  // moved, it says so before her voice connection changes, which still carries
-  // what is said in the channel she left. While the gateway is down nobody's coming is
-  // heard, so what it last said doesn't count.
+  // When Libby is moved, Discord says so before her voice connection changes,
+  // which until then still carries what is said in the channel she left.
+  let moved: { networking: unknown; at: Moment } | null = null;
+  // Not its status: a connection that mends itself is still to the old channel.
+  const networking = (): unknown => Reflect.get(connection.state, "networking");
+  const hearsOldChannel = (): boolean => {
+    if (!moved) return false;
+    // Should it never change, Discord's word on who is where is enough later.
+    const waited = msSince(moved.at) >= CHANGE_VOICE_MS;
+    if (networking() !== moved.networking || (waited && isGatewayUp(ownGuild()))) moved = null;
+    return moved !== null;
+  };
+  const ownGuild = () => client.guilds.cache.get(guildId);
+  // Whether this person, who is heard, is in another voice channel than Libby.
   const isElsewhere = (userId: string): boolean => {
-    const guild = client.guilds.cache.get(guildId);
-    if (!guild || !isGatewayUp(guild)) return false;
-    const at = guild.voiceStates.cache.get(userId)?.channelId ?? null;
-    return at !== null && at !== channelWatch.channelId;
+    const guild = ownGuild();
+    const at = guild?.voiceStates.cache.get(userId)?.channelId ?? null;
+    if (at === channelWatch.channelId) return false;
+    if (hearsOldChannel()) return true;
+    // While the gateway is down nobody's coming is heard, so what Discord last
+    // said doesn't count.
+    return at !== null && isGatewayUp(guild);
   };
 
   // The receiver emits "start" while handling the user's first packet, before

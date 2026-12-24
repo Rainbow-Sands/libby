@@ -2,6 +2,7 @@
 // with it: the real discord.js client, recorder, clip files, recovery and pass
 // of unsaved-clips.ts, around a local gateway and a small database. The voice
 // server is not real: a test says when the voice connection is up.
+import { EventEmitter } from "node:events";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -106,7 +107,7 @@ const { busyClips } = await import("./clip-files.ts");
 const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
-const { restartedMessage } = await import("./voice-connection.ts");
+const { forgetOwnLeaves, restartedMessage } = await import("./voice-connection.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const {
@@ -185,6 +186,7 @@ const spoken = (status: string) =>
   [...database.rows.values()].filter((row) => row.audioStatus === status).map((row) => row.userId);
 
 beforeEach(async () => {
+  forgetOwnLeaves();
   for (const method of ["log", "warn", "error"] as const) {
     vi.spyOn(console, method).mockImplementation(() => {});
   }
@@ -1117,6 +1119,49 @@ describe("Libby changing voice channels", () => {
     expect(heard()).toEqual([ALICE, CAROL, ALICE]);
   });
 
+  // The connection to another voice server.
+  function changeVoice() {
+    const current = connection()!;
+    const networking = Object.assign(new EventEmitter(), { state: {}, destroy: () => {} });
+    current.state = { ...current.state, networking } as never;
+  }
+  async function loseGateway() {
+    gateway.down = true;
+    gateway.drop();
+    await until(() => !isGatewayUp(client.guilds.cache.get(GUILD)));
+  }
+
+  it("hears only the old one until her voice connection changes, though the gateway drops", async () => {
+    await goTo(CAROL, VOICE);
+    await goTo(ALICE, OTHER_VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    await loseGateway();
+    await say(CAROL);
+    // Nor someone who came there unseen.
+    await say(MALLORY);
+    expect(heard()).toEqual([]);
+    changeVoice();
+    await say(ALICE);
+    // Followed her, which Discord couldn't say.
+    await say(CAROL);
+    await stored(2);
+    expect(heard()).toEqual([ALICE, CAROL]);
+    gateway.down = false;
+  });
+
+  it("leaves nobody out for good when her voice connection never changes", async () => {
+    await goTo(ALICE, OTHER_VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    // Whom Discord shows with her, at once.
+    await say(ALICE);
+    await say(CAROL);
+    expect(heard()).toEqual([ALICE]);
+    followTimers(60_000);
+    await say(CAROL);
+    await stored(2);
+    expect(heard()).toEqual([ALICE, CAROL]);
+  });
+
   it("goes by who is heard while the gateway is down", async () => {
     await goTo(CAROL, OTHER_VOICE);
     gateway.down = true;
@@ -1626,6 +1671,95 @@ describe("a voice channel that the session's people have left", () => {
         await until(() => database.status === "transcribing");
         expect([...database.others.values()]).not.toContain("recording");
         expect(getActiveSession(GUILD)).toBeNull();
+      });
+    });
+
+    // She had just asked to join when the new recording took over. Discord then
+    // answers that, her leave, and the request to join for the new one.
+    describe("before Discord answered her last request to join", () => {
+      const answer = async (channelId: string | null) => {
+        const told = new Promise((resolve) => client.once("voiceStateUpdate", resolve));
+        gateway.move(BOT, channelId, gateway.sessionId);
+        await told;
+      };
+      async function takeOver(asks = true) {
+        await come(MALLORY);
+        await posted(2);
+        gateway.answerJoins = false;
+        gateway.joins.length = 0;
+        if (asks) connection()!.rejoin();
+        await finish(run(startCommand(MALLORY, OTHER_CAMPAIGN)));
+        const asked = [...(asks ? [VOICE] : []), null, VOICE];
+        await until(() => gateway.joins.length === asked.length);
+        expect(gateway.joins).toEqual(asked);
+        setVoice(VoiceConnectionStatus.Ready);
+      }
+      const removed = () => gateway.posts.some((post) => post.includes("was disconnected"));
+
+      it("goes on with the new recording, and still ends it when she is removed", async () => {
+        await takeOver();
+        await answer(VOICE);
+        await answer(null);
+        // Nothing until it is known that this was her own leave.
+        await say(MALLORY);
+        expect(heard()).toEqual([ALICE]);
+        await answer(VOICE);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(live().campaignId).toBe(OTHER_CAMPAIGN);
+        await say(MALLORY);
+        await stored(2);
+
+        await answer(null);
+        expect(getActiveSession(GUILD)).toBeNull();
+        await until(removed);
+      });
+
+      it("ends what is said meanwhile there, and takes it up again", async () => {
+        await takeOver();
+        await answer(VOICE);
+        const first = talks(MALLORY);
+        connection()!.receiver.speaking.emit("start", MALLORY);
+        first.push(Buffer.alloc(4096, "speech"));
+        await settle();
+        await answer(null);
+        await stored(2);
+        expect(first.destroyed).toBe(true);
+        const next = talks(MALLORY);
+        await answer(VOICE);
+        next.push(Buffer.alloc(4096, "speech"));
+        await settle();
+        next.push(null);
+        await stored(3);
+        expect(heard()).toEqual([ALICE, MALLORY, MALLORY]);
+      });
+
+      it("ends it when no answer to the new request follows", async () => {
+        await takeOver();
+        await answer(VOICE);
+        await answer(null);
+        gateway.joins.length = 0;
+        connection()!.rejoin();
+        await until(() => getActiveSession(GUILD) === null, 500);
+        await until(removed);
+        // Not asked to come back meanwhile: that would hide a removal.
+        expect(gateway.joins).not.toContain(VOICE);
+      });
+
+      it("takes it for a removal when the new recording has asked twice", async () => {
+        await takeOver();
+        connection()!.rejoin();
+        await answer(VOICE);
+        await answer(null);
+        expect(getActiveSession(GUILD)).toBeNull();
+        await until(removed);
+      });
+
+      it("takes any leave for a removal when she hadn't asked", async () => {
+        await takeOver(false);
+        await answer(VOICE);
+        await answer(null);
+        expect(getActiveSession(GUILD)).toBeNull();
+        await until(removed);
       });
     });
 

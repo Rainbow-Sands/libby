@@ -9,6 +9,7 @@ import {
 } from "@discordjs/voice";
 import {
   DENIED_REASON,
+  forgetOwnLeaves,
   joinRecordingVoiceChannel,
   NOT_RESUMED_REASON,
   REMOVED_REASON,
@@ -141,6 +142,8 @@ function connect({
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+beforeEach(forgetOwnLeaves);
 
 afterEach(() => {
   // Destroying a still-supervised connection logs that it was lost.
