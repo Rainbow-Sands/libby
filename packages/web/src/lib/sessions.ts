@@ -610,7 +610,7 @@ function waitNotice(reason: SessionWaitReason, status: SessionStatus): string {
     case "transcription_no_model":
       return `Libby can't transcribe this session yet: no transcription model is set up. ${resume} one is.`;
     case "transcription_unsupported":
-      return `Libby can't transcribe this session yet: the transcription model Libby was given can't turn audio into text. ${resume} it has one that can.`;
+      return `Libby can't transcribe this session yet: the transcription model Libby was given can't turn audio into text. ${resume} she has one that can.`;
     case "transcription_refused":
       return `Libby can't transcribe this session yet: the transcription service won't accept Libby's key. ${resume} it does.`;
     case "recaps_no_model":
@@ -626,7 +626,7 @@ function waitNotice(reason: SessionWaitReason, status: SessionStatus): string {
     case "diarization_no_model":
       return `Libby can't tell the voices in this recording apart yet: no speaker detection model is set up. ${resume} one is.`;
     case "diarization_unsupported":
-      return `Libby can't tell the voices in this recording apart yet: the speaker detection model Libby was given doesn't say who is speaking. ${resume} it has one that does.`;
+      return `Libby can't tell the voices in this recording apart yet: the speaker detection model Libby was given doesn't say who is speaking. ${resume} she has one that does.`;
     case "diarization_refused":
       return `Libby can't tell the voices in this recording apart yet: the speaker detection service won't accept Libby's key. ${resume} it does.`;
     case "diarization_unreachable":
@@ -777,15 +777,15 @@ export function worldRetryBlockedMessage(
     }
     if (after === "available") {
       return session.regeneration.kind === "retranscription"
-        ? "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed."
+        ? "Libby will add this session to the world once the re-transcription finishes, if she hears any speech. If she hears none, the world update stays failed."
         : "Libby will add this session to the world once the regeneration finishes.";
     }
     return "Libby is regenerating this session. If the world update is still failed once that finishes, use Run again in the session menu.";
   }
   if (session.status === "failed") {
-    return "Libby couldn't finish this session, so it can't add it to the world.";
+    return "Libby couldn't finish this session, so she can't add it to the world.";
   }
-  return "Libby has to finish this session before it can add it to the world.";
+  return "Libby has to finish this session before she can add it to the world.";
 }
 
 // The World changes tab's note for a failed world update, for everyone in
@@ -799,7 +799,7 @@ export function failedWorldNote(
   kept: KeptResults,
 ): string {
   if (regeneration?.kind === "inference" && after === "available") {
-    return "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
+    return "Libby couldn't add this session to the world. Libby will try again once she finishes rewriting the recap.";
   }
   return worldUpdateFailedText(kept);
 }
@@ -837,7 +837,7 @@ function waitSummary(reason: SessionWaitReason, status: SessionStatus): string {
     case "transcription_unsupported":
       return "Libby is waiting on a transcription model that handles audio";
     case "transcription_refused":
-      return "Libby is waiting on the transcription service to accept its key";
+      return "Libby is waiting on the transcription service to accept her key";
     case "recaps_no_model":
       return status === "done"
         ? "Libby is waiting on a recaps model to add this to the world"
@@ -850,14 +850,14 @@ function waitSummary(reason: SessionWaitReason, status: SessionStatus): string {
       return "Libby is waiting on the transcription service to answer";
     case "recaps_unreachable":
       return status === "done"
-        ? "Libby is waiting on its AI service to answer before adding this to the world"
+        ? "Libby is waiting on her AI service to answer before adding this to the world"
         : "Libby is waiting on the service that writes recaps to answer";
     case "diarization_no_model":
       return "Libby is waiting on a speaker detection model";
     case "diarization_unsupported":
       return "Libby is waiting on a speaker detection model that says who is speaking";
     case "diarization_refused":
-      return "Libby is waiting on the speaker detection service to accept its key";
+      return "Libby is waiting on the speaker detection service to accept her key";
     case "diarization_unreachable":
       return "Libby is waiting on the speaker detection service to answer";
     // Busy (429) or slow: both wait under these reasons.

@@ -703,14 +703,14 @@ describe("worldRetryBlockedMessage", () => {
     ).toBe("Libby will add this session to the world once the regeneration finishes.");
   });
 
-  it("only promises a re-transcription's world update if it hears speech", () => {
+  it("only promises a re-transcription's world update if she hears speech", () => {
     expect(
       worldRetryBlockedMessage(
         { status: "done", regeneration: { kind: "retranscription" } },
         "available",
       ),
     ).toBe(
-      "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed.",
+      "Libby will add this session to the world once the re-transcription finishes, if she hears any speech. If she hears none, the world update stays failed.",
     );
   });
 
@@ -729,10 +729,10 @@ describe("worldRetryBlockedMessage", () => {
 
   it("doesn't promise a failed session will be finished", () => {
     expect(worldRetryBlockedMessage({ status: "failed", regeneration: null })).toBe(
-      "Libby couldn't finish this session, so it can't add it to the world.",
+      "Libby couldn't finish this session, so she can't add it to the world.",
     );
     expect(worldRetryBlockedMessage({ status: "summarizing", regeneration: null })).toBe(
-      "Libby has to finish this session before it can add it to the world.",
+      "Libby has to finish this session before she can add it to the world.",
     );
   });
 });
@@ -795,7 +795,7 @@ describe("failedWorldNote", () => {
 
   it("says Libby will try again after a recap rewrite while nothing later is in the world", () => {
     expect(failedWorldNote({ kind: "inference" }, "available", KEPT)).toBe(
-      "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.",
+      "Libby couldn't add this session to the world. Libby will try again once she finishes rewriting the recap.",
     );
   });
 
@@ -901,6 +901,23 @@ describe("a hold for the storage", () => {
     // The world update waits, or the recap's rewrite: the transcript is done.
     expect(transcriptNote(regeneration, true)).toBeNull();
     expect(transcriptNote({ ...regeneration, step: "summarizing" }, true)).toBeNull();
+  });
+});
+
+// Libby is "she": "it" in these texts is always the session or a service.
+describe("what Libby waits for", () => {
+  it("is hers", () => {
+    expect(sessionWaitNotice("transcription_unsupported", "transcribing")).toMatch(
+      /as soon as she has one that can\.$/,
+    );
+    expect(sessionWaitNotice("diarization_unsupported", "transcribing")).toMatch(
+      /as soon as she has one that does\.$/,
+    );
+    for (const reason of AI_WAIT_REASONS) {
+      for (const status of ["transcribing", "done"] as const) {
+        expect(sessionWaitSummary(reason, status)).not.toMatch(/\bits?\b/);
+      }
+    }
   });
 });
 

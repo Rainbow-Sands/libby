@@ -774,13 +774,15 @@ describe("describeSessionFailure", () => {
     }
   });
 
-  it("says Libby couldn't reach its AI service for older connection failures", () => {
+  it("says Libby couldn't reach her AI service for older connection failures", () => {
     for (const error of [
       "Processing exhausted its retry limit: fetch failed",
       "connect ECONNREFUSED 127.0.0.1:8080",
       "read ECONNRESET",
     ]) {
-      expect(describeSessionFailure(error).reason).toBe("Libby couldn't reach her AI service.");
+      const { reason, summary } = describeSessionFailure(error);
+      expect(reason).toBe("Libby couldn't reach her AI service.");
+      expect(summary).toBe("Libby couldn't reach her AI service");
     }
   });
 
