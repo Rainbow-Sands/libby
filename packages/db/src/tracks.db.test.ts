@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import {
@@ -405,6 +405,24 @@ describe("a track that ran into the time limit (Postgres)", () => {
     await boss.fetch(JOB_QUEUES.splitTrack);
     expect(await requeueTrackOverTime(pip, taken)).toBe(true);
     expect(await jobsOf(pip)).toEqual([{ id: taken.id, state: "active" }]);
+  });
+
+  it("gets no second job when the queue takes the job back at that moment", async () => {
+    const { pip, taken } = await running();
+    let requeued!: Promise<boolean>;
+    await db.transaction(async (tx) => {
+      // As pg-boss does with a job whose worker went silent, not yet committed.
+      await tx.execute(sql`update pgboss.job set state = 'retry' where id = ${taken.id}::uuid`);
+      requeued = requeueTrackOverTime(pip, taken);
+      await vi.waitFor(async () => {
+        const [row] = await db.execute<{ waiting: number }>(sql`
+          select count(*)::int as waiting from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`);
+        expect(row!.waiting).toBe(1);
+      });
+    });
+    await requeued;
+    expect(await jobsOf(pip)).toEqual([{ id: taken.id, state: "retry" }]);
   });
 
   it("holds its session until the new job is done", async () => {
