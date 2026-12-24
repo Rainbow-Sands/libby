@@ -105,7 +105,12 @@ beforeEach(() => {
   // Not a single-mic upload.
   db.getRoomProgress.mockResolvedValue(null);
   db.countFailedTranscriptions.mockResolvedValue(2);
-  db.getClipFailures.mockResolvedValue({ retryableClips: 2, lostClips: 0, goneTracks: [] });
+  db.getClipFailures.mockResolvedValue({
+    retryableClips: 2,
+    lostClips: 0,
+    goneTracks: [],
+    breakingTracks: [],
+  });
   db.canFinishWithGaps.mockResolvedValue(false);
   db.canContinueFromClips.mockResolvedValue(false);
   db.countKeptTexts.mockResolvedValue(0);
@@ -357,7 +362,12 @@ describe("the session page", () => {
     async (userId) => {
       db.getLatestRunError.mockResolvedValue("No clip could be transcribed");
       db.countFailedTranscriptions.mockResolvedValue(0);
-      db.getClipFailures.mockResolvedValue({ retryableClips: 0, lostClips: 4, goneTracks: [] });
+      db.getClipFailures.mockResolvedValue({
+        retryableClips: 0,
+        lostClips: 4,
+        goneTracks: [],
+        breakingTracks: [],
+      });
       expect((await loaded(userId)).failure).toMatchObject({
         reason: expect.stringMatching(/^None of this session's audio was saved/),
         recoverable: false,
@@ -377,7 +387,12 @@ describe("the session page", () => {
     });
     const reason =
       "Libby couldn't transcribe any of this session's audio. She couldn't prepare 1 of the uploaded recordings for transcribing.";
-    expect((await loaded(ADMIN)).failure).toMatchObject({ reason, recoverable: true });
+    const admin = await loaded(ADMIN);
+    expect(admin.failure).toMatchObject({ reason, recoverable: true });
+    // It never had a recap.
+    expect(admin.unsplitTracksConfirm).toMatch(
+      /^Libby tries to convert Pip's recording again\. .* writes the recap and title\. What/,
+    );
     // Whose recording it is, is for the admin.
     expect((await loaded(PLAYER)).failure).toMatchObject({ reason, fix: null });
   });
@@ -457,6 +472,7 @@ describe("the session page", () => {
         clipsWithWords: 0,
         lostClips: 0,
         goneTracks: [{ username: "Pip", player: "track-02", hasMore: false }],
+        breakingTracks: [],
         ...clips,
       });
       const { unsplitTracksConfirm } = await loaded(ADMIN);

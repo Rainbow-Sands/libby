@@ -2,7 +2,7 @@ import { describe, expect, test, it } from "vitest";
 import {
   describeGaps,
   goneTracksNote,
-  ifStillGone,
+  ifNoneWorks,
   keptTextNotes,
   missingAudioNote,
   unsplitTracksConfirm,
@@ -188,30 +188,121 @@ describe("the question before tracks are cut again", () => {
   const stays = "What she has already transcribed stays.";
 
   test("says what a run does for recordings she didn't get to, and for ones she no longer has", () => {
-    expect(unsplitTracksConfirm(2, [], "nothing")).toBe(
+    expect(unsplitTracksConfirm(2, { goneTracks: [], breakingTracks: [] }, "nothing", true)).toBe(
       `Libby cuts up the recordings she didn't get to, transcribes what's missing, and writes the recap and title. ${stays}`,
     );
-    expect(unsplitTracksConfirm(2, gone("Morgan"), "nothing")).toBe(
+    expect(
+      unsplitTracksConfirm(2, { goneTracks: gone("Morgan"), breakingTracks: [] }, "nothing", true),
+    ).toBe(
       `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, transcribes what's missing, and writes the recap and title. ${stays}`,
     );
-    expect(unsplitTracksConfirm(1, gone("Morgan"), null)).toBe(
-      `Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title again. ${stays}`,
+    expect(
+      unsplitTracksConfirm(1, { goneTracks: gone("Morgan"), breakingTracks: [] }, null, false),
+    ).toBe(
+      `Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title. ${stays}`,
     );
   });
 
   test("doesn't make the recap depend on the recording when it is written either way", () => {
-    expect(unsplitTracksConfirm(1, gone("Morgan"), "writes")).toBe(
+    expect(
+      unsplitTracksConfirm(1, { goneTracks: gone("Morgan"), breakingTracks: [] }, "writes", true),
+    ).toBe(
       `Libby looks for Morgan's recording again, transcribes what's missing, and writes the recap and title. ${stays}`,
     );
   });
 
   test("speaks of several recordings she no longer has", () => {
-    expect(unsplitTracksConfirm(2, gone("Morgan", "Pip"), "nothing")).toBe(
+    expect(
+      unsplitTracksConfirm(
+        2,
+        { goneTracks: gone("Morgan", "Pip"), breakingTracks: [] },
+        "nothing",
+        true,
+      ),
+    ).toBe(
       `Libby looks for the recordings of Morgan and Pip again. If any of them are back, she transcribes them and writes the recap and title again. If none are, nothing changes. ${stays}`,
     );
-    expect(unsplitTracksConfirm(2, [...gone("Pip"), ...partly("Morgan")], null)).toContain(
-      "looks for Pip's recording and one of Morgan's recordings again.",
+    expect(
+      unsplitTracksConfirm(
+        2,
+        { goneTracks: [...gone("Pip"), ...partly("Morgan")], breakingTracks: [] },
+        null,
+        false,
+      ),
+    ).toContain("looks for Pip's recording and one of Morgan's recordings again.");
+  });
+});
+
+const broke = (username: string | null, place = 1, of = 1) => ({ username, place, of });
+const ask = (
+  breakingTracks: ReturnType<typeof broke>[],
+  outcome: "writes" | "nothing" | null,
+  { goneTracks = [] as ReturnType<typeof gone>, others = 0, hasRecap = outcome !== null } = {},
+) => {
+  const unsplit = breakingTracks.length + goneTracks.length + others;
+  return unsplitTracksConfirm(unsplit, { breakingTracks, goneTracks }, outcome, hasRecap);
+};
+
+describe("the question before recordings are converted again", () => {
+  const stays = "What she has already transcribed stays.";
+
+  test("says what a run does when it works and when it doesn't", () => {
+    expect(ask([broke("Pip")], "nothing")).toBe(
+      `Libby tries to convert Pip's recording again. If it works, she transcribes it and writes the recap and title again. If it doesn't, nothing changes. ${stays}`,
     );
+    expect(ask([broke("Morgan"), broke("Pip")], "nothing")).toBe(
+      `Libby tries to convert the recordings of Morgan and Pip again. If it works for any of them, she transcribes those and writes the recap and title again. If it works for none, nothing changes. ${stays}`,
+    );
+    expect(ask([broke("Pip")], "writes")).toBe(
+      `Libby tries to convert Pip's recording again, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+    expect(ask([broke("Pip")], null)).toBe(
+      `Libby tries to convert Pip's recording again. If it works, she transcribes it and writes the recap and title. ${stays}`,
+    );
+  });
+
+  test("speaks of a second recap only when there is one", () => {
+    // Nobody spoke in what she had.
+    const finished = ask([broke("Pip")], "nothing", { hasRecap: false });
+    expect(finished).toContain("writes the recap and title. If it doesn't, nothing changes.");
+    expect(ask([broke("Pip")], null, { hasRecap: true })).toContain("recap and title again.");
+  });
+
+  test("beside recordings she no longer has", () => {
+    const goneTracks = gone("Morgan");
+    expect(ask([broke("Pip")], "nothing", { goneTracks })).toBe(
+      `Libby tries the recordings of Morgan and Pip again. If any of them work this time, she transcribes those and writes the recap and title again. If none do, nothing changes. ${stays}`,
+    );
+    expect(ask([broke("Pip")], "writes", { goneTracks })).toBe(
+      `Libby tries the recordings of Morgan and Pip again, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+    expect(ask([broke("Pip")], null, { goneTracks })).toBe(
+      `Libby tries the recordings of Morgan and Pip again. If any of them work this time, she transcribes those and writes the recap and title. ${stays}`,
+    );
+    expect(ask([broke("Pip", 2, 2)], "nothing", { goneTracks: partly("Pip") })).toContain(
+      "Libby tries two of Pip's recordings again. If any",
+    );
+    // Both of Morgan's are gone.
+    expect(ask([broke("Pip")], "nothing", { goneTracks: gone("Morgan", "Morgan") })).toContain(
+      "Libby tries Pip's recording and two of Morgan's recordings again.",
+    );
+  });
+
+  test.each([[[]], [gone("Morgan")]])("beside recordings she didn't get to (%#)", (goneTracks) => {
+    expect(ask([broke("Pip")], "nothing", { goneTracks, others: 1 })).toBe(
+      `Libby goes through the recordings that are still missing, transcribes what she can, and writes the recap and title. ${stays}`,
+    );
+  });
+
+  test.each([
+    [[broke("Pip", 2, 3)], "one of Pip's recordings"],
+    [[broke("Pip", 1, 3), broke("Pip", 2, 3), broke("Pip", 3, 3)], "three of Pip's recordings"],
+    [[broke("Quill", 1, 2), broke("Pip")], "Pip's recording and one of Quill's recordings"],
+    [[broke(null)], "one player's recording"],
+    [[broke(null, 1, 2)], "one of a player's recordings"],
+    [[broke(null), broke(null)], "some of the players' recordings"],
+  ])("names whose they are (%#)", (tracks, what) => {
+    expect(ask(tracks, null)).toContain(`Libby tries to convert ${what} again. If `);
   });
 });
 
@@ -232,6 +323,6 @@ it.each([
   "tells what a run does when the tracks are still gone (%s, %i, %i, %i, %s)",
   (finished, retryableClips, notFoundClips, clipsWithWords, unpublished, does) => {
     const clips = { retryableClips, notFoundClips, clipsWithWords };
-    expect(ifStillGone(finished, clips, unpublished)).toBe(does);
+    expect(ifNoneWorks(finished, clips, unpublished)).toBe(does);
   },
 );
