@@ -35,15 +35,25 @@ export function noteRemovedClips(
 // Beside the old one before replacing it, and on the disk before that, so that
 // a crash or a power cut leaves one of them whole.
 export function writeNote(sessionDir: string, name: string, content: unknown): void {
-  const file = path.join(sessionDir, name);
-  writeFileSync(`${file}.tmp`, JSON.stringify(content), { flush: true });
-  renameSync(`${file}.tmp`, file);
+  replaceNote(sessionDir, name, content, { flush: true });
   const directory = openSync(sessionDir, "r");
   try {
     fsyncSync(directory);
   } finally {
     closeSync(directory);
   }
+}
+
+// Without the flush a power cut may lose the note, but not a crash of the bot.
+export function replaceNote(
+  sessionDir: string,
+  name: string,
+  content: unknown,
+  { flush = false } = {},
+): void {
+  const file = path.join(sessionDir, name);
+  writeFileSync(`${file}.tmp`, JSON.stringify(content), { flush });
+  renameSync(`${file}.tmp`, file);
 }
 
 // The clips whose removal is not finished, null without any. "damaged" when

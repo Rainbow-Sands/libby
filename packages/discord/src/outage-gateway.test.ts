@@ -19,6 +19,38 @@ const SESSION = "session-1";
 const RUN = "run-1";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
+// While the disk is slow, a flush in the background doesn't end, and one that
+// everything else would have to wait for is counted.
+const disk = vi.hoisted(() => ({ slow: false, heldUp: 0, flushes: [] as (() => void)[] }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const waits = () => void (disk.slow && disk.heldUp++);
+  return {
+    ...actual,
+    fsyncSync: (...args: Parameters<typeof actual.fsyncSync>) => {
+      waits();
+      actual.fsyncSync(...args);
+    },
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+      const [, , options] = args;
+      if (options && typeof options === "object" && options.flush) waits();
+      actual.writeFileSync(...args);
+    },
+  };
+});
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const open = async (...args: Parameters<typeof actual.open>) => {
+    const handle = await actual.open(...args);
+    const sync = handle.sync.bind(handle);
+    handle.sync = () => {
+      if (!disk.slow) return sync();
+      return new Promise<void>((resolve) => disk.flushes.push(resolve));
+    };
+    return handle;
+  };
+  return { ...actual, open };
+});
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...fakeDb,
   canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
@@ -407,6 +439,27 @@ describe("a /stop during a recording from someone Libby can't check", () => {
     expect(isRecording()).toBe(true);
     expect(await readdir(sessionDir)).not.toContain("stop-asked.json");
     expect(gateway.posts).toEqual([]);
+  });
+});
+
+describe("a /stop while the disk is slow", () => {
+  afterEach(() => {
+    disk.slow = false;
+    for (const end of disk.flushes) end();
+  });
+
+  it("doesn't wait for it, and neither does anybody else", async () => {
+    await say(ALICE);
+    await stored(1);
+    Object.assign(disk, { slow: true, heldUp: 0, flushes: [] });
+    for (let i = 0; i < 4; i++) await runStop(MALLORY);
+    expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
+    expect(readStopAskers(sessionDir)).toEqual([]);
+    await runStop(ALICE);
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(connection()).toBeUndefined();
+    expect(disk.flushes).not.toEqual([]);
+    expect(disk.heldUp).toBe(0);
   });
 });
 

@@ -81,6 +81,8 @@ recording has one read under way at a time, which everyone shares.
 Every request is noted in `stop-asked.json` before anything is waited for, Discord's
 answer included, and taken back when the person may not stop it (`hold`). So a deploy or a crash
 while it is checked doesn't forget it: recovery asks about them before it joins voice.
+The write doesn't wait for a flush, which follows in the background: a slow disk must not
+hold up the bot's only thread.
 Someone the record doesn't allow is remembered, in memory and in
 `stop-asked.json`, and checked as soon as the database answers (asked again 5s
 after each try): the recording stops then if they may stop it, and otherwise the

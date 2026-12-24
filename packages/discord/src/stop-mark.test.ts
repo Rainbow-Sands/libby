@@ -226,8 +226,10 @@ describe("a stop before recovery got to the server's sessions", () => {
   });
 
   it("counts nobody in a damaged note, and gives no answer when the disk fails", () => {
-    writeFileSync(path.join(dir("s1"), "stop-asked.json"), "{");
-    expect(readStopAskers(dir("s1"))).toEqual([]);
+    for (const text of ["{", "null", "[]", '{"userIds":5}', '{"userIds":[5]}']) {
+      writeFileSync(path.join(dir("s1"), "stop-asked.json"), text);
+      expect(readStopAskers(dir("s1"))).toEqual([]);
+    }
     mkdirSync(path.join(dir("s2"), "stop-asked.json"));
     noteStopAsked("guild-1", "alice");
     expect(readStopAskers(dir("s1"))).toEqual(["alice"]);
@@ -259,6 +261,36 @@ describe("a stop before recovery got to the server's sessions", () => {
     keepStopAskers(dir("s1"), ["bob"]);
     expect(readStopAskers(dir("s1"))).toEqual(["bob"]);
     keepStopAskers(dir("s1"), []);
+    expect(readdirSync(dir("s1"))).toEqual([]);
+  });
+
+  it("flushes a request once at a time, without bringing back or undoing anything", async () => {
+    const waiting: { file: string; answer: () => void }[] = [];
+    vi.mocked(fsPromises.open).mockImplementation(async (file) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const ours = String(file).startsWith(root);
+      if (ours) waiting.push({ file: path.basename(String(file)), answer: resolve });
+      return { sync: () => (ours ? promise : null), close: async () => {} } as never;
+    });
+    const answerNext = async () => {
+      await vi.waitFor(() => expect(waiting).not.toEqual([]));
+      const { file, answer } = waiting.shift()!;
+      answer();
+      return file;
+    };
+    for (const userId of ["alice", "bob", "carol"]) noteAsker(dir("s1"), userId);
+    keepStopAskers(dir("s1"), ["bob"]);
+    expect(readStopAskers(dir("s1"))).toEqual(["bob"]);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    expect(await answerNext()).toBe("stop-asked.json");
+    expect(await answerNext()).toBe("s1");
+    expect(readStopAskers(dir("s1"))).toEqual(["bob"]);
+    // Once more for all that came meanwhile.
+    expect(await answerNext()).toBe("stop-asked.json");
+    keepStopAskers(dir("s1"), []);
+    expect(await answerNext()).toBe("s1");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(waiting).toEqual([]);
     expect(readdirSync(dir("s1"))).toEqual([]);
   });
 
