@@ -1013,6 +1013,26 @@ export function publishedGapSql(): SQL<boolean> {
     ))`;
 }
 
+// Whether the published transcript in scope as session_artifacts has any gap
+// (publishedGapSql). The badge asks this about every finished session on every page
+// an admin opens, so it reads only the clips that could be one, each kind by an index
+// of its own: those that failed (session_segments_gaps_idx), those that the transcript
+// was made without, and those that came in later (session_segments_created_idx). A
+// clip that publishedGapSql counts must be of one of these kinds.
+export function hasPublishedGapSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  const a = sessionArtifacts;
+  const among = (clips: SQL) => sql`exists (
+    select 1 from ${seg}
+    where ${seg.sessionId} = ${a.sessionId} and ${clips} and ${publishedGapSql()}
+  )`;
+  return sql<boolean>`(
+    ${among(sql`(${seg.audioStatus} = 'failed' or ${seg.transcriptionStatus} = 'failed')`)}
+    or ${among(sql`${seg.segmentId} = any(${a.gapSegmentIds})`)}
+    or ${among(sql`${seg.createdAt} > ${a.createdAt}`)}
+  )`;
+}
+
 // Whether the clip in scope has text that people can't read in the published
 // transcript in scope as session_artifacts: a run got it, but failed before it was
 // published. That is any text of a gap, and new words for a clip that has a line

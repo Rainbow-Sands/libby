@@ -117,6 +117,8 @@ interface PlanNode {
   "Relation Name"?: string;
   Schema?: string;
   "Actual Loops": number;
+  "Actual Rows": number;
+  "Rows Removed by Filter"?: number;
   "Workers Launched"?: number;
   Plans?: PlanNode[];
 }
@@ -129,6 +131,10 @@ function* scans(node: PlanNode, processes = 1): Generator<{ node: PlanNode; runs
   const inner = gathers ? 1 + (node["Workers Launched"] ?? 0) : processes;
   for (const child of node.Plans ?? []) yield* scans(child, inner);
 }
+
+// The rows a scan read each time it ran. Postgres rounds them, so less than one in
+// two is none.
+const rowsPerLoop = (node: PlanNode) => node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0);
 
 // Runs the query under EXPLAIN ANALYZE, as the application does (JIT off),
 // and returns how many times each scan of pg-boss's job table ran.
@@ -255,6 +261,54 @@ describe("the admin failures queries on a large install", () => {
       delete process.env.PADDLE_PRICE_ID;
     }
   }, 120_000);
+
+  it.each(["noted", "unknown"])(
+    "counts gaps without reading every clip of the finished sessions (%s)",
+    async (lists) => {
+      const [sessions, clips] = [300, 200];
+      const gap = sql`(i % 10 = 0 and c <= 2)`;
+      await db.execute(sql`insert into campaigns (id, name) values (${campaignId(sql`1`)}, 'One')`);
+      await db.execute(sql`
+        insert into sessions (id, campaign_id, channel_id, session_dir, status, started_at)
+        select 's' || i, ${campaignId(sql`1`)}, 'channel', '/media', 'done', now() - make_interval(days => i)
+        from generate_series(1, ${sessions}) i`);
+      await db.execute(sql`
+        insert into processing_runs (id, session_id, kind, status, finished_at)
+        select ${runId(sql`i`)}, 's' || i, 'recording', 'done', now() from generate_series(1, ${sessions}) i`);
+      await db.execute(sql`
+        insert into session_segments (session_id, segment_id, transcription_run_id, user_id, username,
+          audio_object_key, recorded_at, audio_status, transcription_status, transcribed_at, created_at)
+        select 's' || i, 'clip-' || c, ${runId(sql`i`)}, 'u', 'u', 'audio/' || c, '2026-01-01T20:00:00.000Z',
+          'ready', case when ${gap} then 'failed' else 'completed' end,
+          now() - interval '2 days', now() - interval '2 days'
+        from generate_series(1, ${sessions}) i cross join generate_series(1, ${clips}) c`);
+      await db.execute(sql`
+        insert into session_artifacts (session_id, generated_by_run_id, kind, bucket, object_key,
+          content_type, format_version, byte_size, sha256, is_current, created_at, gap_segment_ids)
+        select 's' || i, ${runId(sql`i`)}, 'transcript', 'artifacts', 't/' || i, 'application/json', 1, 1,
+          repeat('0', 64), true, now() - interval '1 day',
+          case when ${lists === "unknown"} then null
+            when i % 10 = 0 then array['clip-1', 'clip-2'] else '{}'::text[] end
+        from generate_series(1, ${sessions}) i`);
+      await db.execute(sql`analyze`);
+
+      expect(await countOpenSessionProblems()).toBe(
+        sessions / 10 + (await listStuckWorldUpdates()).length,
+      );
+      const [row] = await readWithoutJit<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
+        sql`explain (analyze, verbose, format json) ${openSessionProblemsCountQuery()}`,
+      );
+      const reads = [...scans(row!["QUERY PLAN"][0].Plan)].filter(
+        ({ node }) => node["Relation Name"] === "session_segments",
+      );
+      expect(reads.some(({ node }) => node["Actual Loops"] >= sessions)).toBe(true);
+      const total = reads.reduce(
+        (sum, { node }) => sum + rowsPerLoop(node) * node["Actual Loops"],
+        0,
+      );
+      expect(total).toBeLessThan(sessions);
+    },
+  );
 
   it("turns JIT off for its own transaction only", async () => {
     // pg_settings names where a value came from: SET and SET LOCAL show as

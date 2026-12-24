@@ -101,7 +101,11 @@ async function withGaps(message?: string) {
 // now, and their seconds.
 async function gaps(sessionId: string) {
   const summary = await getTranscriptGapSummary(sessionId);
-  const [listed] = (await listSessionProblems()).filter(({ kind }) => kind === "partial");
+  const problems = await listSessionProblems();
+  const [listed] = problems.filter(({ kind }) => kind === "partial");
+  // The badge finds the same sessions, though it looks for them in its own way.
+  expect(listed !== undefined).toBe(summary.clips > 0);
+  expect(await countOpenSessionProblems()).toBe(problems.length);
   const { lost, failed, transcribed, seconds } = listed?.gaps ?? {
     lost: 0,
     failed: 0,
