@@ -142,11 +142,12 @@ export function cutLevel({ rms: levels, peak }: TrackLevels): number {
   return Math.round(Math.min(SILENCE_NOISE_DB, Math.max(LOWEST_NOISE_DB, level)) * 10) / 10;
 }
 
+const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+
 // The mean loudness of the louder blocks, as EBU R 128 gates it: someone who speaks
 // seldom isn't measured by the faint sounds between their lines.
 function loudness(levels: number[]): number {
   const powers = levels.map((level) => 10 ** (level / 10));
-  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const gate = mean(powers) / 10;
   return 10 * Math.log10(mean(powers.filter((power) => power >= gate)));
 }
