@@ -115,7 +115,7 @@ describe("the date to run a session again by", () => {
   });
 
   it("isn't said beside audio that is gone already", () => {
-    const goneTracks = [{ username: "Pip", hasMore: false }];
+    const goneTracks = [{ username: "Pip", player: "track-02", hasMore: false }];
     for (const gone of [{ goneTracks }, { notFoundClips: 1 }]) {
       expect(clipFailureFix({ retryableClips: 2, audioKept: AHEAD, ...gone }).text).toBe(fix(null));
     }
@@ -146,7 +146,10 @@ describe("the failures page", () => {
       audio,
       reason,
       fix: advice,
-    } = view({ audioKept: AHEAD }, { goneTracks: [{ username: "Pip", hasMore: false }] });
+    } = view(
+      { audioKept: AHEAD },
+      { goneTracks: [{ username: "Pip", player: "track-02", hasMore: false }] },
+    );
     expect(reason).toContain("Libby no longer has Pip's recording");
     expect(audio).toBeNull();
     expect(advice?.text).not.toMatch(/Run it again by/);
@@ -167,7 +170,7 @@ describe("the failures page", () => {
   it("looks for a player's missing track in the same words", () => {
     const clipFailures = {
       ...problem({}).clipFailures,
-      goneTracks: [{ username: "Morgan", hasMore: false }],
+      goneTracks: [{ username: "Morgan", player: "track-02", hasMore: false }],
     };
     expect(view({ failedClips: 0, clipFailures }).fix?.text).toMatch(/shouldn't have expired yet/);
     expect(view({ failedClips: 0, clipFailures, audioKept: PASSED }).fix?.text).toMatch(
