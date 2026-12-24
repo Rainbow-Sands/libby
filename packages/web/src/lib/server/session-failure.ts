@@ -173,7 +173,7 @@ function noWordsFix(context: SessionFailureContext): FailureFix {
 }
 
 // For clips that weren't in the bucket, apart from those that had expired.
-function missingClipsFixes(
+export function missingClipsFixes(
   bucket: string | null,
   { notFoundClips = 0, expiredClips = 0, audioKept }: SessionFailureContext,
 ): FailureFix[] {
@@ -334,10 +334,15 @@ const KNOWN_FAILURES: KnownFailure[] = [
     reason: () => "Libby couldn't find this session's audio.",
     summary: () => "Libby couldn't find this session's audio",
     fix: ([, bucket], context) => {
-      const { audioKept, expiredClips, clips } = context;
-      if (!clips?.late) return audioNotFoundFix(bucket!, audioKept, expiredClips);
-      const missing = missingClipsFixes(bucket!, context);
-      return missing.reduceRight((rest, fix) => bothFixes(fix, rest), lateClipsFix(clips.late));
+      const { audioKept, expiredClips = 0, clips } = context;
+      const late = clips?.late ?? 0;
+      // All of its audio, for one reason.
+      if (late === 0 && (expiredClips === 0 || audioLimit().days === null)) {
+        return audioNotFoundFix(bucket!, audioKept);
+      }
+      const fixes = missingClipsFixes(bucket!, context);
+      if (late > 0) fixes.push(lateClipsFix(late));
+      return fixes.reduce(bothFixes);
     },
   },
   // worker/src/storage-outage.ts storageGaveUpMessage: work held for the object

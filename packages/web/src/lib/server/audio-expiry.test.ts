@@ -104,10 +104,14 @@ describe("a session whose audio expired", () => {
   });
 
   it("isn't what an admin is told when some was missing too early", () => {
-    const counts = { audioKept: PASSED, notFoundClips: 2, expiredClips: 1 };
-    expect(describeSessionFailure(NOT_FOUND, counts).fix.text).toMatch(
-      /shouldn't have expired yet/,
+    const counts = { audioKept: PASSED, notFoundClips: 3, expiredClips: 1 };
+    const { text, also } = describeSessionFailure(NOT_FOUND, counts).fix;
+    expect(text).toMatch(
+      /the audio of 2 clips isn't in the bucket "audio", and it shouldn't have expired yet/,
     );
+    expect(also).toMatch(/^The audio of 1 clip was older than 30 days .* then run it again\.$/);
+    vi.stubEnv("AUDIO_KEEP_DAYS", "");
+    expect(describeSessionFailure(NOT_FOUND, counts).fix).toEqual(audioNotFoundFix("audio"));
   });
 
   it("isn't what is said of audio that shouldn't be gone yet", () => {
@@ -186,7 +190,7 @@ describe("a session whose audio had expired before a clip came in late", () => {
 describe("what to check in a failed session in which no clip got words", () => {
   const advice = (
     clips: Partial<FailedSessionClips>,
-    failures: Partial<SessionProblem["clipFailures"]> = {},
+    failures: Partial<SessionProblem["clipFailures"]> & { audioKept?: AudioKept } = {},
     error = NO_CLIP,
   ) => {
     const { fix: toFix } = describeSessionFailure(error, {
@@ -222,6 +226,16 @@ describe("what to check in a failed session in which no clip got words", () => {
       "The audio of 1 clip was older than 30 days and isn't in the bucket any more. If the bucket keeps deleted files for a while, restore it there, then run it again.",
       expect.stringMatching(/^1 clip isn't saved yet/),
     ]);
+    // Every one that wasn't there had expired.
+    expect(advice({ retryable: 2, unsaved: 1 }, { notFoundClips: 2, expiredClips: 2 })).toEqual([
+      expect.stringMatching(/^The audio of 2 clips was older than 30 days/),
+      expect.stringMatching(/^1 clip isn't saved yet/),
+    ]);
+    // Past its date too: storage said that the others were missing too early.
+    const passed = { notFoundClips: 3, expiredClips: 1, audioKept: PASSED };
+    expect(advice({ retryable: 3, unsaved: 1 }, passed)[0]).toMatch(
+      /the audio of 2 clips isn't in .* shouldn't have expired yet/,
+    );
     vi.stubEnv("AUDIO_KEEP_DAYS", "");
     const unlimited = advice({ retryable: 3, unsaved: 1 }, { notFoundClips: 3, expiredClips: 1 });
     expect(unlimited).toEqual([
@@ -333,7 +347,10 @@ describe("the failures page", () => {
     expect(gone.fix?.text).toMatch(/^The audio was older than 30 days/);
     const mixed = view({}, { notFoundClips: 2, expiredClips: 1 });
     expect(mixed.reason).toContain("whose audio Libby couldn't find");
-    expect(mixed.fix?.text).toMatch(/shouldn't have expired yet/);
+    expect(mixed.fix?.text).toMatch(
+      /the audio of 1 clip isn't in the bucket "audio", and it shouldn't have expired yet/,
+    );
+    expect(mixed.fix?.also).toMatch(/^The audio of 1 clip was older than 30 days/);
     const later = view({ audioKept: PASSED }, { notFoundClips: 2, expiredClips: 1 });
     expect(later.fix?.text).toBe(mixed.fix?.text);
   });
