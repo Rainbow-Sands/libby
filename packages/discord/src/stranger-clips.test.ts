@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -111,6 +111,17 @@ it("says which clips go, unless the process was gone for long or their speaker b
   expect(seen({ clock: now.clock + 3_600_000, awake: now.awake - 121_000 })).toEqual([]);
   expect(clipsToRemove({ ...note, seenAt: null }, known)).toEqual([]);
   expect(seen({ awake: now.awake - 100_000 })).toEqual(["m"]);
+});
+
+it.each(["boot", "awake", "up", "clock"])("removes nothing by a note without %s", async (part) => {
+  removable = ["m"];
+  track().add("m", "mallory");
+  const file = path.join(dir, "stranger-clips.json");
+  const note = JSON.parse(await readFile(file, "utf8"));
+  expect(clipsToRemove(readStrangerNote(dir), known)).toEqual(["m"]);
+  delete note.seenAt[part];
+  await writeFile(file, JSON.stringify(note));
+  expect(clipsToRemove(readStrangerNote(dir), known)).toEqual([]);
 });
 
 it("says when the process was last there, for as long as clips may go", () => {
