@@ -1,3 +1,4 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db, isDataError } from "./client.ts";
@@ -51,7 +52,11 @@ import {
   startFailedTranscriptionRetry,
 } from "./transcription.ts";
 import { listSessionProblems } from "./session-problems.ts";
-import { listOrphanedObjects } from "./orphaned-objects.ts";
+import {
+  forgetUsedObjects,
+  listOrphanedAudioObjects,
+  listOrphanedObjects,
+} from "./orphaned-objects.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { campaignMembers, users } from "./schema.ts";
 
@@ -675,7 +680,7 @@ describe("a clip recorded while the database was down", () => {
 });
 
 describe("a clip refused for good", () => {
-  it("lists a discarded clip's upload for removal, once however often it is refused", async () => {
+  it("lists a discarded clip's upload for removal each time it is refused", async () => {
     const recording = await startRecording();
     await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("noise"));
     await markSegmentDiscarded(recording.sessionId, recording.runId, "noise", "too short");
@@ -684,9 +689,9 @@ describe("a clip refused for good", () => {
     expect(await markSegmentReady(recording.sessionId, recording.runId, "noise")).toBe("refused");
 
     expect((await segment(recording.sessionId, "noise"))!.audioStatus).toBe("discarded");
-    expect(await orphans()).toEqual([
-      { kind: "audio", bucket: null, objectKey: "audio/noise.ogg" },
-    ]);
+    // The sweep may be about to forget an earlier entry, so each adds its own.
+    const upload = { kind: "audio", bucket: null, objectKey: "audio/noise.ogg" };
+    expect(await orphans()).toEqual([upload, upload]);
     expect(await jobs(JOB_QUEUES.transcribeSegment)).toEqual([]);
   });
 
@@ -968,11 +973,37 @@ describe("removing clips that should not have been recorded", () => {
       [clipRef("queued"), clipRef("heard"), clipRef("open")],
       "stranger",
     );
-    expect(await orphans()).toHaveLength(3);
+    const listed = (await orphans()).map(({ objectKey }) => objectKey);
+    expect([...new Set(listed)].toSorted()).toEqual(keys.toSorted());
 
     await transcribeClip(sessionId, "kept");
     await closeSession(sessionId, runId);
     expect((await run(runId)).status).toBe("aggregating");
+  });
+
+  it("has their audio removed though the sweep is dropping an older entry", async () => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    const objectKey = `sessions/${sessionId}/activations/stranger.ogg`;
+    await registerRecordingSegment(sessionId, runId, {
+      ...clipRef("stranger"),
+      audioObjectKey: objectKey,
+    });
+    await markSegmentReady(sessionId, runId, "stranger");
+    await listOrphanedAudioObjects([objectKey]);
+    const old = await listOrphanedObjects();
+    let sweep: ReturnType<typeof forgetUsedObjects>;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from orphaned_objects for update`);
+      // It has seen the clip in use, and waits to drop the entry.
+      sweep = forgetUsedObjects(old);
+      await pause(200);
+      await removeRecordedSegments(sessionId, [clipRef("stranger")], "stranger");
+    });
+    expect(await sweep!).toEqual([]);
+    const left = await listOrphanedObjects();
+    expect(left.map((object) => object.objectKey)).toEqual([objectKey]);
+    expect(await forgetUsedObjects(left)).toEqual(left);
   });
 
   it("refuses one the database hears of only later", async () => {
