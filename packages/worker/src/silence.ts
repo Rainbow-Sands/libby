@@ -26,12 +26,16 @@ const BELOW_QUIET_PART_DB = 12;
 // A part has this many blocks with sound in them (15 seconds). One that is further
 // below the whole track than this counts as this far below.
 const PART_BLOCKS = 150;
-const QUIET_PART_MAX_DB = 20;
+const QUIET_PART_MAX_DB = 15;
 // Sound that stays this even for 3 seconds is hiss, a fan or a hum: speech doesn't.
 const HISS_BLOCKS = 30;
-const HISS_RANGE_DB = 8;
+const HISS_RANGE_DB = 5;
 // What rises this far above the hiss is something else.
 const ABOVE_HISS_DB = 6;
+// How much of the other sound may be quieter than it.
+const HISS_MAX_BELOW = 0.25;
+// Less sound than this, half a second, says nothing about a track.
+const MIN_SOUND_BLOCKS = 5;
 // The level is put this far above the hiss's peaks, so that it counts as silence,
 // but only while that stays this far below the quietest part's loudness. Otherwise
 // words could go with it, and the hiss is kept.
@@ -54,19 +58,18 @@ export async function measureLevels(wav: string, signal?: AbortSignal): Promise<
   let peak = 0;
   let count = 0;
   let rest: Buffer = Buffer.alloc(0);
-  let inData = false;
+  let inSamples = false;
   for await (const chunk of createReadStream(wav, { highWaterMark: 1 << 20, signal })) {
     let bytes = rest.length > 0 ? Buffer.concat([rest, chunk as Buffer]) : (chunk as Buffer);
-    if (!inData) {
-      // ffmpeg writes its own name between the header and the samples.
-      const at = bytes.indexOf("data", 12, "latin1");
-      if (at < 0 || bytes.length < at + 8) {
-        if (bytes.length > 1 << 20) throw new Error("no samples in the WAV");
+    if (!inSamples) {
+      const from = samplesStart(bytes);
+      if (from === null) {
+        if (bytes.length > 4 << 20) throw new Error("no samples in the WAV");
         rest = bytes;
         continue;
       }
-      bytes = bytes.subarray(at + 8);
-      inData = true;
+      bytes = bytes.subarray(from);
+      inSamples = true;
     }
     const end = bytes.length - (bytes.length % 2);
     for (let offset = 0; offset < end; offset += 2) {
@@ -85,42 +88,75 @@ export async function measureLevels(wav: string, signal?: AbortSignal): Promise<
   return levels;
 }
 
+// Where the samples start, once `bytes`, the start of a WAV, reaches that far. ffmpeg
+// puts an upload's title and comment before them, which may hold any words.
+function samplesStart(bytes: Buffer): number | null {
+  let at = 12;
+  while (at + 8 <= bytes.length) {
+    if (bytes.toString("latin1", at, at + 4) === "data") return at + 8;
+    const size = bytes.readUInt32LE(at + 4);
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}
+
 // The level under which a track is silent, for silenceDetectFilter: SILENCE_NOISE_DB,
 // or lower for a quiet voice or one with quiet parts, so that no words are cut away. The same
 // track always gets the same level, since its clips' ids count from its start.
-export function cutLevel({ rms, peak }: TrackLevels): number {
-  const hiss = steadyBlocks(rms);
-  const hissRms = percentile(
-    rms.filter((_, block) => hiss[block]),
+export function cutLevel({ rms: levels, peak }: TrackLevels): number {
+  const steady = steadyBlocks(levels);
+  const rms = withoutKnocks(levels);
+  const uneven = rms.filter((level, block) => !steady[block] && level > LOWEST_NOISE_DB);
+  let hissRms = percentile(
+    rms.filter((_, block) => steady[block]),
     0.5,
   );
-  const sounds = rms.filter(
-    (level, block) =>
-      !hiss[block] && level > Math.max(LOWEST_NOISE_DB, (hissRms ?? -Infinity) + ABOVE_HISS_DB),
-  );
-  // A percentile, since one knock on the microphone would carry an average.
-  const track = percentile(sounds, 0.75);
-  if (track === null) return SILENCE_NOISE_DB;
+  // Hiss lies under everything else. A ring tone or a held note above a quiet voice doesn't.
+  if (hissRms !== null) {
+    const floor = hissRms;
+    const below = uneven.filter((level) => level < floor).length;
+    if (below > uneven.length * HISS_MAX_BELOW) hissRms = null;
+  }
+  const floor = hissRms === null ? LOWEST_NOISE_DB : hissRms + ABOVE_HISS_DB;
+  let sounds = (hissRms === null ? rms : uneven).filter((level) => level > floor);
+  // A voice that hardly rises above the hiss.
+  if (sounds.length < MIN_SOUND_BLOCKS) sounds = uneven;
+  if (sounds.length < MIN_SOUND_BLOCKS) return SILENCE_NOISE_DB;
+  const track = loudness(sounds);
 
   const parts = Math.max(1, Math.floor(sounds.length / PART_BLOCKS));
   let quietest = track;
   for (let part = 0; part < parts; part++) {
     const from = Math.floor((part * sounds.length) / parts);
     const to = Math.floor(((part + 1) * sounds.length) / parts);
-    quietest = Math.min(quietest, percentile(sounds.slice(from, to), 0.75)!);
+    quietest = Math.min(quietest, loudness(sounds.slice(from, to)));
   }
   quietest = Math.max(quietest, track - QUIET_PART_MAX_DB);
 
   let level = Math.min(track - BELOW_TRACK_DB, quietest - BELOW_QUIET_PART_DB);
-  const hissPeak = percentile(
-    peak.filter((_, block) => hiss[block]),
-    0.5,
-  );
-  if (hissPeak !== null) {
-    const aboveHiss = hissPeak + HISS_MARGIN_DB;
+  if (hissRms !== null) {
+    const hissPeaks = peak.filter((_, block) => steady[block]);
+    const aboveHiss = percentile(hissPeaks, 0.5)! + HISS_MARGIN_DB;
     if (aboveHiss > level && aboveHiss <= quietest - HISS_BELOW_VOICE_DB) level = aboveHiss;
   }
   return Math.round(Math.min(SILENCE_NOISE_DB, Math.max(LOWEST_NOISE_DB, level)) * 10) / 10;
+}
+
+// The mean loudness of the louder blocks, as EBU R 128 gates it: someone who speaks
+// seldom isn't measured by the faint sounds between their lines.
+function loudness(levels: number[]): number {
+  const powers = levels.map((level) => 10 ** (level / 10));
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const gate = mean(powers) / 10;
+  return 10 * Math.log10(mean(powers.filter((power) => power >= gate)));
+}
+
+// Each block's level as the median of the five around it: a knock on the microphone
+// lasts a block or two, and would carry any mean.
+function withoutKnocks(levels: number[]): number[] {
+  return levels.map(
+    (_, block) => percentile(levels.slice(Math.max(0, block - 2), block + 3), 0.5)!,
+  );
 }
 
 // Which blocks lie in a stretch of HISS_BLOCKS whose levels are all alike. Digital

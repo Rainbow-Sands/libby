@@ -132,7 +132,7 @@ describe("the level a track is cut at", () => {
   }
 
   it("keeps a loud voice, at -40 dB as ever", async () => {
-    expect(await cut(track([quiet(10), voice(-10), quiet(10)]))).toEqual({
+    expect(await cut(track([quiet(10), voice(-3), quiet(10)]))).toEqual({
       level: -40,
       spans: [[10, 30]],
     });
@@ -190,11 +190,43 @@ describe("the level a track is cut at", () => {
     expect((await cut(track([quiet(20), voice(-3), quiet(20)], -30))).level).toBe(-40);
   });
 
+  it("isn't led by a loud steady tone over a quiet voice", async () => {
+    const samples = track([voice(-42, 60), quiet(20), voice(-42, 10)]);
+    for (let i = 65 * RATE; i < 69 * RATE; i++) samples[i] = Math.round(Math.sin(i / 5) * 1800);
+    expect((await cut(samples)).spans).toEqual([
+      [0, 60],
+      [65, 69],
+      [80, 90],
+    ]);
+  });
+
+  it.each([-50, -52, -54])("keeps a voice hardly above a hiss of %i dB", async (hiss) => {
+    const { spans } = await cut(track([quiet(20), voice(-44), quiet(20)], hiss));
+    expect(spans).toEqual([[0, 60]]);
+  });
+
+  it("leaves out faint sounds far below a loud voice", async () => {
+    const { spans } = await cut(track([voice(-3), quiet(5), voice(-55, 200), quiet(5), voice(-3)]));
+    expect(spans).toEqual([
+      [0, 20],
+      [230, 250],
+    ]);
+  });
+
+  it("finds the samples behind a title that names them", async () => {
+    const plain = path.join(dir, "track.wav");
+    const { level } = await cut(track([quiet(5), voice(-45), quiet(5)]));
+    const titled = path.join(dir, "titled.wav");
+    await ffmpeg(["-i", plain, "-metadata", "title=xdata", "-c", "copy", titled]);
+    expect(cutLevel(await measureLevels(titled))).toBe(level);
+    expect(level).toBeLessThan(-45);
+  });
+
   it("refuses a file without samples", async () => {
     const wav = path.join(dir, "empty.wav");
     writeFileSync(wav, "RIFF");
     expect(await measureLevels(wav)).toEqual({ rms: [], peak: [] });
-    writeFileSync(wav, Buffer.alloc(3 << 20));
+    writeFileSync(wav, Buffer.alloc(6 << 20));
     await expect(measureLevels(wav)).rejects.toThrow("no samples");
   });
 });

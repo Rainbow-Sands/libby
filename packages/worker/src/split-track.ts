@@ -66,10 +66,12 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
       0,
       ((await stat(wav)).size - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND,
     );
-    // What can't be measured is cut at the usual level. When the job is being stopped,
-    // the next ffmpeg says so.
-    const level = await measureLevels(wav, signal)
-      .then(cutLevel)
+    // Tried twice, so that one bad read doesn't cost a quiet voice its words. What still
+    // can't be measured is cut at the usual level. When the job is being stopped, the
+    // next ffmpeg says so.
+    const measure = async () => cutLevel(await measureLevels(wav, signal));
+    const level = await measure()
+      .catch(measure)
       .catch((error: unknown) => {
         if (!signal?.aborted) {
           console.error(`[tracks] could not measure track ${target.segmentId}:`, error);
