@@ -26,6 +26,8 @@ export const database = {
   queued: [] as string[],
   // Who plays in the campaign, whose members may all stop a recording.
   members: [] as string[],
+  // Whether only the campaign's members can't be read.
+  membersFail: false,
   // Libby's admins, who may start and stop them too.
   admins: [] as string[],
   // Who plays in the server's other campaign, and its sessions by their status.
@@ -47,6 +49,7 @@ export function resetDatabase(): void {
     recordingsDisk: null,
     queued: [],
     members: [],
+    membersFail: false,
     admins: [],
     otherMembers: [],
     opensNone: false,
@@ -224,11 +227,13 @@ export const fakeDb = {
       dmId: null,
       recordingControl: "members",
     }),
-  getCampaignRoleHolders: (id: string) =>
-    answer({
+  getCampaignRoleHolders: async (id: string) => {
+    if (database.membersFail) throw new Error("can't read the members");
+    return answer({
       memberIds: id === OTHER_CAMPAIGN ? database.otherMembers : database.members,
       adminIds: database.admins,
-    }),
+    });
+  },
   recordRecordingHeartbeat: async (id: string, _run: string, beat?: { startedAt?: Date }) => {
     const recording = await answer(statusOf(id) === "recording");
     const { session } = database;

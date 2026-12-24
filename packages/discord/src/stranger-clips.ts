@@ -42,7 +42,8 @@ export interface StrangerClips {
 export interface StrangerClipsOptions {
   // SessionCompany's.
   knows: (userId: string) => boolean;
-  guests: () => Iterable<string>;
+  // Null while nobody can tell guests from members.
+  guests: () => Iterable<string> | null;
   removable: () => readonly string[];
 }
 
@@ -56,12 +57,14 @@ export function trackStrangerClips(
   // read. It isn't replaced before that: who is in it would count as one of the
   // session's people.
   let written: string | null = null;
+  let onDisk: Omit<StrangerNote, "seenAt"> = NOTHING;
   const readNote = () => {
     if (written !== null) return true;
     try {
       const note = readStrangerNote(sessionDir);
       strangers = new Map([...note.strangers, ...strangers]);
       written = contentOf(note);
+      onDisk = note;
     } catch (error) {
       console.error(`[session] could not read the strangers' clips of ${sessionDir}:`, error);
       return false;
@@ -73,7 +76,13 @@ export function trackStrangerClips(
     if (!readNote()) return;
     strangers = new Map([...strangers].filter(([, userId]) => !knows(userId)));
     // Not those of the process before: this one has looked who is there, or will.
-    const note = { strangers, guests: [...guests()].toSorted(), removable: removable() };
+    const guestsNow = guests();
+    const note = {
+      strangers,
+      guests: guestsNow ? [...guestsNow].toSorted() : onDisk.guests,
+      // A guest nobody noted would be taken for a stranger.
+      removable: guestsNow ? removable() : [],
+    };
     const content = contentOf(note);
     if (content === written && !(alive && note.removable.length > 0)) return;
     try {
@@ -82,8 +91,19 @@ export function trackStrangerClips(
         replaceNote(sessionDir, FILE_NAME, { ...JSON.parse(content), seenAt: sharedMoment() });
       }
       written = content;
+      onDisk = note;
     } catch (error) {
       console.error(`[session] could not note strangers' clips in ${sessionDir}:`, error);
+      // The old note must not take away a clip that stays by now. Without a note
+      // none goes, and it is written again on the next occasion.
+      if (onDisk.removable.every((id) => note.removable.includes(id))) return;
+      try {
+        remove(sessionDir);
+        written = contentOf(NOTHING);
+        onDisk = { ...onDisk, removable: [] };
+      } catch (removeError) {
+        console.error(`[session] could not remove the old note in ${sessionDir}:`, removeError);
+      }
     }
   };
   return {
@@ -138,9 +158,9 @@ const isString = (value: unknown): value is string => typeof value === "string";
 const areIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isString);
 
 function parseMoment(value: unknown): SharedMoment | null {
-  const { boot, awake, up } = (value ?? {}) as Partial<Record<keyof SharedMoment, unknown>>;
-  return isString(boot) && Number.isFinite(awake) && Number.isFinite(up)
-    ? { boot, awake: awake as number, up: up as number }
+  const { boot, awake, up, clock } = (value ?? {}) as Partial<Record<keyof SharedMoment, unknown>>;
+  return isString(boot) && [awake, up, clock].every(Number.isFinite)
+    ? { boot, awake: awake as number, up: up as number, clock: clock as number }
     : null;
 }
 

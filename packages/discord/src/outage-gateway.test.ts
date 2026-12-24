@@ -943,6 +943,44 @@ describe("the gateway and the database gone together, voice back first", () => {
       expect(spoken("ready")).toEqual([ALICE, MALLORY]);
     });
 
+    it("still does when the process between couldn't read the campaign's members", async () => {
+      gateway.move(CAROL, VOICE);
+      await until(() => isInVoice(CAROL));
+      await say(ALICE);
+      await stored(1);
+      database.membersFail = true;
+      await restartWith(CAROL);
+      expect(gateway.joins).toContain(VOICE);
+      setVoice(VoiceConnectionStatus.Ready);
+      gateway.down = true;
+      gateway.drop(false);
+      await until(() => !isGatewayUp(client.guilds.cache.get(GUILD)));
+      setVoice(VoiceConnectionStatus.Signalling);
+      setVoice(VoiceConnectionStatus.Ready);
+      await say(MALLORY);
+      await stored(2);
+      const { strangers, guests, removable } = readStrangerNote(sessionDir);
+      expect([...strangers.values()]).toEqual([MALLORY]);
+      expect({ guests, removable }).toEqual({ guests: [CAROL], removable: [] });
+
+      database.membersFail = false;
+      await restartWith(CAROL, MALLORY);
+      expect(gateway.joins).toContain(VOICE);
+      expect(spoken("ready")).toEqual([ALICE, MALLORY]);
+    });
+
+    it("keeps the clips when the disk took no newer note", async () => {
+      await hearMallory();
+      await stored(2);
+      expect(readStrangerNote(sessionDir).removable).toHaveLength(1);
+      await mkdir(path.join(sessionDir, `${NOTE}.tmp`));
+      await say(ALICE);
+      await stored(3);
+      expect(await readdir(sessionDir)).not.toContain(NOTE);
+      await restartWith(MALLORY);
+      expect(spoken("ready")).toEqual([ALICE, MALLORY, ALICE]);
+    });
+
     it("doesn't go back to someone who was taken out of the campaign", async () => {
       const session = getActiveSession(GUILD)!;
       database.members = [ALICE, CAROL];

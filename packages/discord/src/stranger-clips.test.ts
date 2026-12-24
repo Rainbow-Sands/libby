@@ -6,7 +6,7 @@ import { clipsToRemove, readStrangerNote, trackStrangerClips } from "./stranger-
 
 let dir: string;
 const known = new Set<string>();
-let guests: string[] = [];
+let guests: string[] | null = [];
 let removable: string[] = [];
 const track = () =>
   trackStrangerClips(dir, {
@@ -105,6 +105,10 @@ it("says which clips go, unless the process was gone for long or their speaker b
   expect(seen({ up: now.up - 121_000 })).toEqual([]);
   expect(seen({ up: now.up + 60_000 })).toEqual([]);
   expect(seen({ boot: "another" })).toEqual([]);
+  // The clock can only make it longer.
+  expect(seen({ clock: now.clock - 121_000 })).toEqual([]);
+  expect(seen({ clock: now.clock + 3_600_000 })).toEqual(["m"]);
+  expect(seen({ clock: now.clock + 3_600_000, awake: now.awake - 121_000 })).toEqual([]);
   expect(clipsToRemove({ ...note, seenAt: null }, known)).toEqual([]);
   expect(seen({ awake: now.awake - 100_000 })).toEqual(["m"]);
 });
@@ -127,4 +131,39 @@ it("says when the process was last there, for as long as clips may go", () => {
     removable: [],
     strangers: new Map([["m", "mallory"]]),
   });
+});
+
+it("doesn't leave an old note that would take away a clip that stays by now", async () => {
+  const file = path.join(dir, "stranger-clips.json");
+  const clips = track();
+  removable = ["m"];
+  guests = ["carol"];
+  clips.add("m", "mallory");
+  // A disk that takes no new file, but lets others go.
+  await mkdir(`${file}.tmp`);
+  clips.stillHere();
+  expect(clipsToRemove(readStrangerNote(dir), known)).toEqual(["m"]);
+  removable = [];
+  clips.add("a", "alice");
+  expect(await readdir(dir)).toEqual(["stranger-clips.json.tmp"]);
+  await rm(`${file}.tmp`, { recursive: true });
+  clips.update();
+  expect(readStrangerNote(dir)).toMatchObject({ removable: [], guests: ["carol"] });
+});
+
+it("keeps the guests, and lets no clip go, while nobody can tell guests from members", () => {
+  guests = ["carol"];
+  track().update();
+  guests = null;
+  removable = ["m"];
+  const next = track();
+  next.add("m", "mallory");
+  expect(readStrangerNote(dir)).toMatchObject({
+    guests: ["carol"],
+    removable: [],
+    strangers: new Map([["m", "mallory"]]),
+  });
+  guests = ["bob", "carol"];
+  next.update();
+  expect(readStrangerNote(dir)).toMatchObject({ guests: ["bob", "carol"], removable: ["m"] });
 });

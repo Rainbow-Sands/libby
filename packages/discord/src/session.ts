@@ -1535,7 +1535,7 @@ export function attachRecordingSession(
     guests: () => {
       if (!session.inVoice) return [];
       meetMembers();
-      return metRecord ? [...company.people()].filter((id) => !membersOnce.has(id)) : [];
+      return metRecord && [...company.people()].filter((id) => !membersOnce.has(id));
     },
     removable: () => (everyoneKnown ? unseen.ofStrangers() : []),
   });

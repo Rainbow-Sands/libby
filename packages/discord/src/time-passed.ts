@@ -36,6 +36,9 @@ export interface SharedMoment {
   // begin anew with a container.
   awake: number;
   up: number;
+  // By the clock, in ms since 1970. Both others may stand still while a virtual
+  // machine is paused.
+  clock: number;
 }
 
 // Null where the computer doesn't say when it was started.
@@ -43,7 +46,7 @@ export function sharedMoment(): SharedMoment | null {
   try {
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     const awake = Number(process.hrtime.bigint() / 1_000_000n);
-    return boot ? { boot, awake, up: Math.round(os.uptime() * 1000) } : null;
+    return boot ? { boot, awake, up: Math.round(os.uptime() * 1000), clock: Date.now() } : null;
   } catch {
     return null;
   }
@@ -55,5 +58,7 @@ export function msSinceShared(moment: SharedMoment | null): number | null {
   if (!moment || !now || moment.boot !== now.boot) return null;
   const passed = [now.awake - moment.awake, now.up - moment.up];
   // The uptime may only be precise to a hundredth of a second.
-  return passed.every((ms) => ms >= -100) ? Math.max(...passed) : null;
+  if (passed.some((ms) => ms < -100)) return null;
+  // The clock can be set meanwhile, so it only ever makes the time longer.
+  return Math.max(...passed, now.clock - moment.clock);
 }

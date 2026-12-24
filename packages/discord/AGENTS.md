@@ -482,8 +482,10 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   waits, as for a clip that doesn't say whose it is. The note also names the guests who were in the channel (not the campaign's
   members, past ones included), who count as the session's people, and the clips that go
   if only strangers are found (`ofStrangers`). Recovery removes those when it finds only
-  strangers within 2 minutes of the last process, measured by the computer's uptime and
-  never by the clock; otherwise they stay. The message after a restart names the campaign, and is
+  strangers within 2 minutes of the last process, measured by the computer's uptime
+  (the clock can only make it longer); otherwise they stay. While the campaign's members can't
+  be read, the guests noted before stay and no clip may go, and an old note that names
+  a clip which stays by now is deleted when the disk takes no new one. The message after a restart names the campaign, and is
   posted once in a crash loop: a file beside the clips (`restart-note.ts`)
   remembers it until the bot has stayed up for 5 minutes, or has said that nothing
   is being recorded. It is still repeated
