@@ -1280,7 +1280,7 @@ export async function splitTrackOne(
       }
       const wait = await waitTrackSplit(
         job,
-        jobId,
+        { id: jobId, retryCount },
         failure.message,
         storageHoldSeconds(hold?.since),
       );

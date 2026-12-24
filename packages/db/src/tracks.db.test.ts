@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import {
@@ -407,6 +407,24 @@ describe("a track that ran into the time limit (Postgres)", () => {
     expect(await jobsOf(pip)).toEqual([{ id: taken.id, state: "active" }]);
   });
 
+  it("gets no second job when the queue takes the job back at that moment", async () => {
+    const { pip, taken } = await running();
+    let requeued!: Promise<boolean>;
+    await db.transaction(async (tx) => {
+      // As pg-boss does with a job whose worker went silent, not yet committed.
+      await tx.execute(sql`update pgboss.job set state = 'retry' where id = ${taken.id}::uuid`);
+      requeued = requeueTrackOverTime(pip, taken);
+      await vi.waitFor(async () => {
+        const [row] = await db.execute<{ waiting: number }>(sql`
+          select count(*)::int as waiting from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`);
+        expect(row!.waiting).toBe(1);
+      });
+    });
+    await requeued;
+    expect(await jobsOf(pip)).toEqual([{ id: taken.id, state: "retry" }]);
+  });
+
   it("holds its session until the new job is done", async () => {
     const { sessionId, runId, pip, taken, job } = await running();
     await requeueTrackOverTime(pip, taken);
@@ -697,7 +715,11 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect(await requeueTrackOverTime(pip, attempt())).toBe(true);
     expect(await requeueTrackOverTime(job("track-01"), attempt())).toBe(true);
     // Held for the storage in between: a new job of the same run.
-    await waitTrackSplit(pip, randomUUID(), "S3 is away", 60);
+    await db.execute(sql`update pgboss.job set state = 'active'`);
+    const [held] = await jobsOf(pip);
+    expect(await waitTrackSplit(pip, { id: held!.id, retryCount: 0 }, "S3 is away", 60)).toBe(
+      "began",
+    );
     expect(await getTrackSplitTarget(pip)).not.toBeNull();
     expect(await requeueTrackOverTime(pip, attempt())).toBe(false);
     await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);
