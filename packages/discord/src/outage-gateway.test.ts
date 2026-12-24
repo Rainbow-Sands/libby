@@ -42,6 +42,8 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
 });
 
 const { stop } = await import("./commands/stop.ts");
+const { watchGatewayGone } = await import("./gateway.ts");
+const { createProcessShutdown } = await import("./session-shutdown.ts");
 const { endRecovery } = await import("./pending-recovery.ts");
 const { loadRecordingControl } = await import("./commands/recording-control.ts");
 const { attachRecordingSession } = await import("./session.ts");
@@ -54,6 +56,8 @@ const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const {
   closedSessions,
   getActiveSession,
+  getActiveSessions,
+  getEndings,
   getUnfinishedShutdowns,
   removeUnfinishedShutdown,
   setActiveSession,
@@ -667,5 +671,179 @@ describe("the gateway and the database gone together, voice back first", () => {
     await finish(getActiveSession(GUILD)!.end());
     expect(database.queued).toEqual([ALICE, ALICE, ALICE, ALICE]);
     expect(await clearedAway()).toBe(true);
+  });
+});
+
+// Only the bot's clock, in the steps of its timers.
+async function pass(ms: number) {
+  for (let i = 0; i < ms / 5_000; i++) await vi.advanceTimersByTimeAsync(5_000);
+}
+
+describe("a connection that Discord closes", () => {
+  const exit = vi.fn();
+  // At once, while the exit waits for the clips.
+  const gone = vi.fn();
+  let stopping: AbortController;
+
+  // As index.ts does.
+  beforeEach(() => {
+    exit.mockReset();
+    gone.mockReset();
+    stopping = new AbortController();
+    const shutdown = createProcessShutdown({
+      sessions: getActiveSessions,
+      endings: getEndings,
+      disconnect: () => client.destroy(),
+      exit,
+    });
+    watchGatewayGone(client, {
+      onGone: (failure) => {
+        gone(failure);
+        void shutdown({ failure });
+      },
+      signal: stopping.signal,
+    });
+  });
+
+  async function restart() {
+    restartProcess();
+    endRecovery(GUILD);
+    client.removeAllListeners();
+    client = await gateway.connect();
+    gateway.joins.length = 0;
+    const { retries } = await finish(recoverSessions(client, { recordingsDir: root }));
+    await finish(retries);
+  }
+
+  it.each([4004, 4010, 4011, 4012, 4013, 4014])(
+    "for good, with %i: the process exits, and the next one goes on recording",
+    async (code) => {
+      await say(ALICE);
+      gateway.refuse(code);
+      await until(() => exit.mock.calls.length > 0);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`code ${code}`));
+      // Neither ended nor marked as ended, and nothing said was lost.
+      expect(database.status).toBe("recording");
+      expect(await readdir(sessionDir)).not.toContain("stopped.json");
+      await stored(1);
+
+      await restart();
+      expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
+      expect(gateway.joins).toContain(VOICE);
+      expect(database.status).toBe("recording");
+    },
+  );
+
+  it("for good, after somebody stopped the recording: it stays closed", async () => {
+    await say(ALICE);
+    await stored(1);
+    database.down = true;
+    void getActiveSession(GUILD)!
+      .end()
+      .catch(() => {});
+    gateway.refuse(4014);
+    await until(() => exit.mock.calls.length > 0);
+    database.down = false;
+    await restart();
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(gateway.joins).not.toContain(VOICE);
+    expect(database.status).toBe("transcribing");
+  });
+
+  it.each([1000, 4000, 4007, 4008, 4009])(
+    "with %i, which it recovers from: the process stays, and so does the session",
+    async (code) => {
+      const ready = new Promise<void>((resolve) => {
+        for (const event of ["shardReady", "shardResume"] as const)
+          client.once(event, () => resolve());
+      });
+      gateway.refuse(code);
+      await finish(ready);
+      expect(gone).not.toHaveBeenCalled();
+      expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
+    },
+  );
+
+  describe("and never answers the request to resume", () => {
+    // With voice as it was, so the recording goes on meanwhile.
+    async function getStuck() {
+      gateway.answerResumes = false;
+      gateway.drop();
+      await until(() => gateway.resumes === 1);
+      await pass(5_000);
+    }
+
+    it("exits after three minutes, and the next process logs in anew and goes on", async () => {
+      await say(ALICE);
+      await stored(1);
+      await getStuck();
+      await pass(170_000);
+      expect(gone).not.toHaveBeenCalled();
+      expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
+      await pass(5_000);
+      await until(() => exit.mock.calls.length > 0);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(database.status).toBe("recording");
+      expect(await readdir(sessionDir)).not.toContain("stopped.json");
+
+      // Still as silent about resuming, which nobody asks for again.
+      await restart();
+      expect(gateway.identified).toBe(2);
+      expect(gateway.resumes).toBe(1);
+      expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
+      expect(gateway.joins).toContain(VOICE);
+    });
+
+    it("doesn't exit when the process wakes from a pause, or the clock is set", async () => {
+      await getStuck();
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      await pass(10_000);
+      expect(gone).not.toHaveBeenCalled();
+    });
+
+    it("counts anew for a new connection", async () => {
+      await getStuck();
+      await pass(150_000);
+      // Too short for a poll to find it away.
+      gateway.drop();
+      const deadline = performance.now() + 8_000;
+      while (gateway.resumes < 2 && performance.now() < deadline) await sleep(5);
+      expect(gateway.resumes).toBe(2);
+      await sleep(50);
+      await pass(150_000);
+      expect(gone).not.toHaveBeenCalled();
+      await pass(30_000);
+      await until(() => exit.mock.calls.length > 0);
+    });
+
+    it("counts from the last missed event, and not once it is resumed", async () => {
+      await getStuck();
+      for (let i = 0; i < 4; i++) {
+        await pass(150_000);
+        const heard = new Promise((resolve) => client.once("raw", resolve));
+        gateway.dispatch("TYPING_START", {});
+        await heard;
+      }
+      expect(gone).not.toHaveBeenCalled();
+      const resumed = new Promise((resolve) => client.once("shardResume", resolve));
+      gateway.dispatch("RESUMED", {});
+      await resumed;
+      await pass(300_000);
+      expect(gone).not.toHaveBeenCalled();
+    });
+
+    it("isn't watched for while there is no connection, nor in a shutdown", async () => {
+      gateway.down = true;
+      gateway.drop();
+      await pass(600_000);
+      expect(gone).not.toHaveBeenCalled();
+      gateway.down = false;
+      gateway.answerResumes = false;
+      await until(() => gateway.resumes === 1);
+      stopping.abort();
+      await pass(600_000);
+      expect(gone).not.toHaveBeenCalled();
+    });
   });
 });

@@ -9,6 +9,7 @@ import { skipRecapper } from "./commands/skip-recapper.ts";
 import { handleAskMessage } from "./ask/handler.ts";
 import { stopButton } from "./commands/stop-button.ts";
 import { parseStopButtonId } from "./recording-notice.ts";
+import { watchGatewayGone, type GatewayGoneOptions } from "./gateway.ts";
 import { ASK_LIBBY_WORKS, DISCORD_TOKEN, DISCORD_APPLICATION_ID } from "./env.ts";
 import { logClientErrors, runAutocomplete, runCommand } from "./interaction-errors.ts";
 
@@ -58,20 +59,22 @@ export async function keepRegisteringCommands(signal?: AbortSignal): Promise<voi
 // her and read the messages of a reply chain. MessageContent must be switched on
 // in the Discord developer portal (Bot › Privileged Gateway Intents), or Discord
 // refuses the login. Only Ask Libby needs it, so she then comes without.
-export const startBot = async () => {
+// `gone.onGone` hears when only a new process gets her back, once she was logged
+// in. Until then this rejects.
+export const startBot = async (gone: GatewayGoneOptions) => {
   console.log("Starting the bot.");
   try {
-    return await logIn({ canRead: true });
+    return await logIn({ canRead: true, gone });
   } catch (error) {
     if (!(error instanceof Error) || !/disallowed intents/i.test(error.message)) throw error;
     console.error(
       "The Message Content intent is off in the Discord developer portal. Ask Libby is off in Discord; recording works as usual.",
     );
-    return logIn({ canRead: false });
+    return logIn({ canRead: false, gone });
   }
 };
 
-const logIn = async ({ canRead }: { canRead: boolean }) => {
+const logIn = async ({ canRead, gone }: { canRead: boolean; gone: GatewayGoneOptions }) => {
   const bot = new Client({
     intents: [
       GatewayIntentBits.Guilds,
@@ -118,6 +121,7 @@ const logIn = async ({ canRead }: { canRead: boolean }) => {
   });
 
   await bot.login(DISCORD_TOKEN);
+  watchGatewayGone(bot, gone);
   await ready;
 
   return { bot };

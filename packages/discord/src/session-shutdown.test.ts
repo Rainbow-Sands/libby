@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProcessShutdown, finishActiveActivations } from "./session-shutdown.ts";
 
 function deferred() {
@@ -291,6 +291,65 @@ describe("createProcessShutdown", () => {
     saving.resolve();
     await done;
     expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  describe("when Discord won't have the bot back", () => {
+    const failure = "Discord closed the connection for good.";
+    let clock = 0;
+    const exit = vi.fn();
+    const suspend = vi.fn<() => Promise<void>>();
+    const start = () =>
+      createProcessShutdown({
+        sessions: () => [active],
+        disconnect: () => {},
+        exit,
+        now: () => clock,
+      });
+    const active = { suspend };
+    let saving: ReturnType<typeof deferred>;
+
+    beforeEach(() => {
+      vi.resetAllMocks();
+      clock = 0;
+      saving = deferred();
+      suspend.mockReturnValue(saving.promise);
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    it("saves the clips, says why, and exits with 1 to be restarted", async () => {
+      const done = start()({ failure });
+      expect(suspend).toHaveBeenCalledOnce();
+      expect(exit).not.toHaveBeenCalled();
+      saving.resolve();
+      await done;
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining(failure));
+    });
+
+    it("changes nothing about a shutdown under way", async () => {
+      const shutdown = start();
+      const done = shutdown("SIGTERM");
+      clock = 5_000;
+      await shutdown({ failure });
+      expect(exit).not.toHaveBeenCalled();
+      saving.resolve();
+      await done;
+      expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+      expect(console.error).not.toHaveBeenCalled();
+    });
+
+    it("goes on saving when a deploy comes in then, and exits at once on the next signal", async () => {
+      const shutdown = start();
+      void shutdown({ failure });
+      clock = 5_000;
+      await shutdown("SIGTERM");
+      expect(exit).not.toHaveBeenCalled();
+      clock = 10_000;
+      await shutdown("SIGTERM");
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(suspend).toHaveBeenCalledOnce();
+    });
   });
 
   it("suspends a session attached while shutdown is saving clips", async () => {

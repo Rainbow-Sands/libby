@@ -16,7 +16,9 @@ vi.mock("./stop-report.ts", () => ({ finishStoppedNotices: vi.fn() }));
 vi.mock("./unsaved-clips.ts", () => ({ startUnsavedClipRetries: vi.fn() }));
 vi.mock("./reminders.ts", () => ({ startReminderScheduler: vi.fn() }));
 vi.mock("./recording.ts", () => ({ getActiveSessions: vi.fn(), getEndings: vi.fn() }));
-vi.mock("./session-shutdown.ts", () => ({ createProcessShutdown: vi.fn() }));
+const shutdown = vi.fn(async () => {});
+const createProcessShutdown = vi.hoisted(() => vi.fn());
+vi.mock("./session-shutdown.ts", () => ({ createProcessShutdown }));
 
 const bot = {};
 const unhandled: unknown[] = [];
@@ -28,6 +30,7 @@ beforeEach(() => {
   unhandled.length = 0;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   discord.startBot.mockResolvedValue({ bot });
+  createProcessShutdown.mockReturnValue(shutdown);
   recovery.recoverSessions.mockResolvedValue({ retries: Promise.resolve() });
   // The process's own handlers would end the test run.
   const on = process.on.bind(process);
@@ -93,4 +96,21 @@ it("recovers sessions while Discord still refuses the commands", async () => {
   await settle();
   expect(discord.keepRegisteringCommands).toHaveBeenCalledOnce();
   expect(recovery.recoverSessions).toHaveBeenCalledExactlyOnceWith(bot);
+});
+
+it("shuts down, to be restarted, when Discord won't have the bot back", async () => {
+  db.startJobQueue.mockResolvedValue(undefined);
+  await import("./index.ts");
+  await settle();
+  expect(shutdown).not.toHaveBeenCalled();
+  const [signal] = discord.keepRegisteringCommands.mock.lastCall as [AbortSignal];
+  const [{ onGone }] = discord.startBot.mock.lastCall as [
+    { onGone: (failure: string) => void; signal: AbortSignal },
+  ];
+  expect(discord.startBot).toHaveBeenCalledWith({ onGone, signal });
+  onGone("Discord closed the connection for good.");
+  expect(shutdown).toHaveBeenCalledExactlyOnceWith({
+    failure: "Discord closed the connection for good.",
+  });
+  expect(signal.aborted).toBe(true);
 });

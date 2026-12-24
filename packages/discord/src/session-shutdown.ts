@@ -87,7 +87,9 @@ export const DISCONNECT_TIMEOUT_MS = 5_000;
 // own SIGINT: a repeat this soon is the same request, not an impatient one.
 export const REPEAT_SIGNAL_MS = 1_000;
 
-// Handles SIGTERM/SIGINT (a deploy, `docker stop`, Ctrl-C). Each recording
+// Handles SIGTERM/SIGINT (a deploy, `docker stop`, Ctrl-C), and a client Discord
+// won't have back (`failure` says why; the process then exits with 1, to be
+// restarted). Each recording
 // session stops taking new clips and saves the ones in progress, but stays
 // open: startup recovery rejoins its voice channel, so a deploy doesn't end
 // the players' session. Sessions attached while this runs (a /start, a
@@ -102,17 +104,25 @@ export function createProcessShutdown({
   timeoutMs = SHUTDOWN_TIMEOUT_MS,
   disconnectTimeoutMs = DISCONNECT_TIMEOUT_MS,
   now = Date.now,
-}: ProcessShutdownOptions): (signal: string) => Promise<void> {
-  let startedAt: number | null = null;
-  return async (signal) => {
-    if (startedAt !== null) {
-      if (now() - startedAt < REPEAT_SIGNAL_MS) return;
-      console.error(`[shutdown] received ${signal} again, exiting now`);
-      exit(1);
-      return;
+}: ProcessShutdownOptions): (cause: string | { failure: string }) => Promise<void> {
+  let running = false;
+  let signalledAt: number | null = null;
+  return async (cause) => {
+    if (typeof cause === "string") {
+      if (signalledAt !== null) {
+        if (now() - signalledAt < REPEAT_SIGNAL_MS) return;
+        console.error(`[shutdown] received ${cause} again, exiting now`);
+        exit(1);
+        return;
+      }
+      signalledAt = now();
+      console.log(`[shutdown] received ${cause}, saving active clips before exiting`);
+    } else if (!running) {
+      console.error(`[shutdown] ${cause.failure} Saving active clips before exiting.`);
     }
-    startedAt = now();
-    console.log(`[shutdown] received ${signal}, saving active clips before exiting`);
+    // Whatever else happens meanwhile, clips are being saved already.
+    if (running) return;
+    running = true;
 
     // Every session stops taking new clips right away, before any waiting.
     // Then sessions that appeared meanwhile get the same, until none are new.
@@ -138,6 +148,6 @@ export function createProcessShutdown({
     await disconnecting.catch((error: unknown) =>
       console.error("[shutdown] could not disconnect from Discord:", error),
     );
-    exit(0);
+    exit(typeof cause === "string" ? 0 : 1);
   };
 }

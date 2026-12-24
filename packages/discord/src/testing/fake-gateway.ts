@@ -37,6 +37,9 @@ export class FakeGateway {
   answerJoins = true;
   // Whether a dropped session can be resumed.
   resumable = true;
+  // Whether Discord answers a request to resume, or only the heartbeats.
+  answerResumes = true;
+  resumes = 0;
   // Whether new connections are refused, as while the network is down.
   down = false;
   #sessionId = "";
@@ -73,8 +76,11 @@ export class FakeGateway {
     return (this.#http.address() as AddressInfo).port;
   }
 
+  // Again for the client of a process that takes over.
   async connect(): Promise<Client<true>> {
-    await new Promise<void>((resolve) => this.#http.listen(0, "127.0.0.1", resolve));
+    if (!this.#http.listening) {
+      await new Promise<void>((resolve) => this.#http.listen(0, "127.0.0.1", resolve));
+    }
     const client = new Client({
       intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
       rest: { api: `http://127.0.0.1:${this.#port}/api`, retries: 0 },
@@ -101,6 +107,12 @@ export class FakeGateway {
   drop(resume = true): void {
     if (resume) this.#socket?.terminate();
     else this.#socket?.close(4007);
+    this.#socket = null;
+  }
+
+  // Closes the connection with a code of Discord's.
+  refuse(code: number): void {
+    this.#socket?.close(code);
     this.#socket = null;
   }
 
@@ -180,7 +192,9 @@ export class FakeGateway {
       if (op === 6) {
         // "Invalid session, not resumable": the client identifies again.
         if (!this.resumable) return void ws.send(JSON.stringify({ op: 9, d: false }));
+        this.resumes++;
         this.#socket = ws;
+        if (!this.answerResumes) return;
         for (const event of this.#missed.splice(0)) ws.send(JSON.stringify(event));
         this.dispatch("RESUMED", {});
       }

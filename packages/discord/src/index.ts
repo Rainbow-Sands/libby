@@ -32,12 +32,11 @@ const shutdown = createProcessShutdown({
   disconnect: () => bot?.destroy(),
   exit: (code) => process.exit(code),
 });
-for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  process.on(signal, () => {
-    stopping.abort();
-    void shutdown(signal);
-  });
-}
+const stop = (cause: Parameters<typeof shutdown>[0]) => {
+  stopping.abort();
+  void shutdown(cause);
+};
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => stop(signal));
 
 // Not waited for, and whatever needs the queue starts it again. Without a
 // database Libby still has to be there: she remembers who tells her to stop, and
@@ -52,7 +51,11 @@ void startJobQueue().catch((error: unknown) => {
   );
 });
 void keepRegisteringCommands(stopping.signal);
-({ bot } = await startBot());
+// Without Discord nothing is recorded, and only a new process logs in again.
+({ bot } = await startBot({
+  onGone: (failure) => stop({ failure }),
+  signal: stopping.signal,
+}));
 leaveForgottenChannels(bot);
 // recoverSessions handles each session's errors itself and retries failed
 // sessions in the background; this catch keeps any error it missed from

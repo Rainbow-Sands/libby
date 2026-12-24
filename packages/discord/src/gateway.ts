@@ -1,5 +1,12 @@
 import { getVoiceConnection } from "@discordjs/voice";
-import { Events, GatewayOpcodes, Status, type Client, type Guild } from "discord.js";
+import {
+  Events,
+  GatewayCloseCodes,
+  GatewayOpcodes,
+  Status,
+  type Client,
+  type Guild,
+} from "discord.js";
 import { getActiveSession } from "./recording.ts";
 
 // Whether Discord is telling the bot what happens in this server right now.
@@ -79,6 +86,78 @@ export function watchGatewaySessions(
     client.off(Events.GuildAvailable, onAvailable);
     client.off(Events.GuildUnavailable, onUnavailable);
   };
+}
+
+const GONE_HINTS: Partial<Record<number, string>> = {
+  [GatewayCloseCodes.AuthenticationFailed]:
+    "It no longer accepts DISCORD_TOKEN: it was reset in the developer portal (Bot), or is wrong.",
+  [GatewayCloseCodes.DisallowedIntents]:
+    "An intent was switched off in the developer portal (Bot › Privileged Gateway Intents).",
+};
+
+// Discord may be silent for 3 minutes while the bot waits for its session to
+// resume: discord.js itself may need almost 2 to notice a dead connection. Counted
+// in polls, not by the clock, which goes on while the process is paused.
+const RESUME_POLL_MS = 5_000;
+const RESUME_LIMIT_POLLS = 36;
+
+export interface GatewayGoneOptions {
+  // Hears why, before anything else does: discord.js destroys the voice
+  // connections when Discord closes the gateway for good, which would end the
+  // sessions instead of leaving them to the next process.
+  onGone: (failure: string) => void;
+  // Ends the watch, at a shutdown.
+  signal: AbortSignal;
+}
+
+// The bot would stay up without hearing anyone, and only a new process gets it
+// back. Either Discord closed the connection with a code discord.js doesn't
+// reconnect after, or it never answers the request to resume the session, which
+// discord.js waits for without a limit while its heartbeats are answered. Any
+// other loss it recovers from by itself, however long that takes.
+export function watchGatewayGone(client: Client, { onGone, signal }: GatewayGoneOptions): void {
+  const gone = (failure: string) => {
+    stop();
+    onGone(failure);
+  };
+  const onDisconnect = ({ code }: { code: number }) => {
+    const name = GatewayCloseCodes[code] ?? "unknown";
+    const hint = GONE_HINTS[code];
+    gone(
+      `Discord closed the connection for good (code ${code}, ${name}).${hint ? ` ${hint}` : ""}`,
+    );
+  };
+  // By shard, for how many polls it has waited without hearing anything. What was
+  // missed is sent before the answer, so any event starts the count again, and so
+  // does a new connection; the answers to heartbeats aren't events.
+  const silentPolls = new Map<number, number>();
+  const onEvent = (_packet: unknown, shardId: number) => void silentPolls.delete(shardId);
+  const onReconnecting = (shardId: number) => void silentPolls.delete(shardId);
+  const timer = setInterval(() => {
+    for (const [shardId, { status }] of client.ws.shards) {
+      if (status !== Status.Resuming) {
+        silentPolls.delete(shardId);
+        continue;
+      }
+      const polls = (silentPolls.get(shardId) ?? 0) + 1;
+      silentPolls.set(shardId, polls);
+      if (polls < RESUME_LIMIT_POLLS) continue;
+      gone("Discord never answered the request to resume the connection.");
+      return;
+    }
+  }, RESUME_POLL_MS);
+  timer.unref();
+  const stop = () => {
+    clearInterval(timer);
+    signal.removeEventListener("abort", stop);
+    client.off(Events.ShardDisconnect, onDisconnect);
+    client.off(Events.Raw, onEvent);
+    client.off(Events.ShardReconnecting, onReconnecting);
+  };
+  client.prependListener(Events.ShardDisconnect, onDisconnect);
+  client.on(Events.Raw, onEvent);
+  client.on(Events.ShardReconnecting, onReconnecting);
+  signal.addEventListener("abort", stop, { once: true });
 }
 
 function botVoiceChannelId(guild: Guild): string | null {

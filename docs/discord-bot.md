@@ -53,6 +53,10 @@ channel during the session is there, and ends the session if only other people
 are. Recording also ends if the bot is removed from the server or loses View
 Channel or Connect.
 
+If Discord closes the bot's connection for good, because its token was reset or an
+intent was switched off, or never answers its request to resume it, the bot writes the cause to its log and exits, for Docker to
+restart it. It then goes on with the recording if it can log in again.
+
 ## Asking Libby in Discord
 
 Mention the bot (`@Libby who is Oskar?`) or reply to one of its messages, and
