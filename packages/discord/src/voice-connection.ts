@@ -53,6 +53,10 @@ interface BotPresence {
   gatewayUp: () => boolean;
   // It asked to join, and Discord hasn't put it in a channel since.
   asked: boolean;
+  // Nobody could have been recorded yet, so asking once more can wait.
+  joining: boolean;
+  // Taken for a removal only because no answer came.
+  guessed: boolean;
 }
 
 // When a recording of this process left voice, by server, though it had just asked
@@ -122,11 +126,15 @@ export function joinRecordingVoiceChannel(
     onThere: null,
     gatewayUp: () => true,
     asked: false,
+    joining: false,
+    guessed: false,
   };
   let libraryJoinedAt: number | null = null;
   const mayJoin = () => {
     // It would bring back a bot that someone removed, and hide that.
     if (presence.unsureLeft) return false;
+    // Once it has asked twice, a leave can't be taken for its own any more.
+    if (presence.joining && requests > 0 && ownLeaveIsDue()) return false;
     if (joiningHere) return true;
     const now = performance.now();
     if (libraryJoinedAt !== null && now - libraryJoinedAt < LIBRARY_REJOIN_EVERY_MS) return false;
@@ -134,12 +142,16 @@ export function joinRecordingVoiceChannel(
     return true;
   };
   let requests = 0;
+  const ownLeaveIsDue = () => {
+    const since = ownLeaves.get(options.guildId);
+    return since !== undefined && performance.now() - since < OWN_LEAVE_MS;
+  };
   // Whether it may be the leave that this process asked for. Counts once. After a
   // second request to join, the answer to that one could hide a removal.
   const isOwnLeave = () => {
-    const since = ownLeaves.get(options.guildId);
+    const due = ownLeaveIsDue();
     ownLeaves.delete(options.guildId);
-    return requests < 2 && since !== undefined && performance.now() - since < OWN_LEAVE_MS;
+    return requests < 2 && due;
   };
   const remove = () => {
     presence.unsureLeft = false;
@@ -149,8 +161,12 @@ export function joinRecordingVoiceChannel(
   const waitForAnswer = () => {
     unsureTimer = setTimeout(() => {
       // Without the gateway no answer can come.
-      if (presence.gatewayUp()) remove();
-      else waitForAnswer();
+      if (!presence.gatewayUp()) {
+        waitForAnswer();
+        return;
+      }
+      presence.guessed = true;
+      remove();
     }, OWN_LEAVE_MS);
   };
   const onVoiceState = (state: { channel_id: string | null; session_id: string }) => {
@@ -388,6 +404,9 @@ export function restartedMessage(campaignName: string): string {
 }
 
 export const REMOVED_REASON = "Libby was disconnected from the voice channel";
+// Before anyone could be recorded: either somebody disconnected her, or Discord
+// never answered.
+export const NO_ANSWER_REASON = "Libby didn't get into the voice channel";
 export const DENIED_REASON = "Libby is no longer allowed to join the voice channel";
 const CLOSED_REASON = "Libby lost the connection to the voice channel";
 export const TOO_LONG_REASON = `${CLOSED_REASON} for more than 6 hours`;
@@ -602,7 +621,12 @@ export function superviseVoiceConnection(
   };
   const mayRecord = () => {
     if (stopped || presence?.unsureLeft) return false;
-    if (!unconfirmed && !awaiting) return true;
+    if (!unconfirmed && !awaiting) {
+      if (!joined && !isReady()) return false;
+      // Also when it had to wait until it was known that nobody removed the bot.
+      if (!joined) join();
+      return true;
+    }
     // Away, or it can't be told who is there.
     if (!isReady() || (unconfirmed && !gatewayUp())) return false;
     if (outageIsTooLong()) {
@@ -621,7 +645,7 @@ export function superviseVoiceConnection(
   // is up can't tell.
   const confirm = async () => {
     const waiting = () =>
-      !stopped && isReady() && (unconfirmed || (awaiting && (outageSince !== null || !joined)));
+      !stopped && isReady() && (!joined || unconfirmed || (awaiting && outageSince !== null));
     while (waiting() && !mayRecord()) {
       nowAway();
       await sleep(t.gatewayPollMs);
@@ -630,6 +654,7 @@ export function superviseVoiceConnection(
 
   const join = () => {
     joined = true;
+    if (presence) presence.joining = false;
     missed = false;
     outageSince = null;
     away = saidAway = false;
@@ -724,13 +749,13 @@ export function superviseVoiceConnection(
       giveUp(TOO_LONG_REASON);
       return;
     }
-    if (unconfirmed || (awaiting && (!joined || warning !== "none"))) {
+    if (!joined || unconfirmed || (awaiting && warning !== "none")) {
       void confirm();
     } else if (awaiting) {
       // Mended, but still nobody to record.
       outageSince = null;
       away = saidAway = false;
-    } else if (!joined || warning !== "none") {
+    } else if (warning !== "none") {
       resumed();
     } else {
       // A drop the library mended by itself in seconds isn't worth a message.
@@ -969,7 +994,7 @@ export function superviseVoiceConnection(
   };
   const onDestroyed = () => giveUp(CLOSED_REASON);
   const presence = presences.get(connection);
-  const onRemoved = () => giveUp(REMOVED_REASON);
+  const onRemoved = () => giveUp(presence?.guessed && !joined ? NO_ANSWER_REASON : REMOVED_REASON);
   // Nobody is recorded until it is known whether someone removed the bot. The
   // voice state that says so has everyone looked at again.
   const onUnsureLeft = () => {
@@ -1005,6 +1030,7 @@ export function superviseVoiceConnection(
     presence.onUnsureLeft = onUnsureLeft;
     presence.onThere = onThere;
     presence.gatewayUp = gatewayUp;
+    presence.joining = !joined;
   }
   for (const status of notReadyStatuses) connection.on(status, onNotReady);
   connection.on(VoiceConnectionStatus.Ready, onReady);
@@ -1018,9 +1044,7 @@ export function superviseVoiceConnection(
     if (isDestroyed()) onDestroyed();
     else if (presence?.removed) onRemoved();
     else if (connection.state.status !== VoiceConnectionStatus.Ready) onNotReady();
-    else if (joined || unconfirmed) return;
-    else if (awaiting) void confirm();
-    else join();
+    else if (!joined) void confirm();
   });
 
   const unsureForGood = () => giveUp(restarting ? NOT_RESUMED_REASON : CLOSED_REASON);
@@ -1033,7 +1057,7 @@ export function superviseVoiceConnection(
     mayRecord,
     awaySince,
     voiceReplaced,
-    guildGone: onRemoved,
+    guildGone: () => giveUp(REMOVED_REASON),
     unsureForGood,
     awaitPeople,
     mustCheck: () => unconfirmed,

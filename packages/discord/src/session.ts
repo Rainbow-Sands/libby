@@ -61,6 +61,7 @@ import {
   DENIED_REASON,
   joinRecordingVoiceChannel,
   NEW_GATEWAY_SESSION_LEAD_MS,
+  NO_ANSWER_REASON,
   REMOVED_REASON,
   NOT_RESUMED_REASON,
   STRANGERS_REASON,
@@ -1657,6 +1658,7 @@ export function attachRecordingSession(
       // A /start that still waits hasn't noticed this session yet, and would
       // begin to record.
       if (reason === REMOVED_REASON) endStarts(guildId, "removed");
+      if (reason === NO_ANSWER_REASON) endStarts(guildId, "unjoinable");
       if (!session.inVoice) {
         whyNeverJoined = whyLost(reason);
         endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));

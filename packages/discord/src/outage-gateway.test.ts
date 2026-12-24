@@ -96,7 +96,7 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
   };
 });
 
-const { start } = await import("./commands/start.ts");
+const { ENDED_REPLIES, start } = await import("./commands/start.ts");
 const { stop } = await import("./commands/stop.ts");
 const { isGatewayUp, watchGatewayGone } = await import("./gateway.ts");
 const { createProcessShutdown } = await import("./session-shutdown.ts");
@@ -1930,6 +1930,91 @@ describe("a voice channel that the session's people have left", () => {
         await answer(null);
         expect(getActiveSession(GUILD)).toBeNull();
         await until(removed);
+      });
+
+      describe("and before the new recording is in voice", () => {
+        async function takeOverSlowly() {
+          await come(MALLORY);
+          await posted(2);
+          gateway.answerJoins = false;
+          gateway.joins.length = 0;
+          connection()!.rejoin();
+          const one = startCommand(MALLORY, OTHER_CAMPAIGN);
+          const started = start.handler(one as never);
+          await until(() => gateway.joins.length === 3);
+          expect(live().campaignId).toBe(OTHER_CAMPAIGN);
+          return { one, started };
+        }
+
+        it("says that she records only once it is known that nobody removed her", async () => {
+          const { one, started } = await takeOverSlowly();
+          await answer(VOICE);
+          await answer(null);
+          setVoice(VoiceConnectionStatus.Ready);
+          await say(MALLORY);
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(live().inVoice).toBe(false);
+          expect(one.followUp).not.toHaveBeenCalled();
+          expect(await readdir(path.join(root, GUILD, live().sessionId))).toContain(
+            "failed-start.json",
+          );
+          await answer(VOICE);
+          expect(live().inVoice).toBe(true);
+          await finish(started);
+          expect(one.followUp).toHaveBeenCalledOnce();
+          await say(MALLORY);
+          await stored(2);
+          expect(heard()).toEqual([ALICE, MALLORY]);
+        });
+
+        it("doesn't say that she was disconnected when Discord may just not have answered", async () => {
+          const { one, started } = await takeOverSlowly();
+          await answer(VOICE);
+          await answer(null);
+          setVoice(VoiceConnectionStatus.Ready);
+          await finish(started);
+          expect(reply(one)).toBe(ENDED_REPLIES.unjoinable);
+          expect(getActiveSession(GUILD)).toBeNull();
+          expect(gateway.posts.some((post) => post.includes("was disconnected"))).toBe(false);
+        });
+
+        it("says so when somebody did it for certain", async () => {
+          const { one, started } = await takeOverSlowly();
+          await answer(VOICE);
+          await answer(null);
+          await answer(VOICE);
+          await answer(null);
+          await finish(started);
+          expect(reply(one)).toBe(ENDED_REPLIES.removed);
+          expect(getActiveSession(GUILD)).toBeNull();
+        });
+
+        it("asks again only once the old answers are in or overdue, so they end nothing", async () => {
+          const { one, started } = await takeOverSlowly();
+          // As when voice fails at once.
+          connection()!.rejoin();
+          await sleep(20);
+          expect(gateway.joins).toHaveLength(3);
+          await answer(VOICE);
+          await answer(null);
+          await answer(VOICE);
+          expect(live().campaignId).toBe(OTHER_CAMPAIGN);
+          connection()!.rejoin();
+          await until(() => gateway.joins.length === 4);
+          setVoice(VoiceConnectionStatus.Ready);
+          await finish(started);
+          expect(one.followUp).toHaveBeenCalledOnce();
+        });
+
+        it("goes on asking when no old answer comes", async () => {
+          const { started } = await takeOverSlowly();
+          followTimers(6_000);
+          connection()!.rejoin();
+          await until(() => gateway.joins.length > 3);
+          setVoice(VoiceConnectionStatus.Ready);
+          await finish(started);
+          expect(live().inVoice).toBe(true);
+        });
       });
 
       it("takes any leave for a removal when she hadn't asked", async () => {

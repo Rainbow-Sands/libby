@@ -269,6 +269,7 @@ const { openRestartNote } = await import("./restart-note.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
 const {
   DENIED_REASON,
+  NO_ANSWER_REASON,
   NOT_RESUMED_REASON,
   REMOVED_REASON,
   restartedMessage,
@@ -3599,6 +3600,10 @@ it("has left voice before another recording takes over", async () => {
   expect(events).toContain("left voice");
   // Or it would still be in the way.
   expect(getActiveSession(GUILD)).toBeNull();
+  // What it says of that comes a moment later.
+  await runUntilSettled(session.settled);
+  await settle();
+  expect(sent).toHaveLength(1);
 });
 
 describe("a session before Libby is in voice", () => {
@@ -3685,6 +3690,11 @@ describe("a session before Libby is in voice", () => {
       },
     ],
     ["unjoinable", "she tried for hours", ({ supervisor }) => supervisor.onLost("too long")],
+    [
+      "unjoinable",
+      "Discord never says whether she is let in",
+      ({ supervisor }) => supervisor.onLost(NO_ANSWER_REASON),
+    ],
     ["closed", "an admin closed it", ({ supervisor }) => supervisor.onClosed()],
   ])("ends as %s when %s, and leaves nothing behind", async (reason, _how, end) => {
     const attached = attach();
