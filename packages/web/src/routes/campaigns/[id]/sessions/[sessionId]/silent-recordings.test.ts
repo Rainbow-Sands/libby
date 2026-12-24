@@ -1,5 +1,6 @@
 import { render } from "svelte/server";
 import { expect, it, vi } from "vitest";
+import { silentRecordingsAdvice } from "$lib/silent-recordings";
 
 // The note about a player's file in which Libby couldn't hear anyone.
 
@@ -90,4 +91,23 @@ it("shows any name as it is", () => {
   const turned = body("done", { silentRecordings: silent("\u202eMor\u2069gan") });
   expect(turned).toContain("<bdi>\u202eMorgan</bdi>'s recording");
   expect(turned).not.toMatch(/[\u2066-\u2069]/);
+});
+
+it("shows the names in what to do about it as they are, too", () => {
+  const some = {
+    total: 4,
+    players: [
+      { username: "<b>Ünï</b>", silent: 1, of: 2 },
+      { username: "\u202ePip", silent: 1, of: 2 },
+    ],
+    nobody: false,
+    tookTrialSlot: true,
+  };
+  const html = body("done", {
+    silentRecordings: some,
+    silentAdvice: silentRecordingsAdvice(some, { onTrial: false }),
+  });
+  expect(html).toContain(
+    "Play <bdi>&lt;b>Ünï&lt;/b></bdi>'s and <bdi>\u202ePip</bdi>'s recordings to check.",
+  );
 });

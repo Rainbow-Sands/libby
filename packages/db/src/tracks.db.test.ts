@@ -256,6 +256,21 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
     }
   });
 
+  it("says so whatever was heard in the campaign's other sessions", async () => {
+    const campaignId = await createCampaign();
+    const heard = await upload(["lyra"], campaignId);
+    await completeTrackSplit(heard.job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await transcribeClip(heard.sessionId, "track-01-00001");
+    const { sessionId, runId, job } = await upload(["lyra", "pip"], campaignId);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await completeTrackSplit(job("track-02"), []);
+    await transcribeClip(sessionId, "track-01-00001", null);
+    await aggregate(runId);
+    await completeProcessingRun(runId);
+    expect((await getSilentRecordings(sessionId))!.nobody).toBe(true);
+    expect((await listSilentRecordings(campaignId)).get(sessionId)!.nobody).toBe(true);
+  });
+
   it("doesn't say so of a session with a transcript", async () => {
     const { sessionId, runId, job } = await upload(["lyra", "pip"]);
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
