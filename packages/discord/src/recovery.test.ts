@@ -2665,11 +2665,14 @@ describe("clips left for sessions that closed while the bot was away", () => {
       }
       db.getRecoverableSessionsForGuild.mockResolvedValue([]);
       db.getClosedSessionDirs.mockResolvedValue([]);
+      vi.stubEnv("RECORDINGS_DIR", roots[0]);
+      vi.stubEnv("RECORDINGS_FALLBACK_DIR", roots[1]);
       await (
-        await recoverSessions(fakeBot(["guild-1"]), { recordingsDir: roots })
+        await recoverSessions(fakeBot(["guild-1"]))
       ).retries;
       expect(db.getClosedSessionDirs).toHaveBeenCalledExactlyOnceWith("guild-1", ["s1", "s2"]);
     } finally {
+      vi.unstubAllEnvs();
       for (const root of roots) await rm(root, { recursive: true, force: true });
     }
   });

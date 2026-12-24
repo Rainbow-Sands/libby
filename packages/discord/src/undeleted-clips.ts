@@ -1,4 +1,3 @@
-import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   type FoundUndeletedClips,
@@ -6,6 +5,7 @@ import {
   getSessionsWithUndeletedClips,
   saveUndeletedClips,
 } from "@rainbot/db";
+import { readdir } from "./disk.ts";
 import { refusedRemovals } from "./clip-files.ts";
 import { findRecordingsDisk } from "./clip-folder.ts";
 import { isSetAsideOf, readRemovedClips } from "./removed-clips.ts";

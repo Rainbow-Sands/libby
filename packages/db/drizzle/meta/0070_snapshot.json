@@ -1,5 +1,5 @@
 {
-  "id": "f2037772-e6c6-4ecb-8e55-82047689be2e",
+  "id": "6efe6ec7-4056-41dc-b967-09ecc15cb8de",
   "prevId": "e9471664-6493-431b-84a9-9d54f64d8c44",
   "version": "7",
   "dialect": "postgresql",
@@ -1973,7 +1973,7 @@
         },
         "state": {
           "name": "state",
-          "type": "varchar(10)",
+          "type": "varchar(20)",
           "primaryKey": false,
           "notNull": true
         },
@@ -2002,7 +2002,7 @@
         },
         "recorder_problems_state_check": {
           "name": "recorder_problems_state_check",
-          "value": "\"recorder_problems\".\"state\" in ('none', 'fallback', 'waiting')"
+          "value": "\"recorder_problems\".\"state\" in ('none', 'none-waiting', 'fallback', 'waiting', 'unread')"
         }
       },
       "isRLSEnabled": false

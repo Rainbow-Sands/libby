@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "./disk.ts";
 import { writeNote } from "./removed-clips.ts";
 
 // Whether a clip that isn't there is really gone. A clip's local file is the

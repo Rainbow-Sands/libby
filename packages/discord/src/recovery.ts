@@ -6,7 +6,6 @@ import {
   type VoiceBasedChannel,
   type VoiceState,
 } from "discord.js";
-import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   failProcessingRun,
@@ -19,6 +18,7 @@ import {
   storedErrorMessage,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
+import { readdir } from "./disk.ts";
 import { attachRecordingSession } from "./session.ts";
 import {
   addUnfinishedShutdown,

@@ -16,9 +16,9 @@ import {
   storedErrorMessage,
 } from "@rainbot/db";
 import prism from "prism-media";
-import { rm } from "node:fs/promises";
 import path from "path";
 import { randomUUID } from "node:crypto";
+import { rm } from "./disk.ts";
 import {
   addUnfinishedShutdown,
   type CarriedOn,

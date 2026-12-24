@@ -1,12 +1,26 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as fs from "node:fs/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const saveRecorderProblem = vi.hoisted(() => vi.fn());
-vi.mock("@rainbot/db", () => ({ saveRecorderProblem }));
+const { saveRecorderProblem, saved, unknown } = vi.hoisted(() => ({
+  saveRecorderProblem: vi.fn(),
+  saved: { state: null as string | null },
+  unknown: new Set<string>(),
+}));
+vi.mock("@rainbot/db", () => ({
+  saveRecorderProblem,
+  getRecorderProblem: async () => saved.state && { state: saved.state },
+  getKnownSessionIds: async (ids: string[]) => ids.filter((id) => !unknown.has(id)),
+}));
 const live = vi.hoisted(() => ({ sessions: [] as { sessionId: string }[] }));
 vi.mock("./recording.ts", () => ({ getActiveSessions: () => live.sessions }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, statfs: vi.fn(actual.statfs) };
+});
 
 const { checkRecordingsFolder } = await import("./recordings-check.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
@@ -18,7 +32,11 @@ let session: string;
 
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  saveRecorderProblem.mockReset();
+  saveRecorderProblem.mockReset().mockImplementation(async (_kind, found) => {
+    saved.state = found;
+  });
+  saved.state = null;
+  unknown.clear();
   live.sessions = [];
   base = await mkdtemp(path.join(tmpdir(), "recordings-check-"));
   usual = path.join(base, "usual");
@@ -78,11 +96,77 @@ it("doesn't wait for clips that are never uploaded, or for notes", async () => {
   expect(await state()).toBeNull();
 });
 
-it("changes nothing when it can't tell what is in the fallback folder", async () => {
+const unsaved = async () => {
   await mkdir(path.join(session, "clips"), { recursive: true });
+  await writeFile(path.join(session, "clips", "c1.ogg"), "audio");
+};
+
+it("still warns of the audio in the fallback folder when neither takes any more", async () => {
+  await unsaved();
+  await chmod(usual, 0o500);
+  // Nearly full, so that nothing new begins there.
+  vi.mocked(fs.statfs).mockResolvedValueOnce({ bavail: 1, bsize: 4096 } as never);
+  expect(await state()).toBe("none-waiting");
+  vi.mocked(fs.statfs).mockResolvedValueOnce({ bavail: 1, bsize: 4096 } as never);
+  await rm(path.join(session, "clips", "c1.ogg"));
+  expect(await state()).toBe("none");
+  vi.mocked(fs.statfs).mockResolvedValueOnce({ bavail: 1, bsize: 4096 } as never);
+  live.sessions = [{ sessionId: "s1" }];
+  expect(await state()).toBe("none-waiting");
+});
+
+it("says that the fallback folder can't be read, when it was in use before", async () => {
+  await unsaved();
   await chmod(path.join(session, "clips"), 0o000);
-  await checkRecordingsFolder();
-  expect(saveRecorderProblem).not.toHaveBeenCalled();
+  expect(await state()).toBeNull();
+  await chmod(usual, 0o500);
+  await chmod(fallback, 0o500);
+  expect(await state()).toBe("none");
+  expect(await state()).toBe("none");
+  for (const before of ["fallback", "unread"]) {
+    saved.state = before;
+    expect(await state()).toBe("none-waiting");
+  }
+  await chmod(usual, 0o700);
+  for (const before of ["fallback", "unread"]) {
+    saved.state = before;
+    expect(await state()).toBe("unread");
+  }
+  saved.state = "none";
+  expect(await state()).toBeNull();
+  saved.state = "unread";
+  await chmod(path.join(session, "clips"), 0o700);
+  expect(await state()).toBe("waiting");
+});
+
+it("goes by the audio it finds when another part can't be read", async () => {
+  await unsaved();
+  const locked = path.join(fallback, "guild-0");
+  await mkdir(locked);
+  await chmod(locked, 0o000);
+  expect(await state()).toBe("waiting");
+  await chmod(locked, 0o700);
+});
+
+it("doesn't wait for a session that the database doesn't know, and says so once", async () => {
+  await unsaved();
+  unknown.add("s1");
+  expect(await state()).toBeNull();
+  expect(await state()).toBeNull();
+  const lines = vi.mocked(console.error).mock.calls.filter(([line]) => line.includes(session));
+  expect(lines).toHaveLength(1);
+  live.sessions = [{ sessionId: "s1" }];
+  expect(await state()).toBe("waiting");
+});
+
+it("stays while only one server's folder can't be written to", async () => {
+  const server = path.join(usual, "123");
+  await mkdir(server);
+  expect(await state()).toBeNull();
+  await chmod(server, 0o500);
+  expect(await state()).toBe("fallback");
+  await chmod(server, 0o700);
+  expect(await state()).toBeNull();
 });
 
 it("goes on after the database was away, and checks once more when asked meanwhile", async () => {

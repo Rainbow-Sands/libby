@@ -161,14 +161,23 @@ and many systems empty at a restart.
 #### When the folder can't be written to
 
 Before every recording Libby writes a file to `RECORDINGS_DIR`. When that fails
-several times, or takes more than 5 seconds, she records in her fallback folder
+several times, takes more than 5 seconds, or leaves less than 100 MB free, she records in her fallback folder
 instead (`RECORDINGS_FALLBACK_DIR`, by default `rainbot-fallback` in the temporary
-directory), if at least 100 MB are free there. When neither works, `/start` says that she can't
+directory), if at least 100 MB are free there. If they aren't, she goes on in `RECORDINGS_DIR` for as long as
+it takes anything, and waits up to 45 seconds for a folder that is only slow. When neither works, `/start` says that she can't
 save audio. The failures page shows both under **Recordings folder**. She goes
 back to `RECORDINGS_DIR` with the first recording after it works again. A
 recording stays in the folder it began in, also when the other one works again or Libby restarts
 meanwhile. When its folder can't take a small note, such as who asked her to stop or which clips aren't
 the session's, the note goes to the other folder.
+
+She leaves a folder alone while its disk doesn't answer at all, such as a network mount whose
+server is gone. Sessions in the other folder go on as usual, and those in that one are finished
+once it answers.
+
+She doesn't use a fallback folder that another user of the computer made in a directory where
+everyone may make some, such as `/tmp`, nor a link of theirs. The log says so. She makes her own so that nobody else
+can read it.
 
 **By default the fallback folder is inside the container, and a new container
 starts without it.** A deploy, `docker compose up` after a change, and
@@ -178,20 +187,29 @@ waits for them, as Libby can't tell a lost folder from a missing disk, until you
 failures page. A recording that is under way goes on in the new container, without those clips. So while the entry is on the failures page:
 
 1. Repair the disk without replacing the container: free space, mount it again or
-   correct its permissions on the host. `docker compose restart discord` is fine,
-   as it keeps the container.
+   correct its permissions on the host. A disk that was mounted again on the host only shows in the
+   container after `docker compose restart discord`, which is fine, as it keeps the container.
 2. If the container has to be replaced, for example to change a mount, end all recordings first and wait until
    no `clips` folder in the fallback folder holds an `.ogg` file. That needs the
-   storage and the database, but not the broken disk. Or copy the folder out with
-   `docker cp` and put it back at the same path in the new container before the
-   bot starts.
+   storage and the database, but not the broken disk. A session that was stopped while the
+   database was down has to be closed by then too: there is no `stopped.json` left. Its note is lost
+   with the container, and she could record that session again. Or keep the folder: `docker compose stop discord`, copy it
+   out with `docker cp`, `docker compose up --no-start discord`, copy it in at the same path, and
+   `docker compose up -d discord`. A plain `up` would start the bot before the copy is there.
 
 The entry goes away by itself once `RECORDINGS_DIR` works and everything in the
 fallback folder is uploaded. Libby checks at startup, at every `/start` and about every 5
 minutes. If its "Last checked" is much older, the bot isn't running or can't reach the database.
 
-To keep that audio in a new container too, set `RECORDINGS_FALLBACK_DIR` to a volume on
-another disk than `RECORDINGS_DIR`. Don't change it while audio is waiting there.
+To keep that audio in a new container too, set `RECORDINGS_FALLBACK_DIR` to a folder on a volume on
+another disk than `RECORDINGS_DIR`. The setting alone isn't enough: the volume also needs a line under
+`volumes:` of the `discord` service in `docker-compose.yml`.
+
+**Before you change `RECORDINGS_DIR` or `RECORDINGS_FALLBACK_DIR`,** end all recordings and wait until neither
+folder has an `.ogg` file in a `clips` folder, a `stopped.json` or a `removed-clips.json`. Libby looks only in the two folders that
+are set. Audio left in another one isn't uploaded. Without a note left there she could record a session again that
+someone stopped, or keep a clip of someone who wasn't part of it. If she can tell from the folder that
+stayed the same, the log warns of it at the next start.
 
 #### Moving the folder
 

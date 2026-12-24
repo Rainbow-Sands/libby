@@ -4,7 +4,7 @@
 // server is not real: a test says when the voice connection is up.
 import { EventEmitter } from "node:events";
 import { rmSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -20,6 +20,7 @@ import {
   OTHER_CAMPAIGN,
   resetDatabase,
 } from "./testing/fake-database.ts";
+import { breakFolder, broken } from "./testing/broken-folder.ts";
 import {
   ALICE,
   BOT,
@@ -41,7 +42,8 @@ vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 // everything else would have to wait for is counted.
 const disk = vi.hoisted(() => ({ slow: false, heldUp: 0, flushes: [] as (() => void)[] }));
 vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
+  const { breakableSync } = await import("./testing/broken-folder.ts");
+  const actual = breakableSync(await importOriginal<typeof import("node:fs")>());
   const waits = () => void (disk.slow && disk.heldUp++);
   return {
     ...actual,
@@ -57,7 +59,8 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const { breakableAsync } = await import("./testing/broken-folder.ts");
+  const actual = breakableAsync(await importOriginal<typeof import("node:fs/promises")>());
   const open = async (...args: Parameters<typeof actual.open>) => {
     const handle = await actual.open(...args);
     const sync = handle.sync.bind(handle);
@@ -109,11 +112,12 @@ const { busyClips } = await import("./clip-files.ts");
 const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { readStrangerNote } = await import("./stranger-clips.ts");
-const { noteDirs } = await import("./recordings-dir.ts");
+const { otherSessionDir } = await import("./recordings-dir.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { listEarlierPeople, listStrangersClips } = await import("./session-people.ts");
 const { unsureMessage } = await import("./recovery-notice.ts");
 const { forgetOwnLeaves, restartedMessage } = await import("./voice-connection.ts");
+const { lookAtDisks } = await import("./disk.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const {
@@ -454,7 +458,11 @@ describe("a recording that ended while the database was down, and a restart befo
 
   it.each([
     ["nobody had spoken", false, () => []],
-    ["the list of removed clips could not be written", true, () => noteDirs(sessionDir)],
+    [
+      "the list of removed clips could not be written",
+      true,
+      () => [sessionDir, otherSessionDir(sessionDir)!],
+    ],
     ["only the other recordings folder took that list", true, () => [sessionDir]],
   ])("doesn't go back to the strangers it ended among, when %s", async (_case, spoke, refusing) => {
     const inTheWay = refusing().map((dir) => path.join(dir, "removed-clips.json.tmp"));
@@ -2663,5 +2671,107 @@ describe("a voice channel that the session's people have left", () => {
         await stored(2);
       });
     });
+  });
+});
+
+describe.each([
+  ["RECORDINGS_DIR", "RECORDINGS_FALLBACK_DIR"],
+  ["RECORDINGS_FALLBACK_DIR", "RECORDINGS_DIR"],
+])("a session in %s while %s is broken", (own, setting) => {
+  let other: string;
+  let otherSession: string;
+
+  beforeEach(async () => {
+    other = await mkdtemp(path.join(tmpdir(), "broken-folder-"));
+    otherSession = path.join(other, GUILD, SESSION);
+    await mkdir(otherSession, { recursive: true });
+    vi.stubEnv(own, root);
+    vi.stubEnv(setting, other);
+  });
+  afterEach(async () => {
+    breakFolder(null);
+    await chmod(otherSession, 0o700).catch(() => {});
+    await rm(other, { recursive: true, force: true });
+  });
+
+  const kinds: [string, () => Promise<void>][] = [
+    [
+      "can't be read (EACCES)",
+      async () => {
+        await mkdir(otherSession, { recursive: true });
+        await chmod(otherSession, 0o000);
+      },
+    ],
+    [
+      "is a file (ENOTDIR)",
+      async () => {
+        await rm(other, { recursive: true });
+        await writeFile(other, "");
+      },
+    ],
+    ["gives I/O errors", async () => breakFolder(other)],
+    [
+      "never answers",
+      async () => {
+        breakFolder(other, "hangs");
+        await lookAtDisks();
+      },
+    ],
+  ];
+
+  describe.each(kinds)("because it %s", (_kind, breakIt) => {
+    // Without holding up anything, and with one thread at most that waits.
+    afterEach(() => {
+      expect(broken.heldUp).toBe(0);
+      expect(broken.waiting.length).toBeLessThanOrEqual(1);
+    });
+
+    it("is closed by /stop", async () => {
+      await say(ALICE);
+      await breakIt();
+      await runStop();
+      await until(() => database.status === "transcribing");
+      expect(database.queued).toEqual([ALICE]);
+      expect(await clearedAway()).toBe(true);
+    });
+
+    it("goes on after a restart", async () => {
+      await say(ALICE);
+      await finish(getActiveSession(GUILD)!.suspend());
+      restartProcess();
+      await breakIt();
+      const { retries } = await finish(recoverSessions(client));
+      await until(() => getActiveSession(GUILD) !== null);
+      await finish(retries);
+      expect(database.status).toBe("recording");
+    });
+
+    it("has its clips saved by the pass once it is closed", async () => {
+      database.uploadsFail = true;
+      await say(ALICE);
+      await runStop();
+      await until(() => database.status !== "recording" && !getActiveSession(GUILD));
+      database.uploadsFail = false;
+      await breakIt();
+      await finish(retryUnsavedClips([other, root]));
+      expect(database.queued).toEqual([ALICE]);
+      expect(await clearedAway()).toBe(true);
+    });
+  });
+
+  it("waits rather than record on when its own folder takes no notes", async () => {
+    await say(ALICE);
+    database.down = true;
+    breakFolder(null);
+    await mkdir(path.join(sessionDir, "stopped.json"));
+    await runStop();
+    expect(await readdir(otherSession)).toContain("stopped.json");
+    // This process knows where the note went, though the own folder is fine again.
+    await rm(path.join(sessionDir, "stopped.json"), { recursive: true });
+    breakFolder(other);
+    expect(() => readStopMark(sessionDir)).toThrow("EIO");
+    breakFolder(null);
+    expect(readStopMark(sessionDir)).not.toBeNull();
+    database.down = false;
   });
 });

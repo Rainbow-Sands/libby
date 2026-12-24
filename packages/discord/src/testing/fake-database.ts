@@ -33,6 +33,8 @@ export const database = {
   // Who plays in the server's other campaign, and its sessions by their status.
   otherMembers: [] as string[],
   others: new Map<string, string>(),
+  // Whether storage takes no clip.
+  uploadsFail: false,
   // Refuses to open any.
   opensNone: false,
   // The open session recovery finds, if the test has one.
@@ -52,6 +54,7 @@ export function resetDatabase(): void {
     membersFail: false,
     admins: [],
     otherMembers: [],
+    uploadsFail: false,
     opensNone: false,
     session: null,
   });
@@ -98,6 +101,10 @@ export const fakeWorker = {
   },
   completeAudioSegment: async (_session: string, _run: string, file: string, ref: SegmentRef) => {
     await reach();
+    if (database.uploadsFail) {
+      database.rows.get(ref.segmentId)!.audioStatus = "failed";
+      throw new Error("storage is away");
+    }
     // First: without its file a clip isn't saved, and a test that waits for the
     // clip finds the file gone.
     await rm(file);

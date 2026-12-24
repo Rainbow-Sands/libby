@@ -1,6 +1,6 @@
-import { access, readdir } from "node:fs/promises";
 import path from "node:path";
 import { getClosedSessionDirs, saveUnusedClips, type FoundUnusedClips } from "@rainbot/db";
+import { access, readdir } from "./disk.ts";
 import { checkClipAudio } from "./clip-files.ts";
 import { findRecordingsDisk } from "./clip-folder.ts";
 import { getActiveSessions } from "./recording.ts";

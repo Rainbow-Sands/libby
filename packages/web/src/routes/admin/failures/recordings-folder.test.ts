@@ -1,4 +1,5 @@
 import { render } from "svelte/server";
+import type { RecorderProblemState } from "@rainbot/db";
 import { expect, it, vi } from "vitest";
 import { NO_OUTAGES } from "$lib/server/session-problems";
 
@@ -9,7 +10,7 @@ vi.mock("$app/state", () => ({
 
 const { default: Page } = await import("./+page.svelte");
 
-function shown(state: "none" | "fallback" | "waiting" | null): string {
+function shown(state: RecorderProblemState | null): string {
   const { body } = render(Page, {
     props: {
       form: null,
@@ -42,6 +43,14 @@ it.each([
   [
     "none",
     "Libby can't save audio, so no campaign can record. Neither RECORDINGS_DIR nor her fallback folder can take files. Check that the disk is mounted, writable and not full.",
+  ],
+  [
+    "none-waiting",
+    "Libby can't save audio for new recordings: neither RECORDINGS_DIR nor her fallback folder can take more. Don't replace her container while this entry is here: audio in her fallback folder that isn't uploaded yet would be lost. Check that the disk is mounted, writable and not full.",
+  ],
+  [
+    "unread",
+    "Libby can save audio in RECORDINGS_DIR again, but she can't read her fallback folder, so she can't tell if any audio there still needs uploading. Don't replace her container while this entry is here, or any audio there could be lost. Check that the folder is there and readable.",
   ],
   [
     "fallback",

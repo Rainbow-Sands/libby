@@ -277,6 +277,7 @@ export {
   finishClosingSession,
   getAudioSegmentsForRecovery,
   getClosedSessionDirs,
+  getKnownSessionIds,
   getSegmentAudioStatuses,
   getRecoverableSessionsForGuild,
   getRecentlyStoppedRecordings,

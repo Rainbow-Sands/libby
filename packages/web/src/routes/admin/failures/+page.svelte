@@ -142,6 +142,16 @@
         {#if data.recordingsFolder.state === "none"}
           Libby can't save audio, so no campaign can record. Neither <code class="url">RECORDINGS_DIR</code>
           nor her fallback folder can take files. Check that the disk is mounted, writable and not full.
+        {:else if data.recordingsFolder.state === "none-waiting"}
+          Libby can't save audio for new recordings: neither <code class="url">RECORDINGS_DIR</code>
+          nor her fallback folder can take more. Don't replace her container while this entry is here:
+          audio in her fallback folder that isn't uploaded yet would be lost. Check that the disk is
+          mounted, writable and not full.
+        {:else if data.recordingsFolder.state === "unread"}
+          Libby can save audio in <code class="url">RECORDINGS_DIR</code> again, but she can't read
+          her fallback folder, so she can't tell if any audio there still needs uploading. Don't
+          replace her container while this entry is here, or any audio there could be lost. Check that
+          the folder is there and readable.
         {:else if data.recordingsFolder.state === "fallback"}
           Libby can't save audio in <code class="url">RECORDINGS_DIR</code>, so she's using her fallback
           folder. Don't replace her container while this entry is here: audio in that folder that isn't

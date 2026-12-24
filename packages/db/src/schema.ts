@@ -1069,7 +1069,7 @@ export const recorderProblems = pgTable(
   "recorder_problems",
   {
     kind: varchar("kind", { length: 20 }).$type<RecorderProblemKind>().primaryKey(),
-    state: varchar("state", { length: 10 }).$type<RecorderProblemState>().notNull(),
+    state: varchar("state", { length: 20 }).$type<RecorderProblemState>().notNull(),
     since: timestamp("since", { withTimezone: true }).notNull(),
     checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
   },

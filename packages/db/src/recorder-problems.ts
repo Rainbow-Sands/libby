@@ -14,7 +14,7 @@ export interface RecorderProblem {
   checkedAt: Date;
 }
 
-const now = sql<Date>`(now() at time zone 'UTC')`;
+const now = sql<Date>`now()`;
 
 // What a check found; null when all is well. `since` is when this state began.
 export async function saveRecorderProblem(

@@ -1,5 +1,5 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { existsSync, rmSync, writeFileSync } from "./disk.ts";
 
 const FILE_NAME = "restart-announced";
 

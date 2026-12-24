@@ -1,5 +1,3 @@
-import { renameSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import {
   getAudioSegmentsForRecovery,
@@ -17,6 +15,17 @@ import {
   removeAudioSegments,
   type SegmentRef,
 } from "@rainbot/worker";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  renameSync,
+  rm,
+  rmdir,
+  statSync,
+  writeFileSync,
+} from "./disk.ts";
 import {
   forgetFolderMadeAgain,
   isClipFolderMissing,

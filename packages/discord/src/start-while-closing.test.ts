@@ -220,9 +220,12 @@ vi.mock("./voice-connection.ts", async (importOriginal) => ({
 }));
 
 // The disk is real, and most tests here drive the time.
-vi.mock("./recordings-dir.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./recordings-dir.ts")>();
-  return { ...actual, pickRecordingsDir: vi.fn(async () => actual.recordingsDir()) };
+vi.mock("./folder-choice.ts", async (importOriginal) => {
+  const { recordingsDir } = await import("./recordings-dir.ts");
+  return {
+    ...(await importOriginal<typeof import("./folder-choice.ts")>()),
+    pickRecordingsDir: vi.fn(async () => recordingsDir()),
+  };
 });
 const recordingsCheck = vi.hoisted(() => ({ checkRecordingsFolder: vi.fn(async () => {}) }));
 vi.mock("./recordings-check.ts", () => recordingsCheck);

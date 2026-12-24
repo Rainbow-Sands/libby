@@ -19,7 +19,10 @@ root `AGENTS.md` for workspace-wide conventions.
   saying so in its notice.
 - `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
 - `unused-clips.ts` — tells the database which clips are in `unusable/`.
-- `recordings-dir.ts` — where recordings go: `RECORDINGS_DIR`, or the fallback folder.
+- `recordings-dir.ts` — the folders recordings may be in: `RECORDINGS_DIR` and the fallback.
+- `folder-choice.ts` — which of them takes a new recording.
+- `disk.ts` — every file call in them, so that a disk that hangs can't stop the bot.
+- `note-places.ts` — a session's notes, which may be in either folder.
 - `recordings-check.ts` — says on the failures page when that folder is in trouble.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
@@ -331,9 +334,14 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   session's clips stay in the folder it began in. Whatever looks for sessions, clips or
   notes looks in every one of `recordingsDirs()`. When a session's own disk refuses
   `stopped.json`, `stop-asked.json`, `failed-start.json` or `removed-clips.json`, the note goes to the same
-  place in the other folder (`otherSessionDir`), and a note in either counts (`noteDirs`).
+  place in the other folder, and a note in either counts (`note-places.ts`). Only the session's own folder may
+  hold things up: when just the other one can't be read, it has no note, unless this process wrote one there
+  or the own folder takes none.
   `checkRecordingsFolder` keeps the entry on the failures page until no clip waits in the
   fallback folder any more, and never takes it away because a check failed to run.
+- Never import `node:fs` for anything in a recordings folder: use `disk.ts`. It has at most one
+  asynchronous call under way in each folder. While one has had no answer for 5 seconds, every call there fails at once,
+  so a disk that hangs reads like one that fails to say, and holds one thread. It is looked at every 10 seconds.
 - Nobody is told that Libby records before she is in voice. The session is active
   from `attachRecordingSession` on, with `inVoice` false until the supervisor's
   `onJoined`, which also sets `startedAt` (the next heartbeat saves it). `/start` waits for `joined`

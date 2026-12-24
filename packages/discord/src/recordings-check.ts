@@ -1,13 +1,14 @@
-import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { saveRecorderProblem, type RecorderProblemState } from "@rainbot/db";
-import { getActiveSessions } from "./recording.ts";
 import {
-  findRecordingsDir,
-  freeBytes,
-  MIN_FALLBACK_BYTES,
-  recordingsDirs,
-} from "./recordings-dir.ts";
+  getKnownSessionIds,
+  getRecorderProblem,
+  saveRecorderProblem,
+  type RecorderProblemState,
+} from "@rainbot/db";
+import { readdir } from "./disk.ts";
+import { findRecordingsDir, takesFiles } from "./folder-choice.ts";
+import { getActiveSessions } from "./recording.ts";
+import { configuredDirs, isRefused } from "./recordings-dir.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 
 const isMissing = (error: unknown) =>
@@ -27,8 +28,7 @@ async function list(dir: string): Promise<string[]> {
 // removed, never will be. A directory with only notes has no clips/.
 async function holdsAudio(sessionDir: string): Promise<boolean> {
   if (!(await list(sessionDir)).includes("clips")) return false;
-  const id = path.basename(sessionDir);
-  if (getActiveSessions().some(({ sessionId }) => sessionId === id)) return true;
+  if (isLive(sessionDir)) return true;
   const removed = readRemovedClips(sessionDir);
   return (await list(path.join(sessionDir, "clips"))).some((file) => {
     const { name, ext } = path.parse(file);
@@ -36,26 +36,69 @@ async function holdsAudio(sessionDir: string): Promise<boolean> {
   });
 }
 
-// Rejects when the disk doesn't say.
-async function hasAudioIn(root: string): Promise<boolean> {
-  for (const guildId of await list(root)) {
-    for (const sessionId of await list(path.join(root, guildId))) {
-      if (await holdsAudio(path.join(root, guildId, sessionId))) return true;
+const isLive = (sessionDir: string) =>
+  getActiveSessions().some(({ sessionId }) => sessionId === path.basename(sessionDir));
+
+// Sessions already said to be unknown to the database.
+const strange = new Set<string>();
+
+// "unreadable" when none was found, but not everything could be looked at. Audio of a
+// session that the database doesn't know is never uploaded, so nothing waits for it.
+async function findAudioIn(root: string): Promise<"some" | "none" | "unreadable"> {
+  let unreadable = false;
+  const failed = (error: unknown): never[] => {
+    if (!unreadable) console.error(`[recordings] can't look for audio in ${root}:`, error);
+    unreadable = true;
+    return [];
+  };
+  const holding: string[] = [];
+  const guildIds = await readdir(root).catch((error: NodeJS.ErrnoException) =>
+    error.code === "ENOENT" ? [] : failed(error),
+  );
+  for (const guildId of guildIds) {
+    for (const sessionId of await list(path.join(root, guildId)).catch(failed)) {
+      const sessionDir = path.join(root, guildId, sessionId);
+      if ((await holdsAudio(sessionDir).catch(failed)) === true) holding.push(sessionDir);
     }
   }
-  return false;
+  const known = new Set(await getKnownSessionIds(holding.map((dir) => path.basename(dir))));
+  const waiting = holding.filter((dir) => {
+    if (known.has(path.basename(dir)) || isLive(dir)) return true;
+    if (!strange.has(dir)) {
+      console.error(
+        `[recordings] the database doesn't know the session in ${dir}, so its audio stays there and is never uploaded`,
+      );
+    }
+    strange.add(dir);
+    return false;
+  });
+  if (waiting.length) return "some";
+  return unreadable ? "unreadable" : "none";
+}
+
+// Whether each server's own folder there takes files, for those that have one.
+async function everyServerWorks(root: string): Promise<boolean> {
+  for (const guildId of await list(root).catch(() => [])) {
+    if (/^\d+$/.test(guildId) && !(await takesFiles(path.join(root, guildId)))) return false;
+  }
+  return true;
 }
 
 async function findState(): Promise<RecorderProblemState | null> {
-  const [usual, fallback] = recordingsDirs();
   const dir = await findRecordingsDir();
-  if (!dir) return "none";
-  if (dir !== usual) return "fallback";
-  const free = await freeBytes(usual);
-  if (free !== null && free < MIN_FALLBACK_BYTES) {
-    console.error(`[recordings] only ${Math.floor(free / 2 ** 20)} MB left in ${usual}`);
+  const [usual, fallback] = configuredDirs();
+  if (dir !== null && dir !== usual) return "fallback";
+  if (dir && !(await everyServerWorks(dir))) return "fallback";
+  let audio: Awaited<ReturnType<typeof findAudioIn>> = "none";
+  if (fallback) audio = isRefused(fallback) ? "unreadable" : await findAudioIn(fallback);
+  if (audio === "unreadable") {
+    // A fallback folder that was never used holds nothing that could be lost.
+    const before = (await getRecorderProblem("recordings-folder"))?.state ?? "none";
+    if (before === "none") audio = "none";
   }
-  return fallback && (await hasAudioIn(fallback)) ? "waiting" : null;
+  if (!dir) return audio === "none" ? "none" : "none-waiting";
+  if (audio === "none") return null;
+  return audio === "some" ? "waiting" : "unread";
 }
 
 let checking: Promise<void> | null = null;

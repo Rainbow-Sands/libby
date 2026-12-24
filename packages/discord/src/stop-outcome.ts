@@ -1,4 +1,3 @@
-import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   getSegmentAudioStatuses,
@@ -9,6 +8,7 @@ import {
   waitsForMissingClips,
 } from "@rainbot/db";
 
+import { readdir } from "./disk.ts";
 import { retryForADay } from "./post-retry.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 import { readStopped, RECAP_ON_ITS_WAY, type StoppedRecap } from "./commands/dm-access.ts";

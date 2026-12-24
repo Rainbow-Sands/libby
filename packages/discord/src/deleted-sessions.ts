@@ -1,6 +1,6 @@
-import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { getDeletedSessionIds } from "@rainbot/db";
+import { readdir, rm } from "./disk.ts";
 import { getActiveSessions } from "./recording.ts";
 
 // Deletes what is left on disk of sessions someone deleted. Only a session

@@ -52,10 +52,10 @@ vi.mock("../stop-report.ts", () => report);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 // The disk is real, and most tests here drive the time.
 const folders = vi.hoisted(() => ({ pickRecordingsDir: vi.fn() }));
-vi.mock("../recordings-dir.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../recordings-dir.ts")>();
-  folders.pickRecordingsDir.mockImplementation(async () => actual.recordingsDir());
-  return { ...actual, ...folders };
+vi.mock("../folder-choice.ts", async (importOriginal) => {
+  const { recordingsDir } = await import("../recordings-dir.ts");
+  folders.pickRecordingsDir.mockImplementation(async () => recordingsDir());
+  return { ...(await importOriginal<typeof import("../folder-choice.ts")>()), ...folders };
 });
 const check = vi.hoisted(() => ({ checkRecordingsFolder: vi.fn(async () => {}) }));
 vi.mock("../recordings-check.ts", () => check);
@@ -72,7 +72,7 @@ const {
   stillJoiningMessage,
   WAITING_REPLY,
 } = await import("./start.ts");
-const { NoRecordingsDirError } = await import("../recordings-dir.ts");
+const { NoRecordingsDirError } = await import("../folder-choice.ts");
 const { endStarts, SLOW_ANSWER_MS, START_WAIT_MS, startsUnderWay } =
   await import("../start-attempt.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying } =
@@ -584,6 +584,18 @@ describe("/start while the database is away", () => {
     expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ embeds: expect.any(Array) }),
     );
+  });
+
+  it("chooses the folder once for all its tries, as a session's files stay together", async () => {
+    folders.pickRecordingsDir.mockClear();
+    folders.pickRecordingsDir.mockResolvedValueOnce("/fallback");
+    const { running } = await wait();
+    back();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await running;
+    expect(folders.pickRecordingsDir).toHaveBeenCalledOnce();
+    expect(db.getCampaignsForGuild.mock.calls.length).toBeGreaterThan(1);
+    expect(worker.startRecordingSession.mock.calls[0]![0].sessionDir).toMatch(/^\/fallback\//);
   });
 
   it("gives up after two minutes, and says again that nothing was recorded", async () => {

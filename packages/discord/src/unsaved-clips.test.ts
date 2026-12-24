@@ -31,6 +31,9 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
   return { ...clipFiles, checkClipAudio, RetryPass, shuffled };
 });
 
+const folder = vi.hoisted(() => ({ checkRecordingsFolder: vi.fn() }));
+vi.mock("./recordings-check.ts", () => folder);
+
 const { nameRecordingsDisk } = await import("./clip-folder.ts");
 const { retryUnsavedClips, startUnsavedClipRetries } = await import("./unsaved-clips.ts");
 const { forgetRemovedClips, noteRemovedClips } = await import("./removed-clips.ts");
@@ -373,6 +376,27 @@ describe("clips of a closed session whose folder is missing", () => {
 });
 
 describe("startUnsavedClipRetries", () => {
+  it("looks in both recordings folders, and then whether they work", async () => {
+    const fallback = await mkdtemp(path.join(tmpdir(), "unsaved-clips-fallback-"));
+    vi.stubEnv("RECORDINGS_DIR", root);
+    vi.stubEnv("RECORDINGS_FALLBACK_DIR", fallback);
+    const stopping = new AbortController();
+    try {
+      await mkdir(path.join(fallback, "guild-3", "session-guild-3"), { recursive: true });
+      startUnsavedClipRetries({ intervalMs: 5, signal: stopping.signal });
+      await vi.waitFor(() => expect(folder.checkRecordingsFolder).toHaveBeenCalledTimes(2));
+      expect([...new Set(saved())]).toEqual([
+        "session-guild-1",
+        "session-guild-2",
+        "session-guild-3",
+      ]);
+    } finally {
+      stopping.abort();
+      vi.unstubAllEnvs();
+      await rm(fallback, { recursive: true, force: true });
+    }
+  });
+
   it("keeps retrying, one pass at a time, until stopped", async () => {
     let finish!: () => void;
     clipFiles.saveUnsavedClips.mockImplementationOnce(

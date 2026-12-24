@@ -1,9 +1,12 @@
 import { sql } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { db } from "./client.ts";
+import { RECORDER_PROBLEM_STATES } from "./domain.ts";
+import { getKnownSessionIds } from "./recording.ts";
 import { getRecorderProblem, saveRecorderProblem } from "./recorder-problems.ts";
 import { recorderProblems } from "./schema.ts";
 import { countOpenSessionProblems } from "./session-problems.ts";
+import { startRecording } from "./testing/fixtures.ts";
 
 const KIND = "recordings-folder";
 const age = () =>
@@ -27,6 +30,20 @@ it("keeps since when the bot has had the same trouble, and when it last looked",
   const worse = (await getRecorderProblem(KIND))!;
   expect(worse.state).toBe("none");
   expect(worse.since).toEqual(worse.checkedAt);
+});
+
+it("takes every state, and none that the pages don't know", async () => {
+  for (const state of RECORDER_PROBLEM_STATES) {
+    await saveRecorderProblem(KIND, state);
+    expect(await getRecorderProblem(KIND)).toMatchObject({ state });
+  }
+  await expect(saveRecorderProblem(KIND, "other" as never)).rejects.toThrow();
+});
+
+it("knows which sessions there are", async () => {
+  const { sessionId } = await startRecording();
+  expect(await getKnownSessionIds([sessionId, "nobody"])).toEqual([sessionId]);
+  expect(await getKnownSessionIds([])).toEqual([]);
 });
 
 it("counts in the header's badge until all is well", async () => {

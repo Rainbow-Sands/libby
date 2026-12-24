@@ -21,4 +21,8 @@ COPY packages/storage ./packages/storage
 COPY packages/worker ./packages/worker
 COPY packages/discord ./packages/discord
 
+# Every file and host name lookup takes one of these threads. With the usual 4, a few
+# uploads from a disk that hangs would hold up everything else.
+ENV UV_THREADPOOL_SIZE=16
+
 ENTRYPOINT ["node", "packages/discord/src/index.ts"]

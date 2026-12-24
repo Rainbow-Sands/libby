@@ -1,0 +1,200 @@
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ANSWER_LIMIT_MS } from "./disk.ts";
+import {
+  findRecordingsDir,
+  MIN_FREE_BYTES,
+  NoRecordingsDirError,
+  pickRecordingsDir,
+  prepareRecordingsDirs,
+} from "./folder-choice.ts";
+import { recordingsDirs } from "./recordings-dir.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const { open, statfs, lstat } = actual;
+  return { ...actual, open: vi.fn(open), statfs: vi.fn(statfs), lstat: vi.fn(lstat) };
+});
+const { chmod, lstat, mkdir, mkdtemp, open, readdir, rm, stat, statfs, symlink } =
+  await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+
+const lock = async (dir: string) => {
+  await mkdir(dir, { recursive: true });
+  await chmod(dir, 0o500);
+};
+
+// Megabytes below what is enough, in RECORDINGS_DIR and then in the fallback.
+const left = (...missing: number[]) => {
+  for (const mb of missing) {
+    vi.mocked(fs.statfs).mockResolvedValueOnce({
+      bavail: MIN_FREE_BYTES / 4096 - mb * 256,
+      bsize: 4096,
+    } as never);
+  }
+};
+
+describe("the place for a new recording", () => {
+  let base: string;
+  let usual: string;
+  let fallback: string;
+
+  beforeEach(async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    base = await mkdtemp(path.join(tmpdir(), "recordings-dir-"));
+    usual = path.join(base, "usual");
+    fallback = path.join(base, "fallback");
+    vi.stubEnv("RECORDINGS_DIR", usual);
+    vi.stubEnv("RECORDINGS_FALLBACK_DIR", fallback);
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.mocked(fs.open).mockReset().mockImplementation(open);
+    vi.mocked(fs.lstat).mockReset().mockImplementation(lstat);
+    vi.mocked(fs.statfs).mockReset().mockImplementation(statfs);
+    await chmod(path.join(usual, "guild-1"), 0o700).catch(() => {});
+    await chmod(usual, 0o700).catch(() => {});
+    await chmod(fallback, 0o700).catch(() => {});
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("is RECORDINGS_DIR, where nothing is left of the check", async () => {
+    expect(await pickRecordingsDir("guild-1")).toBe(usual);
+    expect(await readdir(path.join(usual, "guild-1"))).toEqual([]);
+    expect(await readdir(base)).toEqual(["usual"]);
+  });
+
+  it("is the same for two who ask at once, in the order they asked", async () => {
+    const order: string[] = [];
+    const ask = async (who: string) => {
+      const dir = await pickRecordingsDir("guild-1");
+      order.push(who);
+      return dir;
+    };
+    expect(await Promise.all([ask("first"), ask("second")])).toEqual([usual, usual]);
+    expect(order).toEqual(["first", "second"]);
+    expect(fs.open).toHaveBeenCalledOnce();
+
+    vi.mocked(fs.open).mockRejectedValueOnce(new Error("EIO"));
+    expect(await Promise.all([ask("third"), ask("fourth")])).toEqual([usual, usual]);
+    expect(order.slice(2)).toEqual(["third", "fourth"]);
+  });
+
+  it("isn't another one after a single failed write", async () => {
+    vi.mocked(fs.open).mockRejectedValueOnce(new Error("EIO"));
+    expect(await pickRecordingsDir("guild-1")).toBe(usual);
+    expect(fs.open).toHaveBeenCalledTimes(2);
+  });
+
+  it("is the fallback while RECORDINGS_DIR can't take a file, and no longer", async () => {
+    await lock(usual);
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    await chmod(usual, 0o700);
+    expect(await pickRecordingsDir("guild-1")).toBe(usual);
+  });
+
+  it("is the fallback when only the server's own folder can't take one", async () => {
+    await lock(path.join(usual, "guild-1"));
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    expect(await pickRecordingsDir("guild-2")).toBe(usual);
+    await chmod(path.join(usual, "guild-1"), 0o700);
+  });
+
+  it("is none when neither can, or the fallback is nearly full", async () => {
+    await lock(usual);
+    left(1);
+    expect(await findRecordingsDir()).toBeNull();
+    await lock(fallback);
+    await expect(pickRecordingsDir("guild-1")).rejects.toThrow(NoRecordingsDirError);
+  });
+
+  it("is the one with room when RECORDINGS_DIR is nearly full, and that one when none has any", async () => {
+    left(1, 0);
+    expect(await findRecordingsDir()).toBe(fallback);
+    left(1, 1);
+    expect(await findRecordingsDir()).toBe(usual);
+    left(1, 0);
+    await lock(fallback);
+    expect(await findRecordingsDir()).toBe(usual);
+  });
+
+  it("doesn't wait for a disk that hangs, nor writes there again meanwhile", async () => {
+    const disk = Promise.withResolvers<never>();
+    vi.mocked(fs.open).mockImplementationOnce(() => disk.promise);
+    const began = performance.now();
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    expect(performance.now() - began).toBeLessThan(ANSWER_LIMIT_MS + 2_000);
+
+    const calls = () =>
+      vi.mocked(fs.open).mock.calls.filter(([file]) => String(file).startsWith(usual)).length;
+    expect(calls()).toBe(1);
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    expect(calls()).toBe(1);
+
+    disk.reject(new Error("EIO"));
+    await vi.waitFor(async () => expect(await pickRecordingsDir("guild-1")).toBe(usual));
+  }, 15_000);
+
+  it("is tested by one call for the whole disk, however many servers ask", async () => {
+    const disk = Promise.withResolvers<never>();
+    vi.mocked(fs.open).mockImplementationOnce(() => disk.promise);
+    const asked = Array.from({ length: 6 }, (_, i) => pickRecordingsDir(`guild-${i}`));
+    expect(new Set(await Promise.all(asked))).toEqual(new Set([fallback]));
+    const calls = vi.mocked(fs.open).mock.calls.filter(([f]) => String(f).startsWith(usual));
+    expect(calls).toHaveLength(1);
+    disk.reject(new Error("EIO"));
+  }, 15_000);
+
+  it("is a slow RECORDINGS_DIR after all when the fallback failed too", async () => {
+    await lock(fallback);
+    vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+      await sleep(ANSWER_LIMIT_MS + 1_000);
+      return open(...args);
+    });
+    expect(await pickRecordingsDir("guild-1")).toBe(usual);
+  }, 15_000);
+
+  it("keeps the fallback folder to herself", async () => {
+    await lock(usual);
+    await pickRecordingsDir("guild-1");
+    expect((await stat(fallback)).mode & 0o777).toBe(0o700);
+  });
+
+  // Only root can give a folder to somebody else, so what the disk says is made up.
+  const stranger = (file: string) =>
+    vi.mocked(fs.lstat).mockImplementation(async (asked) => {
+      const real = await lstat(asked as string);
+      return Object.assign(real, String(asked) === file && { uid: 4242 }) as never;
+    });
+
+  it.each(["folder", "link"])("isn't a %s that someone else put there", async (what) => {
+    await chmod(base, 0o777);
+    const target = path.join(base, "target");
+    await mkdir(target);
+    await (what === "link" ? symlink(target, fallback) : mkdir(fallback));
+    stranger(fallback);
+    expect(await pickRecordingsDir("guild-1")).toBe(usual);
+    await lock(path.join(usual, "guild-1"));
+    await expect(pickRecordingsDir("guild-1")).rejects.toThrow(NoRecordingsDirError);
+    expect(recordingsDirs()).toEqual([usual]);
+    // Nobody else could have made it, as with a volume.
+    await chmod(base, 0o755);
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+  });
+
+  it("warns once at startup that a folder isn't one of the two any more", async () => {
+    for (const dir of [usual, fallback]) await mkdir(dir);
+    await prepareRecordingsDirs();
+    await prepareRecordingsDirs();
+    expect(console.error).not.toHaveBeenCalled();
+    const another = path.join(base, "another");
+    vi.stubEnv("RECORDINGS_DIR", another);
+    await prepareRecordingsDirs();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(usual));
+    vi.mocked(console.error).mockClear();
+    await prepareRecordingsDirs();
+    expect(console.error).not.toHaveBeenCalled();
+  });
+});

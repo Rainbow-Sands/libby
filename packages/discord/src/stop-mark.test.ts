@@ -1,11 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fsPromises from "node:fs/promises";
 import { noteFailedStart } from "./failed-start.ts";
 import { closedSessions, noteStartedHere } from "./recording.ts";
-import { noteRemovedClips } from "./removed-clips.ts";
+import { noteRemovedClips, readRemovedClips } from "./removed-clips.ts";
 import {
   forgetStopAskers,
   keepStopAskers,
@@ -89,6 +97,9 @@ describe("a note that the session's own disk refuses", () => {
     expect(readdirSync(other())).toEqual([]);
     forgetStopAskers(dir("s1"));
     expect(readStopAskers(dir("s1"))).toEqual([]);
+    writeFileSync(path.join(other(), "stop-asked.json"), '{"userIds":["alice"]}');
+    forgetStopAskers(dir("s1"));
+    expect(readStopAskers(dir("s1"))).toEqual([]);
   });
 
   it("reaches sessions that are only in the fallback folder", () => {
@@ -99,6 +110,42 @@ describe("a note that the session's own disk refuses", () => {
     markEarlierSessionsStopped("guild-1");
     expect(recordingHadEnded(other(), "run-1")).not.toBeNull();
   });
+});
+
+describe("a note whose place is gone, or damaged", () => {
+  // As a link to a disk that isn't mounted: nothing can be made there.
+  beforeEach(() => symlinkSync(path.join(root, "nowhere", "deep"), path.join(root, "guild-1")));
+
+  it("is the mark of a stop, which goes to the other folder", () => {
+    markStopped(dir("s1"), STOPPED_AT);
+    expect(readdirSync(other())).toEqual(["stopped.json"]);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+  });
+
+  it("is who asked, which goes nowhere", () => {
+    expect(noteAsker(dir("s1"), "alice")).toBe(false);
+    expect(existsSync(other())).toBe(false);
+  });
+});
+
+it("goes by the good one of two marks", () => {
+  for (const place of [dir("s1"), other()]) mkdirSync(place, { recursive: true });
+  writeFileSync(path.join(dir("s1"), "stopped.json"), "{");
+  writeFileSync(path.join(other(), "stopped.json"), JSON.stringify({ stoppedAt: STOPPED_AT }));
+  expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+});
+
+it("counts a list of clips to remove as damaged when one of two is", () => {
+  noteRemovedClips(dir("s1"), ["c1"], ["al"]);
+  for (const [bad, good] of [
+    [dir("s1"), other()],
+    [other(), dir("s1")],
+  ] as const) {
+    for (const place of [bad, good]) mkdirSync(place, { recursive: true });
+    writeFileSync(path.join(good, "removed-clips.json"), '["c1"]');
+    writeFileSync(path.join(bad, "removed-clips.json"), "[");
+    expect(readRemovedClips(dir("s1"))).toBe("damaged");
+  }
 });
 
 describe("the mark of an ended recording", () => {

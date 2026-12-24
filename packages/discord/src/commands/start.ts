@@ -45,7 +45,7 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { checkRecordingsFolder } from "../recordings-check.ts";
-import { NoRecordingsDirError, pickRecordingsDir } from "../recordings-dir.ts";
+import { NoRecordingsDirError, pickRecordingsDir } from "../folder-choice.ts";
 import { nameRecordingsDisk } from "../clip-folder.ts";
 
 const ALREADY_RECORDING_REPLY =

@@ -1,14 +1,3 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
 import path from "node:path";
 import { getVoiceConnection } from "@discordjs/voice";
 import {
@@ -21,15 +10,28 @@ import {
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from "./disk.ts";
+import {
   addUnfinishedShutdown,
   type FinishShutdown,
   getActiveSession,
+  getActiveSessions,
   getUnfinishedShutdowns,
   removeUnfinishedShutdown,
   type ShutdownResult,
   wasStartedHere,
 } from "./recording.ts";
-import { noteDirs } from "./recordings-dir.ts";
+import { readPlaces, removeFromPlaces, writeSomewhere } from "./note-places.ts";
+import { otherSessionDir } from "./recordings-dir.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 
 const FILE_NAME = "failed-start.json";
@@ -58,20 +60,19 @@ export function noteFailedStart(
   state: "failed" | "underway" = "failed",
 ): void {
   const note = JSON.stringify({ runId, ...(state === "underway" && { underway: true }) });
-  for (const directory of noteDirs(sessionDir)) {
-    const file = noteFile(directory);
-    try {
+  try {
+    writeSomewhere(sessionDir, [FILE_NAME], (directory) => {
+      const file = noteFile(directory);
       mkdirSync(directory, { recursive: true });
       writeFileSync(`${file}.tmp`, note, { flush: true });
       renameSync(`${file}.tmp`, file);
-      return;
-    } catch (error) {
-      // The session is still closed while this process runs.
-      console.error(
-        `[start] could not note in ${directory} that ${sessionId} never started:`,
-        error,
-      );
-    }
+    });
+  } catch (error) {
+    // The session is still closed while this process runs.
+    console.error(
+      `[start] could not note in ${sessionDir} that ${sessionId} never started:`,
+      error,
+    );
   }
 }
 
@@ -88,31 +89,30 @@ export function startWasUnderway(sessionDir: string): boolean {
   return readNote(sessionDir)?.underway ?? false;
 }
 
-// The run whose start failed, null without a note.
-function readNote(sessionDir: string): { runId: string | "damaged"; underway: boolean } | null {
-  const file = findNote(sessionDir);
-  if (!file) return null;
-  const json = readFileSync(file, "utf8");
-  try {
-    const { runId, underway } = JSON.parse(json) as { runId?: string; underway?: boolean };
-    return { runId: runId ?? "damaged", underway: underway === true };
-  } catch {
-    return { runId: "damaged", underway: false };
-  }
+interface Note {
+  // The run whose start failed.
+  runId: string | "damaged";
+  underway: boolean;
+  writtenAt: number;
 }
 
-// Throws when a disk fails to say and the other has no note.
-function findNote(sessionDir: string): string | null {
-  const failures: unknown[] = [];
-  for (const file of noteDirs(sessionDir).map(noteFile)) {
-    try {
-      if (statSync(file, { throwIfNoEntry: false })) return file;
-    } catch (error) {
-      failures.push(error);
-    }
+// Null without a note. Throws when a disk fails to say and the other has none.
+function readNote(sessionDir: string): Note | null {
+  const [own, other] = readPlaces(sessionDir, FILE_NAME, readNoteIn);
+  return own ?? other ?? null;
+}
+
+function readNoteIn(file: string): Note | null {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  const json = readFileSync(file, "utf8");
+  const writtenAt = stat.mtimeMs;
+  try {
+    const { runId, underway } = JSON.parse(json) as { runId?: string; underway?: boolean };
+    return { runId: runId ?? "damaged", underway: underway === true, writtenAt };
+  } catch {
+    return { runId: "damaged", underway: false, writtenAt };
   }
-  if (failures.length) throw failures[0];
-  return null;
 }
 
 // The directories of those this process still waits for (closeFailedStart). It
@@ -123,32 +123,41 @@ const waitedFor = new Set<string>();
 // database and the bot restarted before closeFailedStart was sure of that.
 export async function forgetUnsavedStart(sessionDir: string): Promise<void> {
   if (waitedFor.has(sessionDir)) return;
-  const runId = readNote(sessionDir)?.runId;
-  if (runId === undefined || runId === "damaged") return;
+  const note = readNote(sessionDir);
+  if (!note || note.runId === "damaged") return;
   // This process wrote it, and takes it away itself once it is done with that.
   if (wasStartedHere(path.basename(sessionDir))) return;
-  const file = findNote(sessionDir);
-  if (file && Date.now() - statSync(file).mtimeMs < LATE_COMMIT_MS) return;
-  if (!(await getProcessingRun(runId))) forgetFailedStart(sessionDir);
+  if (Date.now() - note.writtenAt < LATE_COMMIT_MS) return;
+  if (!(await getProcessingRun(note.runId))) forgetFailedStart(sessionDir);
 }
 
-// Once Libby records. The directory stays: her clips go there.
-export function forgetStartUnderway(sessionDir: string): void {
-  for (const directory of noteDirs(sessionDir)) {
-    try {
-      rmSync(noteFile(directory), { force: true });
-    } catch (error) {
-      // A restart would end this recording instead of resuming it.
-      console.error(`[start] could not delete the note in ${directory}:`, error);
-    }
-  }
+const FORGET_AGAIN_MS = 5_000;
+
+// Once Libby records. The directory stays: her clips go there. With the note a
+// restart would end this recording instead of resuming it, so it is tried until it is gone.
+export function forgetStartUnderway(sessionDir: string, again = false): void {
+  let left = false;
+  removeFromPlaces(sessionDir, FILE_NAME, (directory, error) => {
+    left = true;
+    if (again) return;
+    console.error(`[start] could not delete the note in ${directory} yet, trying again:`, error);
+  });
+  if (!left) return;
+  setTimeout(() => {
+    const id = path.basename(sessionDir);
+    // It may have failed after all, which has a note of its own.
+    if (waitedFor.has(sessionDir) || !getActiveSessions().some((s) => s.sessionId === id)) return;
+    forgetStartUnderway(sessionDir, true);
+  }, FORGET_AGAIN_MS).unref();
 }
 
 // Only once the session is closed. Takes the directory along when nothing else
 // is in it. Does nothing for a session without the note.
 export function forgetFailedStart(sessionDir: string): void {
   waitedFor.delete(sessionDir);
-  for (const directory of noteDirs(sessionDir)) forgetNoteIn(directory);
+  forgetNoteIn(sessionDir);
+  const other = otherSessionDir(sessionDir);
+  if (other) forgetNoteIn(other);
 }
 
 function forgetNoteIn(sessionDir: string): void {

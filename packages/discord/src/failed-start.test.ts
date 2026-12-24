@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,9 +105,12 @@ vi.mock("./commands/dm-access.ts", () => ({
 }));
 
 // The disk is real, and most tests here drive the time.
-vi.mock("./recordings-dir.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./recordings-dir.ts")>();
-  return { ...actual, pickRecordingsDir: vi.fn(async () => actual.recordingsDir()) };
+vi.mock("./folder-choice.ts", async (importOriginal) => {
+  const { recordingsDir } = await import("./recordings-dir.ts");
+  return {
+    ...(await importOriginal<typeof import("./folder-choice.ts")>()),
+    pickRecordingsDir: vi.fn(async () => recordingsDir()),
+  };
 });
 const folder = vi.hoisted(() => ({ checkRecordingsFolder: vi.fn(async () => {}) }));
 vi.mock("./recordings-check.ts", () => folder);
@@ -119,6 +122,7 @@ const { ENDED_START_REPLY, stop } = await import("./commands/stop.ts");
 const {
   closeFailedStart,
   forgetFailedStart,
+  forgetStartUnderway,
   forgetUnsavedStart,
   LATE_COMMIT_MS,
   noteFailedStart,
@@ -636,6 +640,31 @@ describe("closing a failed start", () => {
     } finally {
       await rm(sessionDir, { recursive: true, force: true });
     }
+  });
+
+  it("is no longer noted as underway in either folder once Libby records", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const sessionDir = path.join(root, GUILD, "1");
+    const other = path.join(process.env.RECORDINGS_FALLBACK_DIR!, GUILD, "1");
+    for (const dir of [sessionDir, other]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "failed-start.json"), JSON.stringify({ runId: "run-1" }));
+    }
+    forgetStartUnderway(sessionDir);
+    expect(startFailed(sessionDir, "run-1")).toBe(false);
+
+    // One that can't be deleted now is tried again for as long as she records.
+    const note = path.join(sessionDir, "failed-start.json");
+    await writeFile(note, JSON.stringify({ runId: "run-1" }));
+    await chmod(sessionDir, 0o500);
+    setActiveSession(GUILD, { sessionId: "1" } as never);
+    forgetStartUnderway(sessionDir);
+    vi.advanceTimersByTime(5_000);
+    expect(startFailed(sessionDir, "run-1")).toBe(true);
+    await chmod(sessionDir, 0o700);
+    vi.advanceTimersByTime(5_000);
+    expect(startFailed(sessionDir, "run-1")).toBe(false);
+    setActiveSession(GUILD, null);
   });
 
   it("is cleared from the disk after a restart, once its session can't turn up any more", async () => {
