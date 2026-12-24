@@ -5,6 +5,7 @@ import { finishStoppedNotices } from "./stop-report.ts";
 import { startUnsavedClipRetries } from "./unsaved-clips.ts";
 import { watchDisks } from "./disk.ts";
 import { prepareRecordingsDirs } from "./folder-choice.ts";
+import { keepBringingNotesHome } from "./note-places.ts";
 import { checkRecordingsFolder } from "./recordings-check.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { warnAboutSharedBucket } from "@rainbot/storage";
@@ -64,6 +65,7 @@ void startJobQueue().catch((error: unknown) => {
 // Before anything reads the recordings folders: one that hangs would stop the bot.
 await watchDisks(stopping.signal);
 await prepareRecordingsDirs();
+keepBringingNotesHome(stopping.signal);
 void checkRecordingsFolder();
 void keepRegisteringCommands(stopping.signal);
 // Without Discord nothing is recorded, and only a new process logs in again.

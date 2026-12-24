@@ -102,6 +102,19 @@ describe("the place for a new recording when files take long to flush", () => {
     expect(await pickRecordingsDir("guild-1")).toBe(fallback);
   }, 60_000);
 
+  it("is a quick fallback only once it is known that the disk of RECORDINGS_DIR hangs", async () => {
+    flushesTake(60, usual);
+    const disk = Promise.withResolvers<never>();
+    vi.mocked(fs.statfs).mockImplementation(async (dir) =>
+      dir === usual ? disk.promise : statfs(dir as string),
+    );
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    // So nothing stops the bot by a synchronous call there.
+    expect(isSilent(usual)).toBe(true);
+    disk.reject(new Error("EIO"));
+    await vi.waitFor(() => expect(isSilent(usual)).toBe(false));
+  }, 60_000);
+
   it("isn't RECORDINGS_DIR when its disk stops answering meanwhile", async () => {
     flushesTake(60, usual, fallback);
     const disk = Promise.withResolvers<never>();

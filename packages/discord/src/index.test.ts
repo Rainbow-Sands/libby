@@ -24,6 +24,8 @@ const folders = vi.hoisted(() => ({
 }));
 vi.mock("./disk.ts", () => folders);
 vi.mock("./folder-choice.ts", () => folders);
+const notes = vi.hoisted(() => ({ keepBringingNotesHome: vi.fn() }));
+vi.mock("./note-places.ts", () => notes);
 vi.mock("./recordings-check.ts", () => folders);
 vi.mock("./recording.ts", () => ({ getActiveSessions: vi.fn(), getEndings: vi.fn() }));
 const shutdown = vi.fn(async () => {});
@@ -91,6 +93,7 @@ it("looks at the recordings folders before anything reads them", async () => {
   ]);
   await settle();
   expect(folders.checkRecordingsFolder).toHaveBeenCalledOnce();
+  expect(notes.keepBringingNotesHome).toHaveBeenCalledOnce();
   const order = [
     folders.prepareRecordingsDirs,
     folders.checkRecordingsFolder,

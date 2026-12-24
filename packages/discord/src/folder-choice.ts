@@ -4,6 +4,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, isSilent, lookAtDisks, makeFolder, readFile, SilentDiskError } from "./disk.ts";
 import { configuredDirs, recordingsDirs, refuseFallback } from "./recordings-dir.ts";
+import { DIRS_FILE, noteRecordingsDirs } from "./note-places.ts";
 import { replaceNote } from "./removed-clips.ts";
 
 export class NoRecordingsDirError extends Error {}
@@ -167,6 +168,14 @@ async function takesIt({ why, written }: Test, root: string): Promise<boolean> {
 // It may still take one.
 const isLate = ({ why }: Test) => why instanceof SilentDiskError || why instanceof SlowFolderError;
 
+// A disk that isn't done in that time may have begun to hang since the last look. That is known
+// before anyone goes on, as one synchronous call there, such as for a note, would stop the bot.
+async function testInTime(root: string, within: string): Promise<Test> {
+  const answer = await test(root, within);
+  if (answer.why instanceof SlowFolderError) await lookAtDisks();
+  return answer;
+}
+
 // The RECORDINGS_DIR that was nearly full, until it has room again.
 let nearlyFull: string | null = null;
 
@@ -190,7 +199,7 @@ const choices = new Map<string, Promise<string | null>>();
 async function choose(within: string): Promise<string | null> {
   await checkFallback();
   const [usual, fallback] = recordingsDirs();
-  const first = await test(usual!, within);
+  const first = await testInTime(usual!, within);
   const enough = nearlyFull === usual ? FREE_AGAIN_BYTES : MIN_FREE_BYTES;
   const roomy = hasRoom(first, enough);
   if (first.written) nearlyFull = roomy ? null : usual!;
@@ -198,7 +207,7 @@ async function choose(within: string): Promise<string | null> {
   console.error(`[recordings] can't use ${path.join(usual!, within)} at once:`, problem(first));
   let second: Test | null = null;
   if (fallback) {
-    second = await test(fallback, within);
+    second = await testInTime(fallback, within);
     if (second.why === null && hasRoom(second)) return fallback;
     console.error(
       `[recordings] nor the fallback folder ${path.join(fallback, within)}:`,
@@ -240,12 +249,55 @@ async function waitForOne(roots: string[], within: string): Promise<string | nul
 export async function pickRecordingsDir(guildId: string): Promise<string> {
   const dir = await findRecordingsDir(guildId);
   if (!dir) throw new NoRecordingsDirError(`no folder can take a recording for ${guildId}`);
+  noteRecordingsDirs(dir);
   if (dir !== recordingsDirs()[0]) {
     console.error(
       `[recordings] recording in the fallback folder ${dir}. Keep this container until its audio is uploaded`,
     );
   }
   return dir;
+}
+
+// What was warned about already.
+const warnings = new Set<string>();
+
+function warnOnce(what: string): void {
+  if (!warnings.has(what)) console.error(`[recordings] ${what}`);
+  warnings.add(what);
+}
+
+// Audio in it is only hers to read. Runs within a call to the disk. Never keeps her
+// from using it.
+async function checkRights(dir: string): Promise<void> {
+  // A folder that somebody set may be there for others too, such as /tmp itself.
+  if (!process.env.RECORDINGS_FALLBACK_DIR) await keepToHerself(dir).catch(() => undefined);
+  if (((await fsp.stat(dir)).mode & 0o066) !== 0) {
+    warnOnce(
+      `other users of this computer may be able to read or change what is in the fallback folder ${dir}. Set RECORDINGS_FALLBACK_DIR to a folder of its own that only Libby's user can open`,
+    );
+  }
+  for (let at = await fsp.realpath(dir); at !== path.dirname(at); ) {
+    at = path.dirname(at);
+    const above = await fsp.stat(at);
+    if (above.uid === 0 || above.uid === process.getuid?.()) continue;
+    warnOnce(
+      `the fallback folder ${dir} is inside ${at}, which belongs to another user of this computer. They could replace it`,
+    );
+    return;
+  }
+}
+
+// The default folder, when she made it but it is open to others. Never through a link, also one
+// that is put there meanwhile.
+async function keepToHerself(dir: string): Promise<void> {
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fsp.constants;
+  const folder = await fsp.open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  try {
+    const { uid, mode } = await folder.stat();
+    if (uid === process.getuid?.() && (mode & 0o077) !== 0) await folder.chmod(0o700);
+  } finally {
+    await folder.close();
+  }
 }
 
 // The default is in a directory where everyone on the computer may make folders. One
@@ -271,6 +323,7 @@ async function lookAtFallback(): Promise<void> {
         const mine = uid === 0 || uid === process.getuid?.();
         if (!mine && (parent.mode & 0o002) !== 0) return place;
       }
+      await checkRights(dir);
       return null;
     });
   } catch (error) {
@@ -287,10 +340,9 @@ async function lookAtFallback(): Promise<void> {
   lastRefused = stranger && dir;
 }
 
-// In the root of each folder: which two were in use. Notes and audio in one that no longer
-// is are never found, and without the note of a stop she records again.
-const DIRS_FILE = "recordings-dirs.json";
-
+// Notes and audio in a folder that is no longer one of the two are never found, and without
+// the note of a stop she records again. Each says which two were in use (DIRS_FILE).
+//
 // Once at startup, before anything reads the folders. Never rejects.
 export async function prepareRecordingsDirs(): Promise<void> {
   await checkFallback();

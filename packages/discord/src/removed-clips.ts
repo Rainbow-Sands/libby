@@ -1,11 +1,25 @@
 import { closeSync, fsyncSync } from "node:fs";
 import path from "node:path";
 import { mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "./disk.ts";
-import { readPlaces, removeFromPlaces, writeSomewhere } from "./note-places.ts";
+import { comesHome, readPlaces, removeFromPlaces, writeSomewhere } from "./note-places.ts";
 
 const CLIPS_FILE = "removed-clips.json";
 // Who was in the session, for when the list of clips turns out damaged.
 const PEOPLE_FILE = "session-people.json";
+
+// A list only grows. A damaged one stays as it is, in both places.
+for (const name of [CLIPS_FILE, PEOPLE_FILE]) {
+  comesHome(name, (own, other) => {
+    const [ours, theirs] = [own === null ? [] : parseList(own), parseList(other)];
+    if (ours === "damaged") return null;
+    if (theirs === "damaged") {
+      if (own === null) return other;
+      throw new Error("a whole list isn't replaced by a damaged one");
+    }
+    const all = new Set([...ours, ...theirs]);
+    return all.size > ours.length ? JSON.stringify([...all]) : null;
+  });
+}
 
 // Remembers beside the session's clips which of them are being removed, for a
 // bot that crashes before they are gone everywhere: nothing else says that they
@@ -104,6 +118,10 @@ function readListIn(file: string): string[] | "damaged" | null {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+  return parseList(json);
+}
+
+function parseList(json: string): string[] | "damaged" {
   let items: unknown;
   try {
     items = JSON.parse(json);

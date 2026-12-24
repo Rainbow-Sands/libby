@@ -24,15 +24,12 @@ const lock = async (dir: string) => {
   await chmod(dir, 0o500);
 };
 
-// Megabytes below what is enough, in RECORDINGS_DIR and then in the fallback.
-const left = (...missing: number[]) => {
-  for (const mb of missing) {
-    vi.mocked(fs.statfs).mockResolvedValueOnce({
-      bavail: MIN_FREE_BYTES / 4096 - mb * 256,
-      bsize: 4096,
-    } as never);
-  }
-};
+// Megabytes below what is enough, in every folder and whoever asks.
+const left = (missing: number) =>
+  vi.mocked(fs.statfs).mockResolvedValue({
+    bavail: MIN_FREE_BYTES / 4096 - missing * 256,
+    bsize: 4096,
+  } as never);
 
 describe("the place for a new recording on slow disks", () => {
   let base: string;
