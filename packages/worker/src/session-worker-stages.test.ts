@@ -97,6 +97,8 @@ const storage = vi.hoisted(() => ({
   loadTranscriptArtifact: vi.fn(),
   loadSessionLedgerArtifact: vi.fn(),
   sweepOrphanedObjects: vi.fn(),
+  sweepStoredUploads: vi.fn(),
+  isAnswering: vi.fn(async () => true),
 }));
 const tasks = vi.hoisted(() => ({
   summarize: vi.fn(),
@@ -125,10 +127,16 @@ vi.mock("@rainbot/storage", async () => ({
   artifactContentHash: (body: string) => `hash-${body.length}`,
   artifactObjectKey: (...parts: string[]) => parts.join("/"),
   getArtifactStorage: () => ({ uploadArtifact: storage.uploadArtifact }),
-  getAudioStorage: () => ({ downloadFile: storage.downloadFile, isMissing: async () => false }),
+  getAudioStorage: () => ({
+    bucket: "audio",
+    downloadFile: storage.downloadFile,
+    isAnswering: storage.isAnswering,
+    isMissing: async () => false,
+  }),
   loadTranscriptArtifact: storage.loadTranscriptArtifact,
   loadSessionLedgerArtifact: storage.loadSessionLedgerArtifact,
   sweepOrphanedObjects: storage.sweepOrphanedObjects,
+  sweepStoredUploads: storage.sweepStoredUploads,
 }));
 vi.mock("./tasks.ts", () => tasks);
 vi.mock("./notify.ts", () => notify);
@@ -141,6 +149,7 @@ const {
   PROVIDER_WAIT_SECONDS,
   detectSpeakersOne,
   sweepBillingWaits,
+  sweepUploads,
   updateCampaignWorldStep,
   linkCampaignRecapsStep,
   backfillCampaignStep,
@@ -907,6 +916,8 @@ describe("runSessionWorker", () => {
     expect(db.reconcilePendingJobs).toHaveBeenCalledOnce();
     // Objects a deleted session left in storage are swept at start.
     expect(storage.sweepOrphanedObjects).toHaveBeenCalledOnce();
+    // So are uploads that are stored and have no session yet.
+    expect(storage.sweepStoredUploads).toHaveBeenCalledOnce();
     // Nothing was running, so nothing is released, and pg-boss stops without
     // its graceful wait, which would fail running jobs and spend an attempt.
     expect(db.releaseActiveJobs).not.toHaveBeenCalled();
@@ -1726,5 +1737,27 @@ describe("work waiting for billing", () => {
     await expect(sweepBillingWaits()).resolves.toBeUndefined();
     await sweepBillingWaits();
     expect(db.releaseBillingWaits).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("sweepUploads", () => {
+  it("runs one sweep at a time, and goes on after one that failed", async () => {
+    let finish!: () => void;
+    const sweep = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const first = sweepUploads(sweep);
+    await vi.waitFor(() => expect(sweep).toHaveBeenCalledOnce());
+    await sweepUploads(sweep);
+    expect(sweep).toHaveBeenCalledOnce();
+    finish();
+    await first;
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    sweep.mockRejectedValueOnce(new Error("access denied"));
+    await expect(sweepUploads(sweep)).resolves.toBeUndefined();
+    expect(logged).toHaveBeenCalledOnce();
+    sweep.mockResolvedValueOnce(undefined);
+    await sweepUploads(sweep);
+    expect(sweep).toHaveBeenCalledTimes(3);
+    logged.mockRestore();
   });
 });

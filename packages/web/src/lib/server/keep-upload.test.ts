@@ -16,8 +16,14 @@ vi.mock(
   async () => (await import("../../test/upload-storage.ts")).uploadStorageModule,
 );
 
-const { keepUpload, sessionIdToFill, uploadedSessionId, uploadState, whileArriving } =
-  await import("./keep-upload.ts");
+const {
+  keepUpload,
+  listStuckUploads,
+  sessionIdToFill,
+  uploadedSessionId,
+  uploadState,
+  whileArriving,
+} = await import("./keep-upload.ts");
 
 const NAME = "0123456789abcdef0123456789abcdef";
 const upload: StoredUpload = {
@@ -160,5 +166,24 @@ describe("uploadState", () => {
     await expect(uploadState("room-1")).rejects.toThrow("database down");
     storage.noted.add("room-1");
     expect(await uploadState("room-1")).toBe("pending");
+  });
+});
+
+describe("listStuckUploads", () => {
+  const now = new Date("2026-12-23T18:00:00Z");
+  it("lists those that have waited over an hour", async () => {
+    const old = { sessionId: "room-old", since: new Date("2026-12-23T16:59:00Z") };
+    const fresh = { sessionId: "room-new", since: new Date("2026-12-23T17:30:00Z") };
+    storage.listStoredUploads.mockResolvedValue([old, fresh]);
+    expect(await listStuckUploads(now)).toEqual([old]);
+  });
+
+  it("doesn't hold up the page while storage is away", async () => {
+    storage.listStoredUploads.mockRejectedValue(new Error("refused"));
+    expect(await listStuckUploads(now)).toBeNull();
+    storage.listStoredUploads.mockReturnValue(new Promise(() => undefined));
+    const answer = listStuckUploads(now);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await answer).toBeNull();
   });
 });

@@ -5,8 +5,10 @@ import { getUploadedSessionState, storedUploadKeys, type StoredUpload } from "@r
 import {
   discardAudio,
   isUploadNoted,
+  listStoredUploads,
   noteStoredUpload,
   settleStoredUpload,
+  type WaitingUpload,
 } from "@rainbot/storage";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -133,6 +135,28 @@ export async function uploadState(sessionId: string): Promise<UploadState> {
   if (session.status === "rejected") throw session.reason;
   if (note.status === "rejected") throw note.reason;
   return "none";
+}
+
+// The worker makes the session within minutes of the database being back.
+const STUCK_MS = 60 * 60 * 1000;
+const LIST_PATIENCE_MS = 3_000;
+
+// Stored uploads that still have no session after an hour, for the failures
+// page. Null when storage doesn't say in time: the page shows that it is away.
+export async function listStuckUploads(now: Date): Promise<WaitingUpload[] | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, LIST_PATIENCE_MS, null);
+  });
+  try {
+    const uploads = await Promise.race([listStoredUploads(), late]);
+    return uploads?.filter(({ since }) => now.getTime() - since.getTime() > STUCK_MS) ?? null;
+  } catch (error) {
+    console.error("[ingest] could not look for uploads without a session:", error);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // The body went over BODY_SIZE_LIMIT, which has an answer of its own.

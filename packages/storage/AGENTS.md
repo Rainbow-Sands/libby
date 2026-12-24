@@ -24,8 +24,17 @@ Shared S3-compatible object storage and durable artifact loading. See the root
 - `shared-bucket.ts` says whether audio and artifacts share one bucket, which each
   service logs at startup and `/admin/failures` warns about. It never stops a
   service: that would stop recordings. Keep all audio, and only audio, under the
-  top-level `sessions/` prefix, and everything else under `campaigns/`: the
-  warning tells admins that a rule for `sessions/` deletes only audio.
+  top-level `sessions/` prefix, and everything else under `campaigns/`
+  (or `uploads/`, the notes below): the warning tells admins that a rule for
+  `sessions/` deletes only audio.
+- `stored-uploads.ts` keeps a note (`uploads/<session id>.json` in the audio
+  bucket) about each upload whose audio is stored and whose session isn't made
+  yet, since the database may be what is away. The web app writes it once the
+  last file is stored, and `settleStoredUpload` makes the session and deletes the
+  note; the worker does so for what is left (`sweepStoredUploads`, every minute),
+  checking again that the campaign exists and the person may add sessions, and
+  otherwise deletes the audio and logs it. Each try at an upload stores under
+  keys of its own, so a late failure never touches what another try saved.
 - `ObjectStorage.findMissing` says which of a session's audio keys aren't in the
   bucket, by listing the session's prefix (`audioObjectPrefix`). It throws when
   storage can't say, also when the bucket itself doesn't exist: that is never an

@@ -153,6 +153,23 @@
     </section>
   {/if}
 
+  {#if data.uploads.length > 0}
+    <section class="outages" aria-labelledby="uploads-heading">
+      <h2 id="uploads-heading">Uploads without a session</h2>
+      <div class="problem kind-outage">
+        <p class="reason first">
+          Libby saved these uploads, but hasn't been able to add their sessions. She tries again
+          every minute, and the worker's log says what stops her.
+        </p>
+        <ul>
+          {#each data.uploads as upload (upload.sessionId)}
+            <li><code>{upload.sessionId}</code>, waiting since <LocalTime value={upload.since} /></li>
+          {/each}
+        </ul>
+      </div>
+    </section>
+  {/if}
+
   {#if data.outages.outages.length > 0}
     <section class="outages" aria-labelledby="outages-heading">
       <h2 id="outages-heading">AI service outage</h2>
@@ -326,8 +343,8 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
-    <!-- The warning, the storage, or the outage, busy or slow service above, is everything that needs a look. -->
+  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.uploads.length > 0 || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+    <!-- The warning, the storage, the uploads, or the outage, busy or slow service above, is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">
       {data.view === "handled"

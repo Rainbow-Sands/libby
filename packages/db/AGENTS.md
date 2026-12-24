@@ -166,6 +166,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   decides which lines are hidden: `getLeftOutClips` (`speakers.ts`) does, by
   each clip's own voice, and every reader of a transcript drops those lines
   with `withoutClips` (`transcript.ts`), whose `origin` keeps the times.
+- `uploads.ts` — `createUploadedSession`, the one way an upload becomes a
+  session, for the web app and the worker alike: once, however many of them try,
+  and never one that was deleted. `storedUploadSchema` is the note kept meanwhile
+  (`stored-uploads.ts` in `@rainbot/storage`).
 - `tracks.ts` — per-player ("tracks") uploads: the session, a segment per
   track and its `split-track` job in one transaction. A track waiting to be
   cut into clips has audio `recording`, which holds the barrier;

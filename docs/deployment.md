@@ -103,6 +103,9 @@ recordings for good. Libby removes a session's audio only when the session is
 deleted (and an uploaded per-player file once it is cut into clips, which hold
 all of its speech).
 
+The worker must be allowed to list the audio bucket: it looks there for uploads
+the web app stored while the database was away, and makes their sessions.
+
 No filesystem is shared between services. The bot needs a lasting folder of its
 own (see [The recordings folder](#the-recordings-folder)); the worker only has
 scratch files in its temporary directory. The web app and the bot need read

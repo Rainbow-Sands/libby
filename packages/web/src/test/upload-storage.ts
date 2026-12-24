@@ -1,5 +1,6 @@
 // `@rainbot/storage` as the upload routes use it, with an audio bucket in memory.
 import type { StoredUpload, UploadSessionResult } from "@rainbot/db";
+import type { WaitingUpload } from "@rainbot/storage";
 import { vi } from "vitest";
 
 export const uploadStorage = {
@@ -11,6 +12,7 @@ export const uploadStorage = {
   // Uploads with a note about them.
   noted: new Set<string>(),
   noteStoredUpload: vi.fn(),
+  listStoredUploads: vi.fn<() => Promise<WaitingUpload[]>>(),
   settleStoredUpload:
     vi.fn<(upload: StoredUpload, options?: object) => Promise<UploadSessionResult>>(),
 };
@@ -47,5 +49,6 @@ export const uploadStorageModule = {
   discardAudio: async (keys: string[]) => void uploadStorage.deleted.push(...keys),
   noteStoredUpload: uploadStorage.noteStoredUpload,
   settleStoredUpload: uploadStorage.settleStoredUpload,
+  listStoredUploads: uploadStorage.listStoredUploads,
   isUploadNoted: async (sessionId: string) => uploadStorage.noted.has(sessionId),
 };

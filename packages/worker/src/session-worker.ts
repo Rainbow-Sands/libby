@@ -1390,8 +1390,10 @@ export async function sweepUploads(sweep = sweepStoredUploads): Promise<void> {
   if (sweepingUploads) return;
   sweepingUploads = true;
   try {
-    await sweep();
+    await useStorage(getAudioStorage(), "read", "uploads/", () => sweep());
   } catch (error) {
+    // useStorage told of an outage once; this would each minute.
+    if (error instanceof StorageUnavailableError && error.outage) return;
     console.error("[worker] could not look for uploads without a session:", error);
   } finally {
     sweepingUploads = false;

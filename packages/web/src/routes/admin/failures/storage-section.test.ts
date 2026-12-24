@@ -34,7 +34,11 @@ const outage = {
   endedAt: null,
 };
 
-function shown(waits: (typeof wait)[], outages: (typeof outage)[]): string {
+function shown(
+  waits: (typeof wait)[],
+  outages: (typeof outage)[],
+  uploads: { sessionId: string; since: Date }[] = [],
+): string {
   const { body } = render(Page, {
     props: {
       form: null,
@@ -44,6 +48,7 @@ function shown(waits: (typeof wait)[], outages: (typeof outage)[]): string {
         problems: toFailureViews([], waits, NOW, { failed: [], handled: [] }, "7 days"),
         outages: NO_OUTAGES,
         storage: toStorageOutageView(outages, [], waits, NOW, [], "7 days"),
+        uploads,
         recordingStallMinutes: 30,
       } as never,
     },
@@ -96,4 +101,11 @@ describe("the failures page while the storage is away", () => {
       /Fix in AI providers|Mark handled|Run again|once the AI setting is fixed/,
     );
   });
+});
+
+it("lists stored uploads that still have no session", () => {
+  const text = shown([], [], [{ sessionId: "room-abc", since: NOW }]);
+  expect(text).toMatch(/Uploads without a session.*She tries again every minute.*room-abc/);
+  expect(text).not.toContain("Nothing needs a look.");
+  expect(shown([], [])).not.toContain("Uploads without a session");
 });
