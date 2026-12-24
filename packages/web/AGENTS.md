@@ -148,7 +148,9 @@ for workspace-wide conventions.
   for the DM and players. User-facing text speaks as Libby, the librarian
   mascot, who owns the problem. A failed run never restarts by itself, so
   every failure says "Libby is aware of this and looking into it." and never
-  that Libby will pick it back up; only a held session (below) says that.
+  that Libby will pick it back up; only a held session (below) says that, and one
+  whose audio had expired before a clip came in late (`partlyExpired`), which Libby
+  starts again.
   Never "the Libby team" or "your admin", and never claim anyone was
   notified. The raw error is for admins only. A session Libby is holding,
   for the AI settings, an AI service outage (`transcription_unreachable`,

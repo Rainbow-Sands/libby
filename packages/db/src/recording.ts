@@ -572,7 +572,8 @@ export async function markSegmentReady(
 
 // Clips the recorder still hasn't saved this long after their session closed,
 // which hold up its transcript. One whose upload failed holds up the end of a
-// session whose other audio expired (endExpiredWait), until it is known to be lost.
+// session whose other audio expired (endExpiredWait), until it is known to be lost,
+// and the pages go on saying that she tries it, also once the session is over.
 export async function getOverdueClips(afterMs: number): Promise<
   {
     sessionId: string;
@@ -601,11 +602,7 @@ export async function getOverdueClips(afterMs: number): Promise<
         eq(sessions.source, "discord"),
         or(
           eq(sessionSegments.audioStatus, "recording"),
-          and(
-            eq(sessionSegments.audioStatus, "failed"),
-            not(lostClipSql()),
-            notInArray(sessions.status, ["done", "failed"]),
-          ),
+          and(eq(sessionSegments.audioStatus, "failed"), not(lostClipSql())),
         ),
         notInArray(sessions.status, [...RECOVERABLE_SESSION_STATUSES]),
         sql`${sessions.endedAt} < now() - make_interval(secs => ${afterMs / 1000})`,

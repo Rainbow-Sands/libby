@@ -355,6 +355,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       clipFailures ?? { goneTracks: [], breakingTracks: [] },
       clipFailures ? ifNoneWorks(false, clipFailures, false) : null,
       kept.hasRecap,
+      failedClips?.transcribed === 0 ? failedClips.silent : 0,
     ),
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate

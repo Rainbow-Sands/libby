@@ -268,14 +268,19 @@ export function ifNoneWorks(
 
 // What "Run again" does for a per-player session with tracks that were never cut
 // into clips, after its question. `unsplit` counts them, those gone from storage
-// and those that break the conversion included.
+// and those that break the conversion included. `silentAgain` counts the clips without
+// words that the run transcribes again too (doubtfulSilence in @rainbot/db).
 export function unsplitTracksConfirm(
   unsplit: number,
   tracks: Pick<ClipFailures, "goneTracks" | "breakingTracks">,
   outcome: IfNoneWorks,
   hasRecap: boolean,
+  silentAgain = 0,
 ): string {
-  return `${runForTracks(unsplit, tracks, outcome, hasRecap)} What she has already transcribed stays.`;
+  const clips = silentAgain === 1 ? "the clip" : `the ${silentAgain} clips`;
+  const listens =
+    silentAgain > 0 ? ` She also listens again to ${clips} in which she heard no words.` : "";
+  return `${runForTracks(unsplit, tracks, outcome, hasRecap)}${listens} What she has already transcribed stays.`;
 }
 
 function runForTracks(

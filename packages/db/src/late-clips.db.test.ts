@@ -686,20 +686,42 @@ describe("getOverdueClips", () => {
     });
   });
 
-  it("leaves out failed clips of a session that nothing waits for any more", async () => {
-    const recording = await startRecording();
-    await recordClip(recording, "saved");
-    await missClip(recording, "failed", 1);
-    await close(recording);
-    await endedAgo(recording.sessionId, 25);
-    expect(await overdue()).toEqual(["failed"]);
-    for (const status of ["done", "failed"]) {
-      await db.execute(
-        sql`update sessions set status = ${status} where id = ${recording.sessionId}`,
-      );
+  // The pages say that she still tries them, so that has to end.
+  it.each(["done", "failed"] as const)(
+    "lists failed clips of a session that is %s until they are lost, and one that turns up is offered",
+    async (status) => {
+      const recording = await startRecording();
+      const { sessionId, runId } = recording;
+      await recordClip(recording, "saved");
+      await missClip(recording, "failed", 1);
+      await close(recording);
+      await transcribeClip(sessionId, "saved");
+      if (status === "done") {
+        await aggregate(runId);
+        await writeUp(runId);
+      } else {
+        await failProcessingRun(runId, "boom");
+      }
+      expect((await session(sessionId)).status).toBe(status);
+      await endedAgo(sessionId, 23);
       expect(await overdue()).toEqual([]);
-    }
-  });
+      await endedAgo(sessionId, 25);
+      expect(await overdue()).toEqual(["failed"]);
+
+      await markSegmentAudioFailed(sessionId, runId, "failed", LOST_CLIP_MESSAGE);
+      expect(await overdue()).toEqual([]);
+      expect((await session(sessionId)).status).toBe(status);
+      expect(await listSessionProblems()).toMatchObject([{ lostClips: 1, goneClips: 1 }]);
+
+      expect(await markSegmentReady(sessionId, runId, "failed")).toBe("saved");
+      expect(await listSessionProblems()).toMatchObject([
+        { lostClips: 0, goneClips: 0, failedClips: 1 },
+      ]);
+      await startFailedTranscriptionRetry(sessionId);
+      await transcribeClip(sessionId, "failed");
+      expect((await segment(sessionId, "failed"))!.transcriptionStatus).toBe("completed");
+    },
+  );
 
   it("ends a session whose clips are all gone as failed, and still saves one that turns up", async () => {
     const recording = await startRecording();
