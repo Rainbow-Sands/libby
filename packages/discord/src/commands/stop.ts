@@ -12,6 +12,7 @@ import {
   deferPrivately,
   formatDuration,
   privately,
+  sessionPageUrl,
 } from "./replies.ts";
 import { noteStopAsked } from "../stop-mark.ts";
 import {
@@ -50,35 +51,108 @@ async function tellRecovered(
   else if (!first) await interaction.editReply(NOTHING_RECORDING_REPLY);
   // Several at once: no one of them stands for the others.
   else
-    await announceOnce(
-      first,
+    await announceClosed(
       interaction,
+      first.sessionId,
       await closedMessage(others.length ? "unknown" : first.outcome, first.sessionId),
     );
 }
 
-// What everyone has been told. Several /stop commands may wait for the same.
-const announced = new WeakSet<object>();
+// A public message that a recording stopped. Several /stop commands may be about
+// the same recording: the first posts it, and the others are answered privately.
+interface Announcement {
+  // Settles once Discord took it, with null when it didn't: then the next posts.
+  posted: Promise<PublicMessage | null>;
+  // The same as far as it is known by now.
+  message: PublicMessage | null;
+  // What the others are told, with where the message is once it is there. Nobody
+  // updates that, so it has to stay true.
+  privateText: (url: string | null) => string;
+}
+interface PublicMessage {
+  id: string;
+  url: string;
+}
+// By session, since a new recording can begin while the last one is being saved.
+export const announced = new Map<string, Announcement>();
 
-// Tells everyone what became of a recording. Whoever else asked meanwhile is
-// told privately.
+// Posts the message, or answers privately where somebody else's is. When that
+// one fails, the next to wait for it posts. Returns the message if this posted
+// it, "told" if another did, and null if Discord takes none.
 async function announceOnce(
-  result: object,
+  interaction: CommandInteraction,
+  sessionId: string,
+  message: string,
+  privateText: Announcement["privateText"],
+): Promise<PublicMessage | "told" | null> {
+  for (;;) {
+    const earlier = announced.get(sessionId);
+    if (!earlier) break;
+    if (await answerWhereItIs(interaction, earlier)) return "told";
+  }
+  const announcement: Announcement = {
+    posted: postPublicly(interaction, message, privateText(null)).then((posted) => {
+      announcement.message = posted;
+      // Before anyone who waits goes on.
+      if (!posted) announced.delete(sessionId);
+      return posted;
+    }),
+    message: null,
+    privateText,
+  };
+  announced.set(sessionId, announcement);
+  return announcement.posted;
+}
+
+// Says privately at once what is true already, and where everyone is told as
+// soon as that is known. Returns whether everyone is. Never rejects.
+async function answerWhereItIs(
+  interaction: CommandInteraction,
+  { posted, message, privateText }: Announcement,
+): Promise<boolean> {
+  const say = (url: string | null) =>
+    tryReply("say it privately", () => interaction.editReply(privateText(url)));
+  if (!message) await say(null);
+  message ??= await posted;
+  if (message) await say(message.url);
+  return message !== null;
+}
+
+// Never rejects.
+async function postPublicly(
   interaction: CommandInteraction,
   message: string,
-): Promise<void> {
-  if (announced.has(result)) {
-    await interaction.editReply(message);
-    return;
-  }
-  announced.add(result);
-  let posted: string | null = null;
+  privateCopy: string,
+): Promise<PublicMessage | null> {
   try {
-    posted = await announce(interaction, message);
-  } finally {
-    // The next may still get through.
-    if (posted === null) announced.delete(result);
+    const id = await announce(interaction, message, privateCopy);
+    if (id === null) return null;
+    const { guildId, channelId } = interaction;
+    return { id, url: `https://discord.com/channels/${guildId}/${channelId}/${id}` };
+  } catch (error) {
+    console.error("[stop] could not tell everyone:", error);
+    return null;
   }
+}
+
+// What became of a recording that had stopped already. That is final, so whoever
+// else asked for it is told the same.
+async function announceClosed(
+  interaction: CommandInteraction,
+  sessionId: string,
+  message: string,
+): Promise<void> {
+  await announceOnce(interaction, sessionId, message, () => message);
+}
+
+// For whoever stops a recording that everyone is told about in another message.
+function stoppedText(stopped: string, campaignId: string, sessionId: string) {
+  // The page shows a session from its start.
+  const page = process.env.WEB_URL && sessionPageUrl(process.env.WEB_URL, campaignId, sessionId);
+  return (url: string | null): string => {
+    if (url) return `${stopped} Libby posts what happens next here: ${url}`;
+    return page ? `${stopped} You can follow it here: <${page}>` : stopped;
+  };
 }
 
 // A reply that can't be sent or edited (Discord is down, or the interaction's
@@ -170,7 +244,10 @@ export const stop = {
       const retrying = retry(true);
       // Handled below; the reply in between must not leave it unhandled.
       retrying.catch(() => undefined);
-      if (!retry.unsure) {
+      // Someone's /stop a moment ago, which everyone is being told about.
+      const announcement = retry.sessionId && announced.get(retry.sessionId);
+      const told = announcement ? await answerWhereItIs(interaction, announcement) : false;
+      if (!told && !retry.unsure) {
         await tryReply("say it is still saving", () => interaction.editReply(STILL_SAVING_REPLY));
       }
       let result: ShutdownResult;
@@ -180,14 +257,18 @@ export const stop = {
       } catch (error) {
         console.error(`[stop] could not finish shutdown in ${interaction.guildId}:`, error);
         await tryReply("say it could not save", () =>
-          interaction.editReply(UNFINISHED_SHUTDOWN_REPLY),
+          told
+            ? interaction.followUp(privately(UNFINISHED_SHUTDOWN_REPLY))
+            : interaction.editReply(UNFINISHED_SHUTDOWN_REPLY),
         );
         return;
       }
+      // The message that everyone was told in says how it went.
+      if (told) return;
       await tryReply("say how it went", async () => {
         if ("sessionId" in result) {
           const message = await closedMessage(result.outcome, result.sessionId);
-          await announceOnce(result, interaction, message);
+          await announceClosed(interaction, result.sessionId, message);
         } else {
           await interaction.editReply(
             recovering || result.outcome === "unlisted"
@@ -223,17 +304,22 @@ export const stop = {
 
     // Saving can take minutes when storage is slow. The table hears at once
     // that recording stopped, and the rest when it is known.
-    let messageId: string | null = null;
-    await tryReply("announce the stop", async () => {
-      if (session.stopTold()) await interaction.editReply(say(SAVING_NOTE));
-      else messageId = await announce(interaction, say(SAVING_NOTE));
-    });
+    const privateText = stoppedText(stopped, session.campaignId, session.sessionId);
+    let posted: Awaited<ReturnType<typeof announceOnce>> = null;
+    if (session.stopTold()) {
+      await tryReply("say that it stopped", () => interaction.editReply(privateText(null)));
+    } else {
+      posted = await announceOnce(interaction, session.sessionId, say(SAVING_NOTE), privateText);
+    }
     // Returns whether the public message now says it.
     const edit = async (content: string): Promise<boolean> => {
+      // The /stop that posted it does this.
+      if (posted === "told") return false;
+      const messageId = posted?.id;
       try {
         // Without a public message, the private copy carries the news.
         await interaction.editReply(messageId ? { message: messageId, content } : content);
-        return messageId !== null;
+        return messageId !== undefined;
       } catch (error) {
         console.error("[stop] could not edit the reply, trying the message itself:", error);
       }
@@ -241,13 +327,16 @@ export const stop = {
       if (!messageId) return false;
       try {
         const channel = await interaction.client.channels.fetch(interaction.channelId);
-        if (!channel?.isTextBased()) return false;
-        await channel.messages.edit(messageId, content);
-        return true;
+        if (channel?.isTextBased()) {
+          await channel.messages.edit(messageId, content);
+          return true;
+        }
       } catch (error) {
         console.error("[stop] could not edit the message:", error);
-        return false;
       }
+      // It may be gone. A /stop that tries again tells everyone anew.
+      announced.delete(session.sessionId);
+      return false;
     };
 
     const tell = async (outcome: StopOutcome): Promise<void> => {
@@ -267,7 +356,8 @@ export const stop = {
     } catch (error) {
       console.error(`[stop] could not end session in ${interaction.guildId}:`, error);
       // The bot has left voice either way; the session waits for a retry.
-      await edit(say(stopNote("unclosed")));
+      // That won't stay true, and a private copy can't be edited for long.
+      if (posted) await edit(say(stopNote("unclosed")));
       await tryReply("say how to retry", () =>
         interaction.followUp(privately(UNFINISHED_SHUTDOWN_REPLY)),
       );

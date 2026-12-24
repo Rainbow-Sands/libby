@@ -10,7 +10,7 @@ import {
 } from "discord.js";
 import { getRecordingNotice } from "@rainbot/db";
 import { WEB_URL } from "./env.ts";
-import { formatDuration } from "./commands/replies.ts";
+import { formatDuration, sessionPageUrl } from "./commands/replies.ts";
 
 // The public notice /start posts: what is being recorded, who started it and
 // when, a Stop recording button and a link to the live transcript. When the
@@ -36,10 +36,6 @@ export function stopButtonId(sessionId: string): string {
 export function parseStopButtonId(customId: string): string | null {
   if (!customId.startsWith(STOP_BUTTON_PREFIX)) return null;
   return customId.slice(STOP_BUTTON_PREFIX.length) || null;
-}
-
-export function sessionPageUrl(webUrl: string, campaignId: string, sessionId: string): string {
-  return `${webUrl.replace(/\/$/, "")}/campaigns/${encodeURIComponent(campaignId)}/sessions/${encodeURIComponent(sessionId)}`;
 }
 
 export interface RecordingNoticeInput {
