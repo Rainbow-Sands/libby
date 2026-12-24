@@ -351,7 +351,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   removed from disk, with their sidecars, and from Postgres and storage
   (`unseen-clips.ts`, `removeAudioSegments`); all other clips stay. A clip that
   began before the last of the session's people was done talking stays too, since
-  a newcomer heard along with the group was probably part of it. A list beside the
+  a newcomer heard along with the group was probably part of it. That order never comes from the clock. A list beside the
   clips (`removed-clips.ts`) names them until they are gone, so that nothing saves
   or registers them. Recovery and the passes of `unsaved-clips.ts` finish the
   removal after a crash, and recovery then ends the session instead of resuming it.

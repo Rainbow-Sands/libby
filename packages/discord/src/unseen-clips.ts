@@ -2,12 +2,22 @@
 // which may be back by then.
 const NOTICED_LATE_MS = 2 * 60_000;
 
+// Neither may come from the clock: it can be set back, and two things can happen
+// in the same millisecond, after which a stranger's clip would seem to have begun
+// while someone from the session was still talking, and be kept.
+interface Moment {
+  // Its place among all of them.
+  nth: number;
+  // For how long ago it was.
+  at: number;
+}
+
 interface Clip {
   segmentId: string;
   userId: string;
-  startedAt: number;
+  startedAt: Moment;
   // Null while it is being recorded.
-  endedAt: number | null;
+  endedAt: Moment | null;
   // Whether a check passed while it was open, so that it is the session's.
   confirmed: boolean;
 }
@@ -16,7 +26,7 @@ export interface UnseenClips {
   // A clip has begun. Returns what to call once it has ended.
   add: (segmentId: string, userId: string) => () => void;
   // Discord stopped telling the bot who comes and goes.
-  gatewayLost: (at?: number) => void;
+  gatewayLost: () => void;
   // The bot has been told who is in voice now.
   gatewayBack: () => void;
   // Someone from the session is there, and so everyone there is part of it.
@@ -37,25 +47,29 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
   let clips: Clip[] = [];
   let lostAt: number | null = null;
   let backAt: number | null = null;
+  let moments = 0;
+  const moment = (): Moment => ({ nth: moments++, at: performance.now() });
   const isKnown = (clip: Clip) => clip.confirmed || knows(clip.userId);
 
   return {
     add: (segmentId, userId) => {
-      const now = Date.now();
+      const startedAt = moment();
+      const now = startedAt.at;
       // Recording goes on, long enough for a drop of voice to have been noticed too.
       if (backAt !== null && now - backAt > NOTICED_LATE_MS) lostAt = backAt = null;
       // A later loss reaches back no further than this.
-      if (lostAt === null) clips = clips.filter((c) => now - (c.endedAt ?? now) <= NOTICED_LATE_MS);
-      const clip: Clip = { segmentId, userId, startedAt: now, endedAt: null, confirmed: false };
+      if (lostAt === null)
+        clips = clips.filter((c) => now - (c.endedAt?.at ?? now) <= NOTICED_LATE_MS);
+      const clip: Clip = { segmentId, userId, startedAt, endedAt: null, confirmed: false };
       clips.push(clip);
-      return () => (clip.endedAt = Date.now());
+      return () => (clip.endedAt = moment());
     },
-    gatewayLost: (at = Date.now()) => {
-      lostAt ??= at;
+    gatewayLost: () => {
+      lostAt ??= performance.now();
       backAt = null;
     },
     gatewayBack: () => {
-      if (lostAt !== null) backAt = Date.now();
+      if (lostAt !== null) backAt = performance.now();
     },
     confirmed: () => {
       // Said without the gateway, it only means that voice is back.
@@ -68,9 +82,9 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
     ofStrangers: () => {
       if (lostAt === null) return [];
       const since = lostAt - NOTICED_LATE_MS;
-      const lastKnown = Math.max(...clips.filter(isKnown).map((c) => c.endedAt ?? Infinity));
+      const lastKnown = Math.max(...clips.filter(isKnown).map((c) => c.endedAt?.nth ?? Infinity));
       return clips
-        .filter((c) => !isKnown(c) && c.startedAt >= since && c.startedAt > lastKnown)
+        .filter((c) => !isKnown(c) && c.startedAt.at >= since && c.startedAt.nth > lastKnown)
         .map((c) => c.segmentId);
     },
   };

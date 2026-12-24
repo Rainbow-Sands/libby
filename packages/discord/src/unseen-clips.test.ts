@@ -3,7 +3,7 @@ import { trackUnseenClips } from "./unseen-clips.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
-const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
+const pass = (ms: number) => vi.advanceTimersByTime(ms);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -99,6 +99,17 @@ describe("trackUnseenClips", () => {
       pass(SECOND);
       say("after", "guest")();
       expect(clips.ofStrangers()).toEqual(["after"]);
+    });
+
+    it.each([
+      ["in the same millisecond", 0],
+      ["though the clock was set back an hour meanwhile", -60 * MINUTE],
+    ])("names one that began right after theirs had ended, %s", (_when, ms) => {
+      const { clips, say } = gap();
+      say("a", "alice")();
+      vi.setSystemTime(Date.now() + ms);
+      say("m", "mallory")();
+      expect(clips.ofStrangers()).toEqual(["m"]);
     });
 
     it("keeps one from before they were heard at all", () => {
