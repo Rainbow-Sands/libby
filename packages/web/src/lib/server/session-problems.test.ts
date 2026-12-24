@@ -378,7 +378,11 @@ describe("failed sessions", () => {
   it("names the players whose recording is gone, and doesn't call it unsaved", () => {
     const partial = { kind: "partial", sessionStatus: "done", error: null } as const;
     const gone = toProblemView(
-      problem({ ...partial, lostClips: 1, clipFailures: { goneTracks: ["Morgan"] } }),
+      problem({
+        ...partial,
+        lostClips: 1,
+        clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
+      }),
       now,
     );
     expect(gone.reason).toBe(
@@ -387,7 +391,11 @@ describe("failed sessions", () => {
     expect(gone.retry).toBeNull();
     const gaps = { lost: 0, failed: 2, seconds: 0 };
     const both = toProblemView(
-      problem({ ...partial, gaps, clipFailures: { goneTracks: ["Morgan"] } }),
+      problem({
+        ...partial,
+        gaps,
+        clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
+      }),
       now,
     );
     expect(both.reason).toBe(
@@ -401,7 +409,7 @@ describe("failed sessions", () => {
         problem({
           hasTranscript: false,
           lostClips: lostClips + 1,
-          clipFailures: { lostClips, goneTracks: ["Morgan"] },
+          clipFailures: { lostClips, goneTracks: [{ username: "Morgan", hasMore: false }] },
         }),
         now,
       ).retry?.confirm;

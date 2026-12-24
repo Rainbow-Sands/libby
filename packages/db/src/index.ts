@@ -293,6 +293,7 @@ export {
   getClipFailures,
   getTranscriptGapSummary,
   type ClipFailures,
+  type GoneTrack,
   type SessionGapSummary,
   hasTranscribedLines,
   keepPublishedLines,

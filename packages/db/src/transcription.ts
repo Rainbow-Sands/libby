@@ -41,7 +41,7 @@ import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
-import { goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
+import { goneTrackSql, playerHasMoreSql, unsplitTrackSql } from "./unsplit-tracks.ts";
 import { rejoinWorldAfter } from "./world-requeue.ts";
 import { transcriptHasLinesSql } from "./silent-transcript.ts";
 
@@ -809,13 +809,17 @@ export function publishedGapSql(): SQL<boolean> {
 }
 
 export interface SessionGapSummary extends TranscriptGapSummary {
-  // The players whose whole track is gone from storage, which the clips and
-  // seconds leave out.
-  goneTracks: GoneTracks;
+  // The players' tracks that are gone from storage, which the clips and seconds
+  // leave out.
+  goneTracks: GoneTrack[];
 }
 
-// Their names, null for one whose name isn't known.
-export type GoneTracks = (string | null)[];
+export interface GoneTrack {
+  // The player's, null when it isn't known.
+  username: string | null;
+  // Libby has something else of the player in this session.
+  hasMore: boolean;
+}
 
 // How much of a session's audio is missing from its transcript, for the
 // session page.
@@ -826,6 +830,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       endedAt: sessionSegments.endedAt,
       username: sessionSegments.username,
       gone: sql<boolean>`${goneTrackSql()}`,
+      hasMore: sql<boolean>`(${goneTrackSql()} and ${playerHasMoreSql()})`,
     })
     .from(sessionSegments)
     .leftJoin(
@@ -840,7 +845,9 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
     .orderBy(sessionSegments.segmentId);
   return {
     ...summarizeTranscriptGaps(rows.filter(({ gone }) => !gone)),
-    goneTracks: rows.filter(({ gone }) => gone).map(({ username }) => username),
+    goneTracks: rows
+      .filter(({ gone }) => gone)
+      .map(({ username, hasMore }) => ({ username, hasMore })),
   };
 }
 
@@ -853,7 +860,7 @@ export interface ClipFailures {
   storageHeldFor: string | null;
   // Clips and tracks that can't be had any more, apart from goneTracks.
   lostClips: number;
-  goneTracks: GoneTracks;
+  goneTracks: GoneTrack[];
 }
 
 // ClipFailures as one JSON value, over a session's segments.
@@ -870,7 +877,8 @@ export function clipFailuresSql(): SQL<ClipFailures> {
     )) filter (where ${storage}),
     'lostClips', count(*) filter (where ${seg.audioStatus} = 'failed'
       and not ${goneTrackSql()} and not ${unsplitTrackSql()}),
-    'goneTracks', coalesce(jsonb_agg(${seg.username} order by ${seg.segmentId})
+    'goneTracks', coalesce(jsonb_agg(
+      jsonb_build_object('username', ${seg.username}, 'hasMore', ${playerHasMoreSql()}) order by ${seg.segmentId})
       filter (where ${goneTrackSql()}), '[]')
   )`;
 }

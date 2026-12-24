@@ -17,6 +17,17 @@ export function goneTrackSql(): SQL {
     and ${seg.error} is not distinct from ${TRACK_RECORDING_GONE})`;
 }
 
+// Whether the player of the track in scope has something else in the session that
+// isn't gone: the upload form takes several recordings of one player.
+export function playerHasMoreSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  return sql<boolean>`exists (
+    select 1 from ${seg} "other"
+    where "other"."session_id" = ${seg.sessionId} and "other"."user_id" = ${seg.userId}
+      and not ("other"."audio_status" = 'failed'
+        and "other"."error" is not distinct from ${TRACK_RECORDING_GONE}))`;
+}
+
 // Whether the segment in scope is a per-player track that never became clips:
 // one waiting to be split, or one whose split used up its retries. Its whole
 // recording is still stored, so a new run can cut it (startClipRetry). A track

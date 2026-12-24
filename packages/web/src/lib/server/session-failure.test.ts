@@ -22,7 +22,7 @@ const fixFor = (storageClips: number, retryableClips = storageClips) =>
 const nothingLeft = (players: (string | null)[]) =>
   describeSessionFailure("No clip could be transcribed", {
     retryableClips: 0,
-    goneTracks: players,
+    goneTracks: players.map((username) => ({ username, hasMore: false })),
   });
 
 describe("describeSessionFailure", () => {
@@ -283,10 +283,10 @@ describe("describeSessionFailure", () => {
   });
 
   it("names whose recording is gone, whatever else failed", () => {
-    const goneTracks = ["Pip"];
+    const goneTracks = [{ username: "Pip", hasMore: false }];
     const gone = "Libby no longer has Pip's recording.";
     // Nothing is left to run again, though something was saved once.
-    expect(nothingLeft(goneTracks)).toMatchObject({
+    expect(nothingLeft(["Pip"])).toMatchObject({
       reason:
         "Libby couldn't transcribe any of this session's audio, and she no longer has Pip's recording.",
       next: "If you still have the file, upload it as a new session.",

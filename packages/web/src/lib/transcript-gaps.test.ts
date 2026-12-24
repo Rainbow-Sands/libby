@@ -7,6 +7,12 @@ import {
   willMissTracksNote,
 } from "./transcript-gaps.ts";
 
+const gone = (...names: (string | null)[]) =>
+  names.map((username) => ({ username, hasMore: false }));
+// One of whose recordings is gone, of several.
+const partly = (...names: (string | null)[]) =>
+  names.map((username) => ({ username, hasMore: true }));
+
 const both = { hasTranscript: true, hasRecap: true };
 
 describe("partial transcript notice", () => {
@@ -23,36 +29,65 @@ describe("partial transcript notice", () => {
   test("names the players whose whole recording is gone, and what misses them", () => {
     const morgan =
       "Libby no longer has Morgan's recording, so what Morgan said is missing from the transcript and recap.";
-    expect(goneTracksNote(["Morgan"], both)).toBe(morgan);
-    expect(goneTracksNote(["Morgan", "Morgan"], both)).toBe(morgan);
-    expect(goneTracksNote([null], both)).toBe(
+    expect(goneTracksNote(gone("Morgan"), both)).toBe(morgan);
+    expect(goneTracksNote(gone("Morgan", "Morgan"), both)).toBe(morgan);
+    expect(goneTracksNote(gone(null), both)).toBe(
       "Libby no longer has one player's recording, so what they said is missing from the transcript and recap.",
     );
-    expect(goneTracksNote(["Morgan", "Pip"], both)).toBe(
+    expect(goneTracksNote(gone("Morgan", "Pip"), both)).toBe(
       "Libby no longer has the recordings of Morgan and Pip, so what they said is missing from the transcript and recap.",
     );
-    expect(goneTracksNote(["Morgan", "Pip", "Quill"], both)).toContain("Morgan, Pip and Quill, so");
-    expect(goneTracksNote([], both)).toBeNull();
+    expect(goneTracksNote(gone("Morgan", "Pip", "Quill"), both)).toContain(
+      "Morgan, Pip and Quill, so",
+    );
+    expect(goneTracksNote(gone(), both)).toBeNull();
 
     const transcript = { hasTranscript: true, hasRecap: false };
-    expect(goneTracksNote(["Morgan"], transcript)).toBe(
+    expect(goneTracksNote(gone("Morgan"), transcript)).toBe(
       "Libby no longer has Morgan's recording, so what Morgan said is missing from the transcript.",
     );
     const neither = { hasTranscript: false, hasRecap: false };
-    expect(goneTracksNote(["Morgan"], neither)).toBe("Libby no longer has Morgan's recording.");
-    expect(goneTracksNote(["Morgan", "Pip", null], neither)).toBe(
+    expect(goneTracksNote(gone("Morgan"), neither)).toBe("Libby no longer has Morgan's recording.");
+    expect(goneTracksNote(gone("Morgan", "Pip", null), neither)).toBe(
       "Libby no longer has the recordings of Morgan and Pip. Libby no longer has one player's recording.",
     );
   });
 
+  test("says less when another recording of the player is there", () => {
+    const transcript = { hasTranscript: true, hasRecap: false };
+    const neither = { hasTranscript: false, hasRecap: false };
+    const morgan =
+      "Libby no longer has one of Morgan's recordings, so the transcript and recap may miss some of what Morgan said.";
+    expect(goneTracksNote(partly("Morgan"), both)).toBe(morgan);
+    expect(willMissTracksNote(partly("Morgan"))).toBe(morgan);
+    expect(goneTracksNote(partly("Morgan"), transcript)).toBe(
+      "Libby no longer has one of Morgan's recordings, so the transcript may miss some of what Morgan said.",
+    );
+    expect(goneTracksNote(partly("Morgan"), neither)).toBe(
+      "Libby no longer has one of Morgan's recordings.",
+    );
+    expect(goneTracksNote(partly("Morgan", "Morgan"), both)).toBe(
+      "Libby no longer has some of Morgan's recordings, so the transcript and recap may miss some of what Morgan said.",
+    );
+    expect(goneTracksNote(partly(null), both)).toBe(
+      "Libby no longer has one of a player's recordings, so the transcript and recap may miss some of what they said.",
+    );
+    expect(goneTracksNote(partly(null, null), both)).toBe(
+      "Libby no longer has some of the players' recordings, so the transcript and recap may miss some of what they said.",
+    );
+    expect(goneTracksNote([...gone("Pip"), ...partly("Morgan", "Quill")], neither)).toBe(
+      "Libby no longer has Pip's recording. Libby no longer has one of Morgan's recordings. Libby no longer has one of Quill's recordings.",
+    );
+  });
+
   test("says before writing a recap whom it will miss", () => {
-    expect(willMissTracksNote(["Morgan"])).toBe(
+    expect(willMissTracksNote(gone("Morgan"))).toBe(
       "Libby no longer has Morgan's recording, so what Morgan said will be missing from the transcript and recap.",
     );
-    expect(willMissTracksNote(["Morgan", "Pip"])).toBe(
+    expect(willMissTracksNote(gone("Morgan", "Pip"))).toBe(
       "Libby no longer has the recordings of Morgan and Pip, so what they said will be missing from the transcript and recap.",
     );
-    expect(willMissTracksNote([])).toBeNull();
+    expect(willMissTracksNote(gone())).toBeNull();
   });
 
   test("tells a gone recording apart from clips that couldn't be transcribed", () => {
@@ -60,14 +95,18 @@ describe("partial transcript notice", () => {
     const neither = { hasTranscript: false, hasRecap: false };
     expect(missingAudioNote({ ...none, goneTracks: [] }, null, both)).toBeNull();
     for (const kept of [both, neither]) {
-      expect(missingAudioNote({ ...none, goneTracks: ["Pip"] }, null, kept)).toBe(
-        goneTracksNote(["Pip"], kept),
+      expect(missingAudioNote({ ...none, goneTracks: gone("Pip") }, null, kept)).toBe(
+        goneTracksNote(gone("Pip"), kept),
       );
     }
     expect(
-      missingAudioNote({ ...none, clips: 2, unknownLength: 2, goneTracks: ["Pip"] }, null, both),
+      missingAudioNote(
+        { ...none, clips: 2, unknownLength: 2, goneTracks: gone("Pip") },
+        null,
+        both,
+      ),
     ).toBe(
-      `Libby couldn't transcribe 2 clips, so the transcript and recap may miss what was said then. ${goneTracksNote(["Pip"], both)}`,
+      `Libby couldn't transcribe 2 clips, so the transcript and recap may miss what was said then. ${goneTracksNote(gone("Pip"), both)}`,
     );
   });
 });
@@ -119,5 +158,8 @@ describe("the note on what is missing", () => {
     expect(missingAudioNote(missing, unused, LINES)).toBe(sentence + MISS);
     expect(missingAudioNote(missing, unused, NOTHING)).toBe(sentence + NONE);
     expect(missingAudioNote(missing, unused, RECAP_ONLY)).toBe(`${sentence}.`);
+    expect(missingAudioNote(missing, unused, { hasTranscript: true, hasRecap: false })).toBe(
+      `${sentence}, so the transcript may miss what was said then.`,
+    );
   });
 });
