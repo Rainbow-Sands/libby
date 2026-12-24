@@ -18,7 +18,8 @@ import { recordingsDirs } from "./recordings-dir.ts";
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   const { open, statfs, lstat } = actual;
-  return { ...actual, open: vi.fn(open), statfs: vi.fn(statfs), lstat: vi.fn(lstat) };
+  const mocks = { stat: vi.fn(actual.stat), chmod: vi.fn(actual.chmod) };
+  return { ...actual, ...mocks, open: vi.fn(open), statfs: vi.fn(statfs), lstat: vi.fn(lstat) };
 });
 const { chmod, lstat, mkdir, mkdtemp, open, readdir, rm, stat, statfs, symlink } =
   await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
@@ -61,6 +62,8 @@ describe("the place for a new recording", () => {
   afterEach(async () => {
     vi.unstubAllEnvs();
     vi.mocked(fs.open).mockReset().mockImplementation(open);
+    vi.mocked(fs.stat).mockReset().mockImplementation(stat);
+    vi.mocked(fs.chmod).mockReset().mockImplementation(chmod);
     vi.mocked(fs.lstat).mockReset().mockImplementation(lstat);
     vi.mocked(fs.statfs).mockReset().mockImplementation(statfs);
     await chmod(path.join(usual, "guild-1"), 0o700).catch(() => {});
@@ -246,6 +249,46 @@ describe("the place for a new recording", () => {
     // Nobody else could have made it, as with a volume.
     await chmod(base, 0o755);
     expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+  });
+
+  it("is made her own when it was there with rights for others", async () => {
+    await mkdir(fallback);
+    await chmod(fallback, 0o777);
+    await pickRecordingsDir("guild-1");
+    expect((await stat(fallback)).mode & 0o777).toBe(0o700);
+    expect(console.error).not.toHaveBeenCalled();
+
+    await chmod(fallback, 0o755);
+    vi.mocked(fs.chmod).mockRejectedValue(new Error("EPERM"));
+    await lock(path.join(usual, "guild-1"));
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    await pickRecordingsDir("guild-1");
+    const warnings = vi
+      .mocked(console.error)
+      .mock.calls.filter(([line]) => /other users/.test(line));
+    expect(warnings).toHaveLength(1);
+  });
+
+  it("is used inside another user's folder, with a warning", async () => {
+    await mkdir(fallback);
+    vi.mocked(fs.stat).mockImplementation(async (asked) => {
+      const real = await stat(asked as string);
+      return Object.assign(real, String(asked) === base && { uid: 4242 }) as never;
+    });
+    await lock(usual);
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`is inside ${base}`));
+  });
+
+  it("warns also when the fallback was first used after the last start", async () => {
+    await mkdir(usual);
+    await prepareRecordingsDirs();
+    await lock(path.join(usual, "guild-1"));
+    await pickRecordingsDir("guild-1");
+    vi.mocked(console.error).mockClear();
+    vi.stubEnv("RECORDINGS_DIR", path.join(base, "another"));
+    await prepareRecordingsDirs();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(usual));
   });
 
   it("warns once at startup that a folder isn't one of the two any more", async () => {

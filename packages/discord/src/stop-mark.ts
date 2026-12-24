@@ -11,7 +11,7 @@ import {
 import { startFailed, startWasUnderway } from "./failed-start.ts";
 import { closedSessions, getActiveSessions, wasStartedHere } from "./recording.ts";
 import { readRemovedClips, replaceNote } from "./removed-clips.ts";
-import { readPlaces, removeFromPlaces, writeSomewhere } from "./note-places.ts";
+import { comesHome, readPlaces, removeFromPlaces, writeSomewhere } from "./note-places.ts";
 import { otherSessionDir, recordingsDirs } from "./recordings-dir.ts";
 
 // Notes on the bot's disk, next to a session's clips, that keep a restart from
@@ -30,6 +30,9 @@ const STOPPED = "stopped.json";
 // Someone asked for that while nobody could check whether they may, as
 // {"userIds": [...]}. Recovery checks it before it joins voice again.
 const ASKED = "stop-asked.json";
+
+// The first good mark stays.
+comesHome(STOPPED, (own, other) => (own !== null && parseMark(own) !== null ? null : other));
 
 export interface StopMark {
   // The session's end in the database, which may be later than the last recording.

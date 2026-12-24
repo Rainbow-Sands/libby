@@ -1,6 +1,6 @@
 import path from "node:path";
-import { mkdirSync, rmSync, statSync, writeFileSync } from "./disk.ts";
-import { otherSessionDir } from "./recordings-dir.ts";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "./disk.ts";
+import { configuredDirs, otherSessionDir } from "./recordings-dir.ts";
 
 // A session's notes lie beside its clips. When its own folder doesn't take one, it goes to the
 // same place in the other recordings folder, and whoever reads it looks in both. But only
@@ -11,6 +11,66 @@ import { otherSessionDir } from "./recordings-dir.ts";
 
 // The notes that this process wrote to the other folder, by their place in the session's own.
 const elsewhere = new Set<string>();
+
+// How the note in the session's own folder has to change for what the other one says;
+// null when it says that already.
+type Combine = (own: string | null, other: string) => string | null;
+const combines = new Map<string, Combine>();
+
+// A note of this name is copied into the session's own folder as soon as that takes it
+// again: after a restart, only what is there is certain to be found.
+export const comesHome = (name: string, combine: Combine): void => void combines.set(name, combine);
+
+function bringHome(sessionDir: string, name: string): void {
+  const combine = combines.get(name);
+  const other = otherSessionDir(sessionDir);
+  if (!combine || !other) return;
+  const file = path.join(sessionDir, name);
+  try {
+    const text = combine(readIfThere(file), readFileSync(path.join(other, name), "utf8"));
+    if (text !== null) {
+      // Not flushed, as the other one stays until both are removed.
+      writeFileSync(`${file}.tmp`, text);
+      renameSync(`${file}.tmp`, file);
+    }
+    elsewhere.delete(file);
+  } catch {
+    // Not yet, which was said when it went to the other folder.
+  }
+}
+
+function readIfThere(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+const HOME_INTERVAL_MS = 10_000;
+
+// For as long as the process runs.
+export function keepBringingNotesHome(signal?: AbortSignal): void {
+  const timer = setInterval(() => {
+    for (const file of elsewhere) bringHome(path.dirname(file), path.basename(file));
+  }, HOME_INTERVAL_MS);
+  timer.unref();
+  signal?.addEventListener("abort", () => clearInterval(timer), { once: true });
+}
+
+// In the root of each folder: which two were in use (folder-choice.ts).
+export const DIRS_FILE = "recordings-dirs.json";
+
+// Once a folder is used, unless it says something already.
+export function noteRecordingsDirs(root: string): void {
+  try {
+    writeFileSync(path.join(root, DIRS_FILE), JSON.stringify(configuredDirs()), { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+    console.error(`[recordings] could not note the recordings folders in ${root}:`, error);
+  }
+}
 
 // Folders already said to fail, as they are looked in all the time.
 const reported = new Map<string, string>();
@@ -42,6 +102,7 @@ export function writeSomewhere(
     if (!other) throw error;
     console.error(`[session] ${sessionDir} takes no note, using ${other}:`, error);
     mkdirSync(other, { recursive: true });
+    noteRecordingsDirs(path.dirname(path.dirname(other)));
     // First, as part of it may be there after a failure.
     for (const name of names) elsewhere.add(path.join(sessionDir, name));
     write(other);
@@ -70,7 +131,10 @@ export function readPlaces<T>(
   if (other) {
     try {
       const theirs = read(path.join(other, name));
-      if (theirs !== null) found.push(theirs);
+      if (theirs !== null) {
+        found.push(theirs);
+        if (!failure) bringHome(sessionDir, name);
+      }
       works(other);
     } catch (error) {
       const needed = every || !found.length;

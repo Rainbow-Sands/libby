@@ -171,7 +171,8 @@ back to `RECORDINGS_DIR` with the first recording after it works again. Once it 
 100 MB free, it needs at least 200 MB for that, so that she doesn't go back and forth. A
 recording stays in the folder it began in, also when the other one works again or Libby restarts
 meanwhile. When its folder can't take a small note, such as who asked her to stop or which clips aren't
-the session's, the note goes to the other folder.
+the session's, the note goes to the other folder. She copies the last one and the note of a stop back once
+the session's own folder takes them again.
 
 A disk can also stop answering at all, such as a network mount whose server is gone. **That can
 stop the whole bot, in every server, until the disk answers again,** and a recording on that disk usually
@@ -183,7 +184,7 @@ She doesn't use a fallback folder that another user of the computer made in a di
 everyone may make some, such as `/tmp`, nor a link of theirs. The log says so. There may still be audio in it
 that isn't uploaded yet, for example when you copied the folder back as another user than the one Libby runs
 as, so don't delete it: give it to her user with `chown`, as in step 2 below. She makes her own so that nobody else
-can read it.
+can read it, and takes the rights of others away from one of hers that was there before.
 
 **By default the fallback folder is inside the container, and a new container
 starts without it.** A deploy, `docker compose up` after a change, and

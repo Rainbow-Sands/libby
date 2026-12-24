@@ -337,7 +337,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   `stopped.json`, `stop-asked.json`, `failed-start.json` or `removed-clips.json`, the note goes to the same
   place in the other folder, and a note in either counts (`note-places.ts`). Only the session's own folder may
   hold things up: when just the other one can't be read, it has no note, unless this process wrote one there
-  or the own folder takes none.
+  or the own folder takes none. `stopped.json` and the two lists about strangers' clips are copied into the own folder as
+  soon as that takes them again (`comesHome`), as only this process knows where they went.
   `checkRecordingsFolder` keeps the entry on the failures page until no clip waits in the
   fallback folder any more, and never takes it away because a check failed to run.
 - Never import `node:fs` for anything in a recordings folder: use `disk.ts`, also through
