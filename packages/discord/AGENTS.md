@@ -611,7 +611,11 @@ sidecar (`registerLateSegments`, one statement for all of them, or one each
 when Postgres rejects one's details), then saves them like the rest. One
 refused because its session was deleted, or because an admin stopped the session
 before the clip began, is deleted. One that seems to begin after the bot itself ended the
-recording is saved: one process takes no clip after that, so its clock was set. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
+recording is saved: it takes no clip after that, so its clock was set. A clip that Postgres
+refuses within a second of its start, because another bot or the failures page closed the
+session, began after that end: the bot deletes it itself (`begunTooLate` in `session.ts`),
+unless it is ending the session itself. One refused later, after an outage, may have begun before, and is left
+to `registerLateSegments`. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
 leave the session open and try again: closing it would make the transcript
 without them. A clip nothing identifies
 (no segment and no readable sidecar), or that Postgres rejects, moves to
