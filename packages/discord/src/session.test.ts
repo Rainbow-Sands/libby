@@ -238,6 +238,7 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
       channelId,
       emptySince: null as number | null,
       heard: vi.fn(),
+      extend: vi.fn(),
       stop: vi.fn(() => events.push("stopped watching")),
       checkNow: vi.fn(() => {
         if (voice.emptyAtFirst) options.onGraceStart!(120_000);
@@ -266,6 +267,7 @@ const { hasNoClips, noteFailedStart, retryFailedStarts, startFailed, startWasUnd
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { readStopMark } = await import("./stop-mark.ts");
 const { openRestartNote } = await import("./restart-note.ts");
+const { noteWaiting, readWaiting } = await import("./waiting-note.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
 const {
   DENIED_REASON,
@@ -3711,6 +3713,35 @@ describe("a session before Libby is in voice", () => {
     expect(sent).toEqual([]);
     expect(notice.closeRecordingNotice).not.toHaveBeenCalled();
     expect(getUnfinishedShutdown(GUILD)).toBeNull();
+  });
+
+  // Only a grace period of 0 gets here: with any other the session has ended before.
+  it("ends as empty when no time is given, though someone was told that she keeps trying", async () => {
+    const { session, supervisor, watch } = attach();
+    supervisor.mayRecord.mockReturnValue(false);
+    const carried = session.carryOn("alice", "voice-1");
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    await expect(carried).resolves.toEqual({ outcome: "later" });
+    watch.emptySince = Date.now();
+    watch.options.onEmpty();
+    expect(await session.joined).toBe("empty");
+    await runUntilSettled(session.closed);
+    expect(sent).toEqual([]);
+  });
+
+  it("neither begins nor ends a wait when she gets into voice", async () => {
+    const { session, supervisor } = attach();
+    // Of a wait that isn't this one's to end.
+    noteWaiting(sessionDir, Date.now(), "voice-1");
+    supervisor.onResumed(true);
+    supervisor.onJoined!();
+    await settle();
+    expect(session.inVoice).toBe(true);
+    expect(readWaiting(sessionDir)).not.toBeNull();
+    // The next return is one.
+    supervisor.onResumed(true);
+    expect(readWaiting(sessionDir)).toBeNull();
+    expect(sent).toEqual([]);
   });
 
   it("takes another /start that waits along when someone disconnects her", async () => {
