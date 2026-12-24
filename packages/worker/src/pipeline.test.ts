@@ -25,6 +25,9 @@ const storage = vi.hoisted(() => ({
   deleteObjects: vi.fn(),
   findMissing: vi.fn(),
 }));
+const artifactStorage = vi.hoisted(() => ({
+  isMissing: vi.fn(async (error: Error, _bucket?: string) => error.name === "NoSuchKey"),
+}));
 const artifacts = vi.hoisted(() => ({
   loadTranscriptArtifact: vi.fn(),
   ArtifactIntegrityError: class extends Error {},
@@ -41,7 +44,7 @@ vi.mock("@rainbot/storage", () => ({
     `audio/${sessionId}/${segmentId}${path.extname(file).toLowerCase() || ".ogg"}`,
   audioObjectPrefix: (sessionId: string) => `audio/${sessionId}/`,
   getAudioStorage: () => storage,
-  getArtifactStorage: () => ({ isMissing: async (error: Error) => error.name === "NoSuchKey" }),
+  getArtifactStorage: () => artifactStorage,
   ...artifacts,
 }));
 
@@ -501,7 +504,7 @@ describe("requestTranscriptRegeneration", () => {
 
   describe("of a session with a transcript", () => {
     const refs = [1, 2].map((n) => ({ segmentId: `${n}`, audioObjectKey: `audio/s1/${n}.ogg` }));
-    const transcript = { id: "t1", kind: "transcript" } as never;
+    const transcript = { id: "t1", kind: "transcript", bucket: "older-artifacts" } as never;
     const missingFile = Object.assign(new Error("no such key"), { name: "NoSuchKey" });
     beforeEach(() => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -568,6 +571,20 @@ describe("requestTranscriptRegeneration", () => {
       db.listUnsplitTracks.mockResolvedValueOnce(gone);
       await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
       expect(db.startFailedTranscriptionRetry).toHaveBeenCalledWith("s1");
+    });
+
+    // The transcript may be in another bucket than new ones are saved in, and
+    // that one being away doesn't make the transcript lost.
+    it("asks for the bucket the transcript is in before it takes it for lost", async () => {
+      artifacts.loadTranscriptArtifact.mockRejectedValue(missingFile);
+      artifactStorage.isMissing.mockImplementation(async (_, bucket) => bucket === undefined);
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("audio-missing");
+      expect(artifactStorage.isMissing).toHaveBeenCalledWith(
+        missingFile,
+        "older-artifacts",
+        expect.any(AbortSignal),
+      );
+      expect(db.startTranscriptRebuild).not.toHaveBeenCalled();
     });
 
     it("doesn't take a transcript it can't get to for a lost one", async () => {

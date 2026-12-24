@@ -4,6 +4,7 @@ import {
   count,
   eq,
   exists,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -516,7 +517,8 @@ export async function advanceTranscriptionBarrier(
   if (
     barrier === "ready" &&
     (await hasFinished(tx, run.sessionId)) &&
-    ((await gotNothingNew(tx, run.sessionId, clips)) || (await tracksStillGone(tx, runId, clips)))
+    ((await gotNothingNew(tx, run.sessionId, clips)) ||
+      (await tracksGaveNothing(tx, run.sessionId, runId, clips)))
   ) {
     barrier = "failed";
   }
@@ -609,19 +611,49 @@ async function gotNothingNew(
 }
 
 // The same for a run that was started only to cut players' tracks again, when
-// storage still has none of them.
-async function tracksStillGone(
+// storage still has none of them or they can't be read. A clip may have text that
+// an earlier run got and then failed to publish: that is worth writing.
+async function tracksGaveNothing(
   tx: DatabaseTransaction,
+  sessionId: string,
   runId: string,
   clips: TerminalClip[],
 ): Promise<boolean> {
   if (clips.some((clip) => clip.ownJob)) return false;
-  const [gone] = await tx
+  const ofSession = eq(sessionSegments.sessionId, sessionId);
+  const [track] = await tx
     .select({ segmentId: sessionSegments.segmentId })
     .from(sessionSegments)
-    .where(and(eq(sessionSegments.transcriptionRunId, runId), goneTrackSql()))
+    .where(
+      and(
+        ofSession,
+        eq(sessionSegments.transcriptionRunId, runId),
+        eq(sessionSegments.audioStatus, "failed"),
+      ),
+    )
     .limit(1);
-  return gone !== undefined;
+  if (!track) return false;
+  const [unpublished] = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .innerJoin(
+      sessionArtifacts,
+      and(
+        eq(sessionArtifacts.sessionId, sessionSegments.sessionId),
+        eq(sessionArtifacts.kind, "transcript"),
+        eq(sessionArtifacts.isCurrent, true),
+      ),
+    )
+    .where(
+      and(
+        ofSession,
+        eq(sessionSegments.audioStatus, "ready"),
+        isNotNull(sessionSegments.transcript),
+        gt(sessionSegments.transcribedAt, sessionArtifacts.createdAt),
+      ),
+    )
+    .limit(1);
+  return !unpublished;
 }
 
 // Whether a run of the session ever finished, so failRun leaves it done.

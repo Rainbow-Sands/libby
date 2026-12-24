@@ -182,7 +182,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   keeps what the other tracks' clips have. A track storage no longer has is a
   gap (`TRACK_RECORDING_GONE`) that the pages name the player of. It counts as uncut
   too, so a new run asks for it again; a finished session that gets nothing that way
-  keeps its results (`tracksStillGone`). Startup
+  keeps its results (`tracksGaveNothing`), unless an earlier run got text that was never published. Startup
   reconciliation and `restartStuckRun` queue a waiting track's split again
   rather than writing it off.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.

@@ -3,8 +3,12 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES, startJobQueue, type SplitTrackJob } from "./jobs.ts";
-import { reconcilePendingJobs, storeAggregatedTranscript } from "./processing-runs.ts";
-import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import {
+  failProcessingRun,
+  reconcilePendingJobs,
+  storeAggregatedTranscript,
+} from "./processing-runs.ts";
+import { processingRuns, sessionArtifacts, sessionSegments, sessions } from "./schema.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
 import {
@@ -415,6 +419,73 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     await transcribeClip(sessionId, "track-02-00001");
     expect((await run(third)).status).toBe("aggregating");
     expect(await getTranscriptSegments(third)).toHaveLength(2);
+  });
+
+  // Finished with Lyra's line; the storage didn't have the other tracks.
+  async function finishedWithout(...players: string[]) {
+    const { sessionId, runId, job } = await upload(["lyra", ...players]);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
+    await transcribeClip(sessionId, "track-01-00001");
+    for (const index of players.keys()) {
+      await failTrackSplit(job(`track-0${index + 2}`), TRACK_RECORDING_GONE);
+    }
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await finishRun(sessionId, runId);
+    return { sessionId, job };
+  }
+
+  it("writes nothing again for a track that is back but can't be read", async () => {
+    const { sessionId, job } = await finishedWithout("pip");
+    const again = await startFailedTranscriptionRetry(sessionId);
+    await failTrackSplit(
+      { ...job("track-02"), runId: again },
+      "Libby couldn't read this recording",
+    );
+    expect((await run(again)).status).toBe("failed");
+    expect(await session(sessionId)).toMatchObject({ status: "done", activeRunId: null });
+  });
+
+  it("publishes what an earlier run got of one track while another is still gone", async () => {
+    const { sessionId, job } = await finishedWithout("pip", "quill");
+    // Pip's track is back, but the transcript couldn't be put together.
+    const first = await startFailedTranscriptionRetry(sessionId);
+    await completeTrackSplit({ ...job("track-02"), runId: first }, [clip("track-02-00001", 3, 4)]);
+    await transcribeClip(sessionId, "track-02-00001");
+    await failTrackSplit({ ...job("track-03"), runId: first }, TRACK_RECORDING_GONE);
+    expect((await run(first)).status).toBe("aggregating");
+    await failProcessingRun(first, "S3 said no");
+
+    const second = await startFailedTranscriptionRetry(sessionId);
+    await failTrackSplit({ ...job("track-03"), runId: second }, TRACK_RECORDING_GONE);
+    expect((await run(second)).status).toBe("aggregating");
+    expect(await getTranscriptSegments(second)).toHaveLength(2);
+    await storeAggregatedTranscript(second, artifactWrite("transcript"));
+    // As a run that finishes does.
+    await db.update(sessionArtifacts).set({ isCurrent: false });
+    await db
+      .update(sessionArtifacts)
+      .set({ isCurrent: true })
+      .where(eq(sessionArtifacts.generatedByRunId, second));
+    await finishRun(sessionId, second);
+
+    // Published now, so the next one has nothing to write.
+    const third = await startFailedTranscriptionRetry(sessionId);
+    await failTrackSplit({ ...job("track-03"), runId: third }, TRACK_RECORDING_GONE);
+    expect((await run(third)).status).toBe("failed");
+  });
+
+  it("writes again when a clip of its own gave text, though a track is still gone", async () => {
+    const { sessionId, job } = await finishedWithout("pip", "quill");
+    const again = await startFailedTranscriptionRetry(sessionId);
+    await completeTrackSplit({ ...job("track-02"), runId: again }, [clip("track-02-00001", 3, 4)]);
+    await failTrackSplit({ ...job("track-03"), runId: again }, TRACK_RECORDING_GONE);
+    // Stored with a time before the published transcript: its job is what counts.
+    await db
+      .update(sessionArtifacts)
+      .set({ createdAt: new Date(Date.now() + 60_000) })
+      .where(eq(sessionArtifacts.sessionId, sessionId));
+    await transcribeClip(sessionId, "track-02-00001");
+    expect((await run(again)).status).toBe("aggregating");
   });
 
   it("leaves a gap a gap: a track that can't be read", async () => {
