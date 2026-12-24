@@ -44,11 +44,13 @@ import {
 import {
   completeSegmentTranscription,
   countFailedTranscriptions,
+  getFailedSessionClips,
   failSegmentTranscription,
   getTranscriptGaps,
   getTranscriptGapSummary,
   startFailedTranscriptionRetry,
 } from "./transcription.ts";
+import { listSessionProblems } from "./session-problems.ts";
 import { listOrphanedObjects } from "./orphaned-objects.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { campaignMembers, users } from "./schema.ts";
@@ -293,11 +295,39 @@ describe("a clip whose upload failed", () => {
     await closeSession(recording.sessionId, recording.runId);
     expect((await run(recording.runId)).status).toBe("failed");
     expect(await countFailedTranscriptions(recording.sessionId)).toBe(0);
+    const clips = {
+      retryable: 0,
+      late: 0,
+      transcribed: 0,
+      silent: 0,
+      unsplit: 0,
+      unsaved: 1,
+      gone: 0,
+      empty: 0,
+      unread: 0,
+      read: 0,
+      start: "waiting",
+    };
+    expect(await getFailedSessionClips(recording.sessionId)).toEqual(clips);
+    expect(await listSessionProblems()).toMatchObject([{ lostClips: 1, lateClips: 0 }]);
 
     expect(await markSegmentReady(recording.sessionId, recording.runId, "late")).toBe("saved");
 
     expect(await countFailedTranscriptions(recording.sessionId)).toBe(1);
+    expect(await getFailedSessionClips(recording.sessionId)).toEqual({
+      ...clips,
+      retryable: 1,
+      late: 1,
+      unsaved: 0,
+      read: 1,
+      start: "soon",
+    });
+    expect(await listSessionProblems()).toMatchObject([
+      { lostClips: 0, failedClips: 1, lateClips: 1, lateClipStart: "soon" },
+    ]);
     const retryRunId = await startFailedTranscriptionRetry(recording.sessionId);
+    // Once a run has tried it, it is an ordinary failed clip.
+    expect((await getFailedSessionClips(recording.sessionId)).late).toBe(0);
     expect(await segment(recording.sessionId, "late")).toMatchObject({
       transcriptionRunId: retryRunId,
       transcriptionStatus: "pending",
@@ -699,8 +729,11 @@ describe("closing a session", () => {
       goneTracks: [],
       breakingTracks: 0,
       transcribed: 0,
+      transcribedLength: { seconds: 0, unknownLength: 0 },
       notFound: 0,
       expired: 0,
+      late: 0,
+      unread: 0,
     });
   });
 

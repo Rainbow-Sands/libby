@@ -41,7 +41,7 @@ export function missingAudioNote(
 function clipsGone(gaps: TranscriptGapSummary): string {
   if (gaps.expired === gaps.clips) return "Libby no longer has the audio of";
   if (gaps.notFound === gaps.clips) return "Libby couldn't find the audio of";
-  return "Libby couldn't transcribe";
+  return gaps.late ? "Libby hasn't transcribed" : "Libby couldn't transcribe";
 }
 
 function clipsNote(
@@ -49,9 +49,27 @@ function clipsNote(
   unusedClips: number | null,
   kept: KeptResults,
 ): string | null {
+  if (gaps && gaps.unread > 0) return unreadNote(gaps, kept);
   if (!gaps?.clips && !unusedClips) return null;
-  // Libby has the words of some, so "couldn't transcribe" isn't true of all.
   if (gaps?.transcribed) {
+    const { transcribed, transcribedLength: length } = gaps;
+    if (gaps.late && length) {
+      // Nothing has tried the late ones, and she has the words of the others.
+      const rest = {
+        ...gaps,
+        clips: gaps.clips - transcribed,
+        seconds: gaps.seconds - length.seconds,
+        unknownLength: gaps.unknownLength - length.unknownLength,
+        transcribed: 0,
+      };
+      const others = describeGaps({ ...gaps, ...length, clips: transcribed });
+      const [another, are] =
+        transcribed === 1
+          ? [`Another ${others.slice(2)}`, "isn't"]
+          : [`Another ${others}`, "aren't"];
+      return `${clipsNote(rest, unusedClips, kept)} ${another} ${are} in the transcript yet either.`;
+    }
+    // Libby has the words of some, so "couldn't transcribe" isn't true of all.
     const missing = `${describeGaps(gaps)} ${gaps.clips === 1 ? "isn't" : "aren't"} in the transcript yet`;
     const effect = kept.hasTranscript
       ? `, so ${whatIsKept(kept)} may miss what was said then.`
@@ -72,12 +90,32 @@ function clipsNote(
 }
 
 // The recordings on which the conversion crashes or never ends, or null when there
-// are none.
-export function breakingTracksNote(count: number, kept: KeptResults): string | null {
+// are none. `unread` counts others that she couldn't read, to say in the same sentence.
+export function breakingTracksNote(count: number, kept: KeptResults, unread = 0): string | null {
   if (count === 0) return null;
-  const missing = `Libby couldn't prepare ${count} of the uploaded recordings for transcribing`;
+  const others = `, and couldn't read ${unread} ${unread === 1 ? "other" : "others"}`;
+  const missing =
+    `Libby couldn't prepare ${count} of the uploaded recordings for transcribing` +
+    (unread > 0 ? others : "");
   if (!kept.hasTranscript) return `${missing}.`;
-  return `${missing}, so what was said in ${count === 1 ? "it" : "them"} is missing from ${whatIsKept(kept)}.`;
+  return `${missing}, so what was said in ${count + unread === 1 ? "it" : "them"} is missing from ${whatIsKept(kept)}.`;
+}
+
+// The same for recordings she couldn't read. The bot has no part in an upload, so
+// there are no unused clips.
+function unreadNote(gaps: SessionGapSummary, kept: KeptResults): string {
+  const missing = `Libby couldn't read ${gaps.unread} of the uploaded recordings`;
+  const what = `, so what was said in ${gaps.unread === 1 ? "it" : "them"} is missing from ${whatIsKept(kept)}`;
+  return [
+    `${missing}${kept.hasTranscript ? what : ""}.`,
+    gaps.clips > 0 &&
+      (gaps.transcribed
+        ? clipsNote({ ...gaps, unread: 0 }, null, kept)
+        : `${clipsGone(gaps).replace("Libby", "She also")} ${describeGaps(gaps)}.`),
+    !kept.hasTranscript && !kept.hasRecap && "There is no transcript or recap.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 // Tells site admins that some clips have older text than the rest: the last

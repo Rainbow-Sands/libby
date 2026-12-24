@@ -33,6 +33,8 @@ import {
   users,
   worldUpdates,
 } from "./schema.ts";
+import { EMPTY_CLIP_MESSAGE, LATE_CLIP_MESSAGE, lostClipSql } from "./recording.ts";
+import { lateClipStartSql, type LateClipStart } from "./transcription.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { transcriptSilentSql, withoutLinesSql } from "./silent-transcript.ts";
 import {
@@ -65,7 +67,12 @@ import {
   publishedGapSql,
   type ClipFailures,
 } from "./transcription.ts";
-import { breakingTrackSql, goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
+import {
+  breakingTrackSql,
+  goneTrackSql,
+  unreadRecordingSql,
+  unsplitTrackSql,
+} from "./unsplit-tracks.ts";
 
 // When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
 // speaker detection and held runs) lives in stuck-run-check.ts, shared with
@@ -96,10 +103,21 @@ export interface SessionProblem {
   error: string | null;
   hasTranscript: boolean;
   hasRecap: boolean;
-  // Clips whose audio was never saved: gaps no retry can fill.
+  // Clips whose audio isn't saved: no retry can fill them until the recorder,
+  // which keeps trying those it still has, has saved them. Tracks that couldn't
+  // be read count too.
   lostClips: number;
-  // Players' tracks never cut into clips: a retry cuts them.
+  // Players' tracks never cut into clips, also gone ones: a retry looks for them
+  // and cuts them.
   unsplitTracks: number;
+  // Those of the lost clips the recorder is sure not to have.
+  goneClips: number;
+  // Those of them whose file held nothing: the others may still turn up.
+  emptyClips: number;
+  // Those of them that are uploaded recordings Libby couldn't read, and the
+  // clips and recordings whose audio she has or had (FailedSessionClips).
+  unreadRecordings: number;
+  readAudio: number;
   // Saved clips without a transcript: a failed-clip retry can fill them.
   failedClips: number;
   // How long the audio a retry would transcribe is kept, of a failed session or
@@ -107,13 +125,34 @@ export interface SessionProblem {
   audioKept: AudioKept | null;
   // The bucket that didn't have the audio of clipFailures.notFoundClips.
   audioBucket: string | null;
-  // Clips transcribed: with lost audio and nothing to retry, a failed session
-  // can still be finished from these, its lost clips left as gaps.
+  // Those of them saved too late for anything to have tried to transcribe them.
+  lateClips: number;
+  // For a failed session: whether Libby transcribes those by herself.
+  lateClipStart: LateClipStart;
+  // Transcribed clips in which nobody spoke.
+  silentClips: number;
+  // Transcribed clips in which someone did: with lost audio and nothing to
+  // retry, a failed session can still be finished from these, its lost clips
+  // left as gaps.
   transcribedClips: number;
+  // A recording of the whole table without a single clip: its voices were never
+  // found, or there are none. Running it again starts from the recording.
+  withoutVoices: boolean;
+  // For a stuck run with nothing left to transcribe: the clips it waits for
+  // because their audio isn't saved yet, which only the recorder can change.
+  waitingClips: number;
   // The gaps in the published transcript, as the session page counts them
   // (publishedGapSql), and their seconds, for clips whose end is known.
-  // Those transcribed since, by a run that failed, are not among the failed.
-  gaps: { lost: number; breaking: number; failed: number; transcribed: number; seconds: number };
+  // Those transcribed since, by a run that failed, are not among the failed, nor
+  // unread recordings among the lost.
+  gaps: {
+    lost: number;
+    unread: number;
+    breaking: number;
+    failed: number;
+    transcribed: number;
+    seconds: number;
+  };
   // The session has a run under way, so no other can be started: it is "working",
   // or "waiting" while it is held or stuck, which has an entry of its own.
   running: "working" | "waiting" | null;
@@ -154,11 +193,21 @@ interface ProblemRow extends Record<string, unknown> {
   has_recap: boolean;
   lost_clips: number;
   unsplit_tracks: number;
+  gone_clips: number;
+  empty_clips: number;
+  unread_recordings: number;
+  read_audio: number;
+  silent_clips: number;
   failed_clips: number;
+  late_clips: number;
+  late_clip_start: LateClipStart;
   transcribed_clips: number;
   audio_from_ms: number | null;
   audio_bucket: string | null;
+  without_voices: boolean;
+  waiting_clips: number;
   gaps_lost: number;
+  gaps_unread: number;
   gaps_breaking: number;
   gaps_failed: number;
   gaps_transcribed: number;
@@ -287,10 +336,17 @@ function problemsQuery(options: { openOnly: boolean }) {
         where ${a.sessionId} = p.session_id and ${a.kind} = 'transcript' and ${a.isCurrent}
       ) as has_transcript,
       (${s.recap} is not null or ${s.recapSections} is not null) as has_recap,
-      clips.lost_clips, clips.unsplit_tracks, clips.failed_clips, clips.transcribed_clips,
+      clips.lost_clips, clips.unsplit_tracks, clips.gone_clips, clips.empty_clips, clips.unread_recordings,
+      clips.read_audio, clips.silent_clips, clips.failed_clips, clips.late_clips,
+      case when p.kind = 'failed' then ${lateClipStartSql()} else 'never' end as late_clip_start,
+      clips.transcribed_clips, ${s.source} = 'room' and clips.total = 0 as without_voices,
+      case when p.kind = 'stuck' and p.step = 'transcribing' and ${s.source} <> 'tracks'
+          and ${r.billingWaitingSince} is null and clips.untranscribed = 0
+        then clips.recording else 0 end as waiting_clips,
       clips.audio_bucket,
       case when p.kind in ('failed', 'partial') then ${epochMs(audioKeptFromSql(retryNeedsAudioSql()))} end as audio_from_ms,
-      clips.gaps_lost, clips.gaps_breaking, clips.gaps_failed, clips.gaps_transcribed, clips.gaps_seconds,
+      clips.gaps_lost, clips.gaps_unread, clips.gaps_breaking, clips.gaps_failed,
+      clips.gaps_transcribed, clips.gaps_seconds,
       case when ${s.activeRunId} is null then null
         when exists (select 1 from problems stopped
           where stopped.session_id = p.session_id and stopped.kind = 'stuck')
@@ -321,20 +377,40 @@ function problemsQuery(options: { openOnly: boolean }) {
     join ${campaigns} on ${campaigns.id} = ${s.campaignId}
     join ${r} on ${r.id} = p.run_id
     cross join lateral (
-      select
+      select count(*)::int as total,
+        (count(*) filter (where ${seg.audioStatus} = 'recording'
+          and ${seg.transcriptionRunId} = p.run_id))::int as recording,
+        (count(*) filter (where ${seg.audioStatus} = 'ready' and not coalesce(
+          ${seg.transcriptionRunId} = p.run_id
+            and ${seg.transcriptionStatus} in ('completed', 'failed'), false)))::int as untranscribed,
         (count(*) filter (where ${seg.audioStatus} = 'failed' and not unsplit.counts))::int
           as lost_clips,
         (count(*) filter (where unsplit.counts))::int as unsplit_tracks,
+        (count(*) filter (where ${seg.audioStatus} = 'failed'
+          and ${lostClipSql()}))::int as gone_clips,
+        (count(*) filter (where ${seg.audioStatus} = 'failed'
+          and ${seg.error} = ${EMPTY_CLIP_MESSAGE}))::int as empty_clips,
+        (count(*) filter (where ${unreadRecordingSql()}))::int as unread_recordings,
+        (count(*) filter (where ${seg.audioStatus} in ('ready', 'discarded')))::int as read_audio,
         (count(*) filter (where ${seg.audioStatus} = 'ready'
           and ${seg.transcriptionStatus} is distinct from 'completed'))::int as failed_clips,
         (count(*) filter (where ${seg.audioStatus} = 'ready'
-          and ${seg.transcriptionStatus} = 'completed'))::int as transcribed_clips,
+          and ${seg.transcriptionStatus} is distinct from 'completed'
+          and ${seg.error} = ${LATE_CLIP_MESSAGE}))::int as late_clips,
+        (count(*) filter (where ${seg.audioStatus} = 'ready'
+          and ${seg.transcriptionStatus} = 'completed'
+          and ${seg.transcript} is null))::int as silent_clips,
+        (count(*) filter (where ${seg.audioStatus} = 'ready'
+          and ${seg.transcriptionStatus} = 'completed'
+          and ${seg.transcript} is not null))::int as transcribed_clips,
         (array_agg(${audioBucketSql()} order by ${seg.updatedAt} desc)
           filter (where ${seg.audioStatus} = 'ready'
             and ${seg.transcriptionStatus} is distinct from 'completed'
             and ${clipAudioNotFoundSql()}))[1] as audio_bucket,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'
-          and not gone.is_gone and not ${breakingTrackSql()}))::int as gaps_lost,
+          and not ${unreadRecordingSql()} and not gone.is_gone
+          and not ${breakingTrackSql()}))::int as gaps_lost,
+        (count(*) filter (where gap.counts and ${unreadRecordingSql()}))::int as gaps_unread,
         (count(*) filter (where gap.counts and ${breakingTrackSql()}))::int as gaps_breaking,
         (count(*) filter (where gap.counts and ${seg.audioStatus} <> 'failed'
           and not ${gapWithTextSql()}))::int as gaps_failed,
@@ -393,12 +469,22 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     hasRecap: row.has_recap,
     lostClips: row.lost_clips,
     unsplitTracks: row.unsplit_tracks,
+    goneClips: row.gone_clips,
+    emptyClips: row.empty_clips,
+    unreadRecordings: row.unread_recordings,
+    readAudio: row.read_audio,
+    silentClips: row.silent_clips,
     failedClips: row.failed_clips,
+    lateClips: row.late_clips,
+    lateClipStart: row.late_clip_start,
     transcribedClips: row.transcribed_clips,
     audioKept: audioKept(row.audio_from_ms === null ? null : new Date(row.audio_from_ms)),
     audioBucket: row.audio_bucket,
+    withoutVoices: row.without_voices,
+    waitingClips: row.waiting_clips,
     gaps: {
       lost: row.gaps_lost,
+      unread: row.gaps_unread,
       breaking: row.gaps_breaking,
       failed: row.gaps_failed,
       transcribed: row.gaps_transcribed,

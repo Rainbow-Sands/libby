@@ -9,6 +9,7 @@ import {
   countFailedTranscriptions,
   countKeptTexts,
   countUnsplitTracks,
+  getFailedSessionClips,
   countSessionWorldChanges,
   getAudioKept,
   getCampaignAccess,
@@ -46,6 +47,8 @@ import { ifNoneWorks, unsplitTracksConfirm } from "$lib/transcript-gaps";
 import { requireCampaignManager } from "$lib/server/campaign-access";
 import {
   describeSessionFailure,
+  nothingSaved,
+  recordingsUnread,
   AUDIO_MISSING_REFUSAL,
   transcriptLostRefusal,
   audioStillGoneRefusal,
@@ -177,7 +180,6 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       canDelete: false,
       deletionPlan: null,
       failedTranscriptions: 0,
-      lostNote: "",
       unsplitTracks: false,
       unsplitTracksConfirm: "",
       finishWithGaps: false,
@@ -216,6 +218,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   const [
     failedTranscriptions,
     clipFailures,
+    failedClips,
     worldUpdateRetry,
     finishWithGaps,
     continueFromClips,
@@ -233,10 +236,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     roomProgress,
     billing,
   ] = await Promise.all([
-    // Everyone who can view a failed session counts its retryable clips:
-    // with none, its failure reason says the audio was lost.
-    (canRegenerate && finished) || failed ? countFailedTranscriptions(session.id) : 0,
-    failed ? getClipFailures(session.id) : undefined,
+    canRegenerate && finished ? countFailedTranscriptions(session.id) : 0,
+    // For everyone who can view a failed session: its failure reason says
+    // when the audio wasn't saved.
+    failed ? getClipFailures(session.id) : null,
+    failed ? getFailedSessionClips(session.id) : null,
     // A failed world update can go back in the chain while nothing later
     // has been applied.
     access.isAdmin && session.status === "done" ? getWorldUpdateRetry(session.id) : null,
@@ -300,9 +304,14 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
   // Why a failed session failed, in plain words for everyone who can view
   // it; what to fix and the raw error only for admins.
-  const failure = failed
-    ? sessionFailure(runError, { ...clipFailures, ...kept, audioKept }, canRegenerate)
-    : null;
+  const failure =
+    clipFailures && failedClips
+      ? sessionFailure(
+          runError,
+          { ...clipFailures, ...kept, audioKept, clips: failedClips },
+          canRegenerate,
+        )
+      : null;
 
   return {
     session,
@@ -332,8 +341,6 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     finishWithGaps,
     continueFromClips,
     keptTexts,
-    // What is lost for good, for the question before finishing without it.
-    lostNote: clipFailures?.lostClips ? "Some clips' audio was never saved." : "",
     unsplitTracks: unsplitTracks > 0,
     // Only a failed session, which never finished, offers this here: all of its
     // words are still to be written up.
@@ -358,7 +365,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps:
       transcriptGaps &&
-      transcriptGaps.clips + transcriptGaps.breakingTracks + transcriptGaps.goneTracks.length > 0
+      transcriptGaps.clips +
+        transcriptGaps.unread +
+        transcriptGaps.breakingTracks +
+        transcriptGaps.goneTracks.length >
+        0
         ? transcriptGaps
         : null,
     unusedClips,
@@ -370,11 +381,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   };
 };
 
-function sessionFailure(
-  runError: string | null,
-  context: SessionFailureContext | undefined,
-  admin: boolean,
-) {
+function sessionFailure(runError: string | null, context: SessionFailureContext, admin: boolean) {
   const { fix, ...failure } = describeSessionFailure(runError, context);
   return { ...failure, fix: admin ? fix : null, detail: admin ? runError : null };
 }
@@ -442,6 +449,13 @@ export const actions: Actions = {
     if (refusal) return fail(409, { message: refusal });
     const gone = session.status === "failed" && (await findMissedAudio(session.id));
     if (gone) return fail(409, { message: audioStillGoneRefusal(gone) });
+    if (session.status === "failed") {
+      const clips = await getFailedSessionClips(session.id);
+      if (clips.unread > 0 && nothingSaved(clips)) {
+        // The files are there, so this comes before "no saved audio" below.
+        return fail(409, { message: recordingsUnread(clips).reason });
+      }
+    }
 
     try {
       const started = await requestTranscriptRegeneration(session.id, session.transcriptArtifact);
@@ -456,6 +470,11 @@ export const actions: Actions = {
       // Deleted while it was being started.
       if (err instanceof Error && err.message.endsWith("was not found")) {
         throw error(404, "Session not found.");
+      }
+      if (err instanceof Error && err.message.includes("no recorded audio metadata")) {
+        return fail(409, {
+          message: "Libby has no saved audio from this session to transcribe.",
+        });
       }
       throw err;
     }

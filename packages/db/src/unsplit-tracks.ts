@@ -61,3 +61,16 @@ export function unsplitTrackSql(): SQL {
       where ${sessions.id} = ${seg.sessionId} and ${sessions.source} = 'tracks'
     ))`;
 }
+
+// Whether the segment in scope is an uploaded per-player recording Libby
+// couldn't read (failTrackSplit). Its audio counts as failed like a recorded
+// clip that isn't saved, but nothing tries it again: only a new upload helps.
+export function unreadRecordingSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  return sql<boolean>`(${seg.audioStatus} = 'failed'
+    and not ${unsplitTrackSql()}
+    and exists (
+      select 1 from ${sessions} upload
+      where upload.id = ${seg.sessionId} and upload.source = 'tracks'
+    ))`;
+}

@@ -670,7 +670,7 @@ session's folder is gone while that disk is there become gaps
 (`settleLostClips`). So do clips whose upload failed before, which nothing waits for
 once they are known to be lost (`LOST_CLIP_MESSAGE`; `endExpiredWait` does until then). With another disk there, or none, they wait, as they do for
 a session that doesn't say which disk it was on. An admin can end the wait with
-"Restart this step" on the failures page.
+"Go on without them" on the failures page.
 
 A stranger's clip that is taken out while the folder is missing may still have a
 sidecar there. `removeRecordedSegments` therefore also keeps a discarded row for a

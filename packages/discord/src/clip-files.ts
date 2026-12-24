@@ -5,6 +5,7 @@ import {
   getAudioSegmentsForRecovery,
   getSegmentAudioStatuses,
   isDataError,
+  EMPTY_CLIP_MESSAGE,
   LOST_CLIP_MESSAGE,
   markSegmentAudioFailed,
 } from "@rainbot/db";
@@ -517,7 +518,7 @@ export function uploadsLeft(sessionId: string): Promise<void> | null {
 // is discarded, unless its upload already failed: then it is lost, and stays a gap.
 // So is one whose file is gone, also after a failed upload, but it is left as it is
 // while the disk it was recorded on is missing. Nothing waits for a lost clip
-// (LOST_CLIP_MESSAGE). Should the file turn up, it is still saved. runId null saves every run's clips, for a session that has closed
+// (LOST_CLIP_MESSAGE, or EMPTY_CLIP_MESSAGE when its file held nothing). Should the file turn up, it is still saved. runId null saves every run's clips, for a session that has closed
 // (markSegmentReady still saves a late clip, or refuses it for good and the
 // upload and file are deleted); it discards no clip, but one with no usable audio
 // becomes a gap, since a clip left `recording` would hold up a later run forever,
@@ -569,10 +570,14 @@ export async function saveUnsavedClips(
       if (audio === "missing" && isRecordingsDiskMissing(sessionDir, segment.recordingsDisk)) {
         continue;
       }
-      const known = segment.audioStatus === "failed" && segment.error === LOST_CLIP_MESSAGE;
+      const message = audio === "missing" ? LOST_CLIP_MESSAGE : EMPTY_CLIP_MESSAGE;
+      // A file that held nothing was deleted, so later it is missing.
+      const known =
+        segment.audioStatus === "failed" &&
+        (segment.error === message || segment.error === EMPTY_CLIP_MESSAGE);
       const discard = segment.audioStatus === "recording" && audio !== "missing" && runId !== null;
       if (!known && !discard) {
-        await markSegmentAudioFailed(sessionId, segmentRunId, segment.segmentId, LOST_CLIP_MESSAGE);
+        await markSegmentAudioFailed(sessionId, segmentRunId, segment.segmentId, message);
       }
       if (discard) {
         await discardAudioSegment(

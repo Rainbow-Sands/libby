@@ -319,8 +319,28 @@ describe("a disk with the recordings that goes away", () => {
     expect(database.endedAt!.getTime()).toBeGreaterThan(Date.parse(timestamp));
 
     await rm(await mount(), { recursive: true, force: true });
-    await pass();
+    // While the killed recorder is still saving the clip, a pass leaves it alone.
+    await until(async () => {
+      await pass();
+      return database.queued.length > 0;
+    });
     expect(database.queued).toEqual(["alice"]);
+  });
+
+  it("still saves a clip an admin went on without, once it is back", async () => {
+    await leaveClip(start());
+    await unmount();
+    database.down = false;
+    await end();
+    // "Go on without it" on the failures page, and the session finished.
+    for (const row of database.rows.values()) row.audioStatus = "failed";
+    database.status = "done";
+    await pass();
+    expect(statuses()).toEqual(["failed"]);
+    await rm(await mount(), { recursive: true, force: true });
+    await pass();
+    expect(statuses()).toEqual(["ready"]);
+    expect(await readdir(path.join(root, "guild-1"))).toEqual([]);
   });
 
   it("keeps a clip that was begun without it when it is back before the clip ends", async () => {

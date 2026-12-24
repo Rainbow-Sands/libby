@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ClipFailures, SessionProblem } from "@rainbot/db";
 import { sessionTitle } from "$lib/sessions";
+import { CLIP_TRANSCRIPTION_FIX } from "./session-failure.ts";
 import { formatDuration, toProblemView } from "./session-problems.ts";
 
 // "Dec 18" in the test's time zone, as sessionTitle writes it.
@@ -14,7 +15,7 @@ type Overrides = Partial<Omit<SessionProblem, "clipFailures">> & {
   clipFailures?: Partial<SessionProblem["clipFailures"]>;
 };
 
-const NO_GAPS = { lost: 0, breaking: 0, failed: 0, transcribed: 0, seconds: 0 };
+const NO_GAPS = { lost: 0, unread: 0, breaking: 0, failed: 0, transcribed: 0, seconds: 0 };
 
 function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
   return {
@@ -38,9 +39,18 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
     failedClips: 0,
     audioKept: null,
     audioBucket: null,
+    lateClips: 0,
+    lateClipStart: "never",
     transcribedClips: 3,
-    gaps: { lost: 0, breaking: 0, failed: 0, transcribed: 0, seconds: 0 },
+    withoutVoices: false,
+    waitingClips: 0,
+    silentClips: 0,
+    goneClips: 0,
+    emptyClips: 0,
+    unreadRecordings: 0,
+    readAudio: 0,
     running: null,
+    gaps: { lost: 0, unread: 0, breaking: 0, failed: 0, transcribed: 0, seconds: 0 },
     leftOut: 0,
     notesLost: false,
     noRecap: false,
@@ -79,13 +89,15 @@ describe("toProblemView", () => {
     const unwritten = toProblemView(problem({ hasTranscript: false }), now).retry;
     expect(unwritten?.action).toBe("retryFailedTranscriptions");
     expect(unwritten?.confirm).toMatch(/^Libby has already transcribed/);
+    const silent = { hasTranscript: false, transcribedClips: 0, silentClips: 2 };
+    expect(toProblemView(problem(silent), now).retry).toEqual(unwritten);
     expect(
       toProblemView(problem({ hasTranscript: false, transcribedClips: 0 }), now).retry?.action,
     ).toBe("regenerateTranscript");
   });
 
-  it("starts over with a recording of the table whose voices were never found", () => {
-    const detecting = { hasTranscript: false, transcribedClips: 0, step: "detecting" } as const;
+  it.each(["detecting", "aggregating"] as const)("starts over without voices (%s)", (step) => {
+    const detecting = { hasTranscript: false, transcribedClips: 0, withoutVoices: true, step };
     expect(toProblemView(problem({ ...detecting, error: "fetch failed" }), now).retry).toEqual({
       action: "regenerateTranscript",
       formAction: "/campaigns/c1/sessions/s1?/regenerateTranscript",
@@ -111,7 +123,7 @@ describe("toProblemView", () => {
           failedClips: 2,
           clipFailures: { notFoundClips },
           audioBucket: "libby-audio",
-          gaps: { lost: 0, breaking: 0, failed: 2, transcribed: 0, seconds: 0 },
+          gaps: { lost: 0, unread: 0, breaking: 0, failed: 2, transcribed: 0, seconds: 0 },
         }),
         now,
       );
@@ -120,6 +132,66 @@ describe("toProblemView", () => {
     expect(partial(2).retry?.label).toBe("Run again");
     expect(partial(1).reason).toContain("2 clips Libby couldn't transcribe.");
     expect(partial(1).fix?.text).toMatch(/^Check that the transcription provider/);
+  });
+
+  it("has her listen again to saved clips she heard no words in", () => {
+    const failed = (more: object) =>
+      toProblemView(
+        problem({
+          hasTranscript: false,
+          transcribedClips: 0,
+          silentClips: 2,
+          error: "No clip could be transcribed",
+          ...more,
+        }),
+        now,
+      );
+    const waiting = failed({ lostClips: 3, goneClips: 1 });
+    expect(waiting.fix?.text).toMatch(/^Check that the transcription service works/);
+    expect(waiting.retry).toMatchObject({
+      action: "regenerateTranscript",
+      label: "Regenerate transcript",
+      confirm: expect.stringContaining("2 clips aren't saved yet."),
+    });
+    const gone = failed({ lostClips: 3, goneClips: 3 });
+    expect(gone.fix?.text).toMatch(/^Check that the transcription service works/);
+    expect(gone.retry).toMatchObject({
+      action: "regenerateTranscript",
+      label: "Regenerate transcript",
+      confirm: expect.stringMatching(/^Re-transcribe every saved clip/),
+    });
+  });
+
+  it("doesn't blame the transcription service for clips saved too late", () => {
+    const partial = (failedClips: number, notFoundClips = 0) =>
+      toProblemView(
+        problem({
+          kind: "partial",
+          sessionStatus: "done",
+          failedClips,
+          clipFailures: { notFoundClips },
+          lateClips: 1,
+          gaps: {
+            lost: 0,
+            unread: 0,
+            breaking: 0,
+            failed: failedClips,
+            transcribed: 0,
+            seconds: 0,
+          },
+        }),
+        now,
+      );
+    expect(partial(1).fix).toBeNull();
+    expect(partial(1).retry?.label).toBe("Run again");
+    expect(partial(1).reason).toBe(
+      "Libby finished this session with 1 gap in the transcript: 1 clip saved too late for the transcript.",
+    );
+    expect(partial(3).fix?.text).toMatch(/^Check that the transcription provider/);
+    expect(partial(3).reason).toContain(
+      "1 clip saved too late for the transcript and 2 clips Libby couldn't transcribe.",
+    );
+    expect(partial(3, 2).fix?.text).toMatch(/^The storage answered/);
   });
 
   it("names the kind of run when the failed step wasn't kept", () => {
@@ -133,25 +205,30 @@ describe("toProblemView", () => {
       problem({
         kind: "partial",
         sessionStatus: "done",
-        gaps: { lost: 2, breaking: 0, failed: 0, transcribed: 0, seconds: 330 },
+        lostClips: 2,
+        gaps: { lost: 2, unread: 0, breaking: 0, failed: 0, transcribed: 0, seconds: 330 },
       }),
       now,
     );
     expect(lostOnly.reason).toBe(
-      "Libby finished this session with 2 gaps in the transcript, about 6 minutes: 2 clips never saved.",
+      "Libby finished this session with 2 gaps in the transcript, about 6 minutes: 2 clips not saved.",
     );
     const short = problem({ kind: "partial", gaps: { ...NO_GAPS, lost: 2, seconds: 6 } });
     expect(toProblemView(short, now).reason).toBe(
-      "Libby finished this session with 2 gaps in the transcript, under a minute in all: 2 clips never saved.",
+      "Libby finished this session with 2 gaps in the transcript, under a minute in all: 2 clips not saved.",
     );
     expect(lostOnly.retry).toBeNull();
-    expect(lostOnly.fix).toBeNull();
+    expect(lostOnly.fix).toEqual({
+      text: "Libby keeps trying to save the clips she still has. Once they're saved, you can transcribe them from here.",
+      href: null,
+      label: null,
+    });
     const retryable = toProblemView(
       problem({
         kind: "partial",
         sessionStatus: "done",
         failedClips: 3,
-        gaps: { lost: 1, breaking: 0, failed: 1, transcribed: 0, seconds: 0 },
+        gaps: { lost: 1, unread: 0, breaking: 0, failed: 1, transcribed: 0, seconds: 0 },
       }),
       now,
     );
@@ -163,7 +240,7 @@ describe("toProblemView", () => {
     const unwritten = problem({
       kind: "partial",
       sessionStatus: "done",
-      gaps: { lost: 0, breaking: 0, failed: 0, transcribed: 2, seconds: 130 },
+      gaps: { lost: 0, unread: 0, breaking: 0, failed: 0, transcribed: 2, seconds: 130 },
     });
     const view = toProblemView(unwritten, now);
     expect(view.reason).toBe(
@@ -184,10 +261,10 @@ describe("toProblemView", () => {
       'Add the newly transcribed clip to the transcript of "The Drowned Bell", and write its recap and title again?',
     );
 
-    const gaps = { lost: 1, breaking: 0, failed: 1, transcribed: 1, seconds: 0 };
+    const gaps = { lost: 1, unread: 0, breaking: 0, failed: 1, transcribed: 1, seconds: 0 };
     const mixed = toProblemView({ ...unwritten, failedClips: 1, gaps }, now);
     expect(mixed.reason).toBe(
-      "Libby finished this session with 3 gaps in the transcript: 1 clip never saved, 1 clip Libby couldn't transcribe and 1 clip not in the transcript yet.",
+      "Libby finished this session with 3 gaps in the transcript: 1 clip not saved, 1 clip Libby couldn't transcribe and 1 clip not in the transcript yet.",
     );
     expect(mixed.retry?.confirm).toContain("Re-transcribe 1 failed clip");
     expect(mixed.fix?.href).toBe("/admin/ai");
@@ -209,7 +286,7 @@ describe("toProblemView", () => {
           kind: "partial",
           sessionStatus: "done",
           failedClips: 1,
-          gaps: { lost: 0, breaking: 0, failed: 1, transcribed: 1, seconds: 0 },
+          gaps: { lost: 0, unread: 0, breaking: 0, failed: 1, transcribed: 1, seconds: 0 },
           running,
         }),
         now,
@@ -313,6 +390,79 @@ describe("toProblemView", () => {
     });
   });
 
+  it("offers no run while none of a failed session's audio is saved", () => {
+    const failed = {
+      hasTranscript: false,
+      transcribedClips: 0,
+      lostClips: 2,
+      error: "Session could not be recovered after a restart: boom",
+    };
+    expect(toProblemView(problem(failed), now).retry).toBeNull();
+    expect(
+      toProblemView(problem({ ...failed, lostClips: 1, failedClips: 1, lateClips: 1 }), now).retry
+        ?.action,
+    ).toBe("retryFailedTranscriptions");
+    // Not to finish without them when nobody was heard in the rest.
+    expect(toProblemView(problem({ ...failed, silentClips: 2 }), now).retry).toMatchObject({
+      action: "regenerateTranscript",
+      label: "Run again",
+    });
+    expect(toProblemView(problem({ ...failed, transcribedClips: 1 }), now).retry?.label).toBe(
+      "Finish without lost clips",
+    );
+  });
+
+  it("says how to get uploaded recordings in that Libby couldn't read", () => {
+    const view = (unread: number, failed = 0) =>
+      toProblemView(
+        problem({
+          kind: "partial",
+          sessionStatus: "done",
+          lostClips: unread,
+          unreadRecordings: unread,
+          failedClips: failed,
+          gaps: { lost: 0, unread, breaking: 0, failed, transcribed: 0, seconds: 0 },
+        }),
+        now,
+      );
+    expect(view(1)).toMatchObject({
+      reason:
+        "Libby finished this session with 1 gap in the transcript: 1 recording she couldn't read.",
+      retry: null,
+      fix: {
+        text: "What was said in that recording is missing. To include it, first make sure you have all of this session's recordings, with that file saved again as MP3 or WAV. Then delete this session from its page and upload them all as a new session. Only do this while it's the newest session in the world, because Libby can't delete one that later sessions build on.",
+      },
+    });
+    expect(view(2).reason).toMatch(/2 gaps in the transcript: 2 recordings she couldn't read\.$/);
+    expect(view(2).fix?.text).toMatch(
+      /^What was said in those recordings is missing\. To include them, .* with those files saved again as MP3/,
+    );
+    // What helps the clips, and what helps the recording.
+    expect(view(1, 2).fix).toEqual({
+      ...CLIP_TRANSCRIPTION_FIX,
+      also: view(1).fix!.text,
+    });
+    const both = view(1, 2);
+    expect(both.reason).toMatch(
+      /: 1 recording she couldn't read and 2 clips Libby couldn't transcribe\.$/,
+    );
+    expect(both.retry?.action).toBe("retryFailedTranscriptions");
+  });
+
+  it("offers to finish without clips that aren't saved, not without unread recordings", () => {
+    const failed = { hasTranscript: false, transcribedClips: 1, lostClips: 1 };
+    expect(toProblemView(problem(failed), now).retry?.label).toBe("Finish without lost clips");
+    expect(toProblemView(problem({ ...failed, unreadRecordings: 1 }), now).retry?.label).toBe(
+      "Run again",
+    );
+  });
+
+  it("doesn't say Libby keeps trying once a finished session's missing clips are gone", () => {
+    const partial = { kind: "partial", sessionStatus: "done", lostClips: 2 } as const;
+    expect(toProblemView(problem({ ...partial, goneClips: 1 }), now).fix).not.toBeNull();
+    expect(toProblemView(problem({ ...partial, goneClips: 2 }), now).fix).toBeNull();
+  });
+
   it("says how long a stuck run has gone without progress and offers to restart it", () => {
     const stuck = toProblemView(
       problem({ kind: "stuck", sessionStatus: "summarizing", error: null }),
@@ -331,6 +481,48 @@ describe("toProblemView", () => {
       },
     });
     expect(stuck.retry?.confirm).toContain("from writing the recap");
+  });
+
+  it("says a stuck session waits for clips the bot hasn't saved", () => {
+    const waiting = (waitingClips: number) =>
+      toProblemView(
+        problem({
+          kind: "stuck",
+          sessionStatus: "transcribing",
+          step: "transcribing",
+          hasTranscript: false,
+          error: null,
+          at: new Date("2026-12-18T17:00:00Z"),
+          waitingClips,
+        }),
+        now,
+      );
+    expect(waiting(4)).toMatchObject({
+      reason: "Libby has been waiting 3 hours for 4 clips of this session that aren't saved yet.",
+      fix: {
+        text: "Check that the Discord bot is running, and look in its log for clips it can't save or a recordings folder that is missing. Once the clips are saved, Libby goes on by herself.",
+        href: null,
+      },
+      retry: {
+        action: "restartStuck",
+        label: "Go on without them",
+        confirm:
+          'Go on with "The Drowned Bell" without the clips that aren\'t saved? They become gaps in the transcript. If they turn up later, you can still transcribe them.',
+        quiet: true,
+      },
+    });
+    expect(waiting(1)).toMatchObject({
+      reason: "Libby has been waiting 3 hours for 1 clip of this session that isn't saved yet.",
+      fix: { text: expect.stringMatching(/Once the clip is saved, Libby goes on by herself\.$/) },
+      retry: {
+        label: "Go on without it",
+        confirm:
+          'Go on with "The Drowned Bell" without the clip that isn\'t saved? It becomes a gap in the transcript. If it turns up later, you can still transcribe it.',
+      },
+    });
+    // Waiting for something else as well.
+    expect(waiting(0)).toMatchObject({ fix: null, retry: { label: "Restart this step" } });
+    expect(waiting(0).retry).not.toHaveProperty("quiet");
   });
 
   it("says a room recording's speaker detection has no job left, and offers to run it again", () => {
@@ -524,7 +716,26 @@ describe("failed sessions", () => {
       expect(nothingYet).toContain("If it's back, she transcribes it");
       expect(nothingYet).not.toContain("nothing changes");
     }
-    const gaps = { lost: 0, breaking: 0, failed: 2, transcribed: 0, seconds: 0 };
+    const gaps = { lost: 0, unread: 0, breaking: 0, failed: 2, transcribed: 0, seconds: 0 };
+    const unread = toProblemView(
+      problem({
+        ...partial,
+        lostClips: 1,
+        unsplitTracks: 1,
+        unreadRecordings: 1,
+        gaps: { lost: 0, unread: 1, breaking: 0, failed: 0, transcribed: 0, seconds: 0 },
+        clipFailures: {
+          lostClips: 0,
+          goneTracks: [{ username: "Morgan", player: "morgan", hasMore: false }],
+        },
+      }),
+      now,
+    );
+    expect(unread.reason).toBe(
+      `Libby finished this session with 1 gap in the transcript: 1 recording she couldn't read. ${gone.reason}`,
+    );
+    expect(unread.fix?.text).toMatch(/^The storage answered/);
+    expect(unread.fix?.also).toMatch(/^What was said in that recording/);
     const both = toProblemView(
       problem({
         ...partial,
@@ -543,7 +754,7 @@ describe("failed sessions", () => {
   it("says what is lost before it finishes without it", () => {
     const view = toProblemView(problem({ hasTranscript: false, lostClips: 2 }), now);
     expect(view.retry?.confirm).toBe(
-      'Some clips of "The Drowned Bell" were never saved. Write its recap and title without them?',
+      `Some clips of "The Drowned Bell" aren't saved. Write its recap and title without them?`,
     );
   });
 
@@ -553,7 +764,7 @@ describe("failed sessions", () => {
         kind: "partial",
         sessionStatus: "done",
         failedClips: 1,
-        gaps: { lost: 0, breaking: 0, failed: 1, transcribed: 0, seconds: 0 },
+        gaps: { lost: 0, unread: 0, breaking: 0, failed: 1, transcribed: 0, seconds: 0 },
         clipFailures: { storageClips: 1, storageHeldFor: "7 days" },
       }),
       now,
@@ -636,5 +847,16 @@ describe("formatDuration", () => {
     );
     expect(besides.fix?.text).toMatch(/^Check that the transcription provider/);
     expect(besides.fix?.also).toBe(`${text}\n\n${also}`);
+
+    const unread = partial([pip], {
+      unreadRecordings: 1,
+      lostClips: 1,
+      gaps: { ...NO_GAPS, unread: 1 },
+    });
+    expect(unread.reason).toMatch(
+      /2 gaps in the transcript: 1 recording she couldn't read and 1 recording she couldn't prepare/,
+    );
+    expect(unread.fix?.text).toMatch(/^What was said in that recording is missing/);
+    expect(unread.fix?.also).toBe(`${text}\n\n${also}`);
   });
 });

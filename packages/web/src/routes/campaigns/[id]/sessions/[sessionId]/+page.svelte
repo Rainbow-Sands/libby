@@ -222,10 +222,11 @@
   function confirmTranscriptRegeneration(event: SubmitEvent) {
     if (
       !window.confirm(
+        data.failure?.listenAgain?.question ??
         // A recording of the table whose voices were never found has no clips.
-        sessionStatus === "failed" && roomProgress?.turns === 0
+        (sessionStatus === "failed" && roomProgress?.turns === 0
           ? "Run this session again? Libby starts over: she listens to the whole recording, tells the voices apart and then transcribes it."
-          : "Re-transcribe every saved audio clip and regenerate the recap and title? A clip Libby can't transcribe again keeps the text it has.",
+          : "Re-transcribe every saved audio clip and regenerate the recap and title? A clip Libby can't transcribe again keeps the text it has."),
       )
     ) {
       event.preventDefault();
@@ -253,7 +254,7 @@
   function confirmFinishWithGaps(event: SubmitEvent) {
     if (
       !window.confirm(
-        `${data.lostNote} Write the recap and title without them?`,
+        "Some of this session's audio isn't saved. Write the recap and title without it?",
       )
     ) {
       event.preventDefault();
@@ -518,6 +519,9 @@
     {@const detecting = roomProgress.status === "detecting"}
     {@const transcribing = !detecting && roomProgress.transcribed < roomProgress.turns}
     {@const writing = sessionStatus === "summarizing"}
+    {@const failed = sessionStatus === "failed"}
+    <!-- Also when there turned out to be none. -->
+    {@const foundVoices = roomProgress.speakers > 0 || roomProgress.speakersConfirmed}
     <!-- The step Libby is on; stopped once the session has stalled. -->
     {@const stopped = progress.phase === "stalled"}
     {@const waits = progress.phase === "waiting"}
@@ -526,13 +530,14 @@
       {#if detecting}
         {@const row = roomStepRow("detecting", stopped, undefined, waits)}
         <div class={row.stopped ? "stopped" : waits ? "todo" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
-      {:else}
+      {:else if foundVoices || !failed}
         <div class="done">
           <span class="k">✓</span>Found {roomProgress.speakers}
           {roomProgress.speakers === 1 ? "speaker" : "speakers"}
         </div>
       {/if}
-      {#if transcribing}
+      <!-- A failed session shows only the steps that were done. -->
+      {#if transcribing && !failed}
         {@const row = roomStepRow("transcribing", stopped, roomProgress, waits)}
         <div class={row.stopped ? "stopped" : waits ? "todo" : "now"}>
           <span class="k" aria-hidden="true">{row.marker}</span><span class="grow"
@@ -541,9 +546,9 @@
               >{/if}</span
           >
         </div>
-      {:else if !detecting}
+      {:else if !detecting && !(failed && (transcribing || roomProgress.turns === 0))}
         <div class="done"><span class="k">✓</span>Transcribed</div>
-      {:else}
+      {:else if !failed}
         <div class="todo"><span class="k">○</span>Transcribe</div>
       {/if}
       {#if roomProgress.speakers > 0 && !detecting}
@@ -559,10 +564,10 @@
           </div>
         {/if}
       {/if}
-      {#if sessionStatus === "failed"}
+      {#if failed}
         <!-- The failure panel below says why; this only marks the step. -->
         <div class="failed">
-          <span class="k">✕</span>{roomProgress.speakers === 0
+          <span class="k">✕</span>{!foundVoices
             ? "Libby couldn't tell the voices apart in this recording, so it has no transcript or recap."
             : "No recap or world changes"}
         </div>
@@ -591,7 +596,7 @@
       <h2 id="failure-heading">Libby couldn't finish this session</h2>
       <p class="failure-reason">{data.failure.reason}</p>
       <!-- What happens next: the same for the DM and players. -->
-      <p class="muted">{data.failure.next}</p>
+      {#if data.failure.next}<p class="muted">{data.failure.next}</p>{/if}
       {#if data.failure.fix}
         <!-- Site admins only. A failed run's retries are used up, or retrying
              can't fix it, and Libby doesn't restart it: the admin fixes the
@@ -620,18 +625,20 @@
               method="POST"
               action={data.unsplitTracks || data.failedTranscriptions > 0 || data.continueFromClips
                 ? "?/retryFailedTranscriptions"
-                : data.hasTranscript
+                : data.hasTranscript && !data.failure.listenAgain
                   ? "?/regenerate"
                   : "?/regenerateTranscript"}
               onsubmit={data.unsplitTracks
                 ? confirmUnsplitTracks
                 : data.failedTranscriptions > 0 || data.continueFromClips
                   ? confirmFailedTranscriptionRetry
-                  : data.hasTranscript
+                  : data.hasTranscript && !data.failure.listenAgain
                     ? confirmRegeneration
                     : confirmTranscriptRegeneration}
             >
-              <button class="btn" type="submit">Run again</button>
+              <button class="btn" type="submit"
+                >{data.failure.listenAgain ? "Regenerate transcript" : "Run again"}</button
+              >
             </form>
             <span class="muted">Once the cause is fixed. What Libby has already transcribed is kept.</span>
           {/if}

@@ -199,7 +199,9 @@ for workspace-wide conventions.
   that moved since the page loaded (a stalled recording: one the bot sent a
   clip or heartbeat for since). A room recording stuck finding its
   speakers gets "Restart this step" too, which reads the whole recording
-  again. "Mark handled" hides a problem from the
+  again. One that waits only for clips the bot hasn't saved (`waitingClips`)
+  says so, with what to check, and a quiet "Go on without them": the same
+  action, which makes them gaps. "Mark handled" hides a problem from the
   counts on the header's Admin link and the admin tabs (root layout
   `openFailures`, which counts holds too). Providers Libby
   can't reach (`listAiOutages`) show apart, under "AI service outage", with

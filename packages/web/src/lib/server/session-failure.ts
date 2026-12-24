@@ -18,7 +18,9 @@ import {
   type AudioKept,
   type BreakingTrack,
   type ClipFailures,
+  type FailedSessionClips,
   type KeptResults,
+  type LateClipStart,
   type MissedAudio,
 } from "@rainbot/db";
 import { keepsFor, keptUntil } from "$lib/audio-kept";
@@ -29,8 +31,9 @@ export interface SessionFailureReason {
   reason: string;
   // What happens next. A failed run never restarts by itself (only a held
   // run does, and a held run is not failed), so this never promises that
-  // Libby will pick the session back up.
-  next: string;
+  // Libby will pick the session back up. Null when nothing does: the audio is
+  // gone.
+  next: string | null;
   // The reason as one short line for lists such as the campaign page's
   // sessions, where it stands in for the "Libby couldn't finish" status word.
   // Like that word, it says what happened and promises nothing.
@@ -38,9 +41,13 @@ export interface SessionFailureReason {
   // For site admins: what to change before running it again, and the admin
   // page where they change it, if there is one.
   fix: FailureFix;
-  // False when nothing anyone can do brings the session back, such as when
-  // none of its audio was saved.
+  // False when running it again can't help, such as while none of its audio
+  // is saved.
   recoverable: boolean;
+  // Set when the fix asks for "Regenerate transcript": Libby heard no words in
+  // any saved clip, so she listens to them all again. The question to ask first,
+  // or null for the usual one.
+  listenAgain?: { question: string | null };
 }
 
 export interface FailureFix {
@@ -186,6 +193,10 @@ export function bothFixes(first: FailureFix | null, second: FailureFix): Failure
   if (!first) return second;
   return { ...first, also: [first.also, second.text, second.also].filter(Boolean).join("\n\n") };
 }
+// Lost audio is a gap in the transcript now; only sessions that failed before
+// that still carry this error.
+const LOST_AUDIO = /Audio file not found|audio was never saved/;
+const NO_CLIP = /No clip could be transcribed/;
 
 interface KnownFailure {
   pattern: RegExp;
@@ -346,10 +357,8 @@ const KNOWN_FAILURES: KnownFailure[] = [
     fix: () => inAiProviders("Check the provider's API key, or switch to another provider."),
   },
   {
-    // Lost audio is a gap in the transcript now; only sessions that failed
-    // before that still carry this error.
-    pattern: /Audio file not found|audio was never saved/,
-    reason: () => "Some clips' audio was never saved, so Libby couldn't transcribe them.",
+    pattern: LOST_AUDIO,
+    reason: () => "Some clips' audio wasn't saved, so Libby couldn't transcribe them.",
     summary: () => "Libby didn't save some clips' audio",
     fix: () =>
       noLink("Lost audio can't be recovered. Finish without the lost clips, or run it again."),
@@ -372,7 +381,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     next: "Check that the file plays, or save it again as MP3 or WAV. Then upload it as a new session.",
     fix: () =>
       noLink(
-        "Running this again won't help, because Libby can't read the file itself. The error is in the worker log. Once the recording is uploaded again, delete this session from its page.",
+        "Running this again won't help, because Libby can't read the file itself. The error is in the worker log. Check that the recording plays, and save it again as MP3 or WAV. Then delete this session from its page and upload the new file.",
       ),
     recoverable: false,
   },
@@ -472,8 +481,8 @@ export function audioStillGoneRefusal(what: MissedAudio["what"]): string {
     : "Libby no longer has the audio of these clips.";
 }
 
-// Every failure says this: only a site admin can retry a failed session, and
-// the admin failures page lists them all.
+// Every failure that something can still be done about says this: only a site
+// admin can retry a failed session, and the admin failures page lists them all.
 export const FAILURE_NEXT = "Libby is aware of this and looking into it.";
 
 const NOTHING_TRANSCRIBED = {
@@ -492,16 +501,180 @@ const UNKNOWN_FAILURE: SessionFailureReason = {
   recoverable: true,
 };
 
-// No clip was transcribed and none has audio to transcribe again.
-const NO_AUDIO_SAVED: SessionFailureReason = {
-  reason: "None of this session's audio was saved, so Libby has nothing to transcribe.",
-  next: FAILURE_NEXT,
-  summary: "Libby has no audio saved from this session",
-  fix: noLink("Nothing can bring this session back: none of its audio was saved."),
-  recoverable: false,
+// Saved clips without a word may be silent, or the transcription service may be
+// broken: it answers the same. Their audio is there, so nobody is told to delete
+// the session before Libby has listened to them again.
+const CHECK_SERVICE =
+  "Check that the transcription service works, then use Regenerate transcript to have";
+
+// No clip with speech reached storage before the session ended. The recorder
+// keeps trying the clips it still has, so some may be saved by now.
+function audioNotSaved(clips: FailedSessionClips, fix: FailureFix): SessionFailureReason {
+  const words = clips.silent
+    ? {
+        reason:
+          "Libby couldn't save all of this session's audio in time, and didn't hear anyone speak in the part she had.",
+        summary: "Libby couldn't save all of this session's audio in time",
+      }
+    : {
+        reason: "Libby couldn't save this session's audio in time to transcribe it.",
+        summary: "Libby couldn't save this session's audio in time",
+      };
+  if (clips.silent > 0 && clips.retryable === 0) {
+    const listen = `${CHECK_SERVICE} Libby listen again to the clips she has saved.`;
+    return {
+      ...words,
+      next: FAILURE_NEXT,
+      // "The clips she still has" would read as the saved ones here.
+      fix: {
+        ...inAiProviders(listen),
+        also: fix.text.replace("the clips she still has", "the clips that aren't saved yet"),
+      },
+      recoverable: true,
+      listenAgain: { question: listenAgainQuestion(clips.unsaved - clips.gone) },
+    };
+  }
+  return { ...words, next: FAILURE_NEXT, fix, recoverable: clips.retryable > 0 };
+}
+
+// After the run Libby no longer starts by herself (failedForMissingClips).
+function listenAgainQuestion(unsaved: number): string | null {
+  if (unsaved === 0) return null;
+  const rest =
+    unsaved === 1
+      ? "1 clip isn't saved yet. If it's saved later, she won't add it by herself"
+      : `${unsaved} clips aren't saved yet. If they're saved later, she won't add them by herself`;
+  return `Libby listens again to the clips she has saved. ${rest}, so use Regenerate transcript again then.`;
+}
+
+// Whether she starts by herself: not once the session has been run again.
+const NO_AUDIO_FIX: Record<LateClipStart, FailureFix> = (() => {
+  const starts = noLink(
+    "Libby keeps trying to save the clips she still has, and usually starts the transcription by herself once they're in. If none come in, look for the error in the Discord bot's log.",
+  );
+  return {
+    soon: starts,
+    waiting: starts,
+    never: noLink(
+      "Libby keeps trying to save the clips she still has, but she won't start the transcription by herself this time. Once some are in, run it again. If none come in, look for the error in the Discord bot's log.",
+    ),
+  };
+})();
+const LATE_AUDIO_FIX: Record<LateClipStart, FailureFix> = {
+  soon: noLink(
+    "All of the audio is saved now. Libby should start the transcription by herself in a few minutes, or you can run it again now.",
+  ),
+  waiting: noLink(
+    "At least some of the audio is saved now. Libby usually starts the transcription by herself once the clips she still has are in. To go ahead without waiting, run it again; clips that still aren't saved are left out.",
+  ),
+  never: noLink(
+    "Libby won't start this one by herself. Run it again to transcribe the audio that is saved; any clips that still aren't saved are left out.",
+  ),
 };
 
-// The same, but some of it was saved and is gone since.
+// As "soon", when the clips that didn't come in are gone.
+const LATE_AUDIO_PARTLY_GONE_FIX = noLink(
+  "Libby lost some of the audio, and the rest is saved. She should start the transcription by herself in a few minutes, or you can run it again now. The lost clips will be gaps in the transcript.",
+);
+
+// What to know about unsaved clips in a finished session.
+export const UNSAVED_CLIPS_FIX: FailureFix = noLink(
+  "Libby keeps trying to save the clips she still has. Once they're saved, you can transcribe them from here.",
+);
+
+// What to check when a stuck session waits for clips that aren't saved.
+export function waitingClipsFix(count: number): FailureFix {
+  return noLink(
+    `Check that the Discord bot is running, and look in its log for clips it can't save or a recordings folder that is missing. Once the ${count === 1 ? "clip is" : "clips are"} saved, Libby goes on by herself.`,
+  );
+}
+
+const EMPTY_AUDIO_FIX =
+  "The files of this session's clips held no audio Libby could use, so there's nothing to transcribe. Look for errors in the Discord bot's log, and check that its disk isn't full, so the next session is recorded. Then delete this one from its page, or mark it handled on the failures page.";
+
+// All that isn't saved is gone. It is over when nothing was saved.
+function audioGone(clips: FailedSessionClips): SessionFailureReason {
+  if (clips.silent > 0) {
+    return {
+      reason: "Libby lost some of this session's audio, and didn't hear anyone speak in the rest.",
+      summary: "Libby lost some of this session's audio",
+      next: FAILURE_NEXT,
+      fix: inAiProviders(
+        `${CHECK_SERVICE} Libby listen to the rest again. If she still hears no one, there's nothing left to transcribe, and you can delete the session from its page or mark it handled on the failures page.`,
+      ),
+      recoverable: true,
+      listenAgain: { question: null },
+    };
+  }
+  // Files that held nothing can't turn up.
+  const empty = clips.empty === clips.unsaved;
+  return {
+    reason: "Libby lost this session's audio before she could save it.",
+    summary: "Libby lost this session's audio",
+    next: null,
+    fix: noLink(
+      empty
+        ? EMPTY_AUDIO_FIX
+        : "Libby can't find any of this session's clips, so there's nothing to transcribe right now. First check that the Discord bot's recordings folder is there and look in it for the missing files. If they turn up there, she still saves them. If they're gone, delete the session from its page, or mark it handled on the failures page.",
+    ),
+    recoverable: false,
+  };
+}
+
+// Per-player uploads: ffmpeg refused the files, so nothing tries them again, and
+// the app can't replace a file in a session, only take a new upload. Those the
+// conversion breaks on are apart (breakingTracksFix).
+export function recordingsUnread(clips: FailedSessionClips): SessionFailureReason {
+  const words = clips.read
+    ? {
+        reason:
+          "Libby couldn't read some of the recordings uploaded for this session, and didn't hear anyone speak in the rest.",
+        summary: "Libby couldn't read some of the uploaded recordings",
+      }
+    : {
+        reason: "Libby couldn't read any of the recordings uploaded for this session.",
+        summary: "Libby couldn't read the uploaded recordings",
+      };
+  const result = {
+    ...words,
+    next: "Check that the files play, or save them again as MP3 or WAV. Then upload them as a new session.",
+  };
+  if (clips.silent > 0) {
+    const [one, it] = clips.unread === 1 ? ["the recording", "it"] : ["the recordings", "them"];
+    return {
+      ...result,
+      fix: inAiProviders(
+        `Libby can't read ${clips.unread} of the recordings, and heard no one speak in the rest. ${CHECK_SERVICE} her listen to the rest again. To include ${one} she can't read, save ${it} again as MP3 or WAV, delete this session from its page, then upload all the recordings again.`,
+      ),
+      recoverable: true,
+      listenAgain: { question: null },
+    };
+  }
+  // Also when the rest were read: with nothing in them loud enough to be
+  // transcribed, no service was asked.
+  return {
+    ...result,
+    fix: noLink(
+      "Running this again won't help, because Libby can't read the files themselves. The error is in the worker log. Check that the recordings play, and save them again as MP3 or WAV. Then delete this session from its page and upload the new files.",
+    ),
+    recoverable: false,
+  };
+}
+
+// For a session finished without some of its uploaded recordings. The delete
+// comes first: once the new upload is in the world, it builds on this session,
+// which then can't be deleted any more (sessionDeletionRefusal).
+export function unreadRecordingsFix(count: number): FailureFix {
+  const [those, them, files] =
+    count === 1
+      ? ["that recording", "it", "that file"]
+      : ["those recordings", "them", "those files"];
+  return noLink(
+    `What was said in ${those} is missing. To include ${them}, first make sure you have all of this session's recordings, with ${files} saved again as MP3 or WAV. Then delete this session from its page and upload them all as a new session. Only do this while it's the newest session in the world, because Libby can't delete one that later sessions build on.`,
+  );
+}
+
+// Nothing was transcribed, and some players' tracks are gone from storage.
 function tracksGone(
   goneTracks: ClipFailures["goneTracks"],
   audioKept: AudioKept | null,
@@ -518,26 +691,57 @@ function tracksGone(
 
 // What became of the session's clips, and what the session has, as far as
 // known.
-export type SessionFailureContext = Partial<
-  ClipFailures & KeptResults & { audioKept: AudioKept | null }
->;
+export interface SessionFailureContext extends Partial<ClipFailures & KeptResults> {
+  clips?: FailedSessionClips;
+  audioKept?: AudioKept | null;
+}
 
-// Whether the reason depends on SessionFailureContext: when no clip was
-// transcribed, it tells "couldn't transcribe" from "no audio".
+// There were clips, but none is saved: a run would have nothing to transcribe.
+export function nothingSaved(clips: FailedSessionClips): boolean {
+  const { retryable, transcribed, silent, unsaved, unsplit } = clips;
+  return unsaved > 0 && retryable + transcribed + silent + unsplit === 0;
+}
+
+// Whether the reason depends on SessionFailureContext.clips: when no clip was
+// transcribed, they tell "couldn't transcribe" from "no audio".
 export function failureNeedsClips(error: string | null): boolean {
-  return error !== null && /No clip could be transcribed/.test(error);
+  return error !== null && (NO_CLIP.test(error) || LOST_AUDIO.test(error));
+}
+
+// An old session that lost audio may have clips with words to finish from.
+function noWords(error: string, clips: FailedSessionClips): boolean {
+  return (
+    NO_CLIP.test(error) || (LOST_AUDIO.test(error) && clips.transcribed === 0 && clips.unsaved > 0)
+  );
 }
 
 export function describeSessionFailure(
   error: string | null,
   context: SessionFailureContext = {},
 ): SessionFailureReason {
+  const failure = describeAll(error, context);
+  const { clips } = context;
+  // Another run also listens to the clips without words again (startClipRetry): the
+  // transcription service may have been broken.
+  return clips && clips.silent > 0 && clips.unsplit > 0 && nothingLeft(error, context)
+    ? { ...failure, fix: bothFixes(CLIP_TRANSCRIPTION_FIX, failure.fix) }
+    : failure;
+}
+
+function describeAll(error: string | null, context: SessionFailureContext): SessionFailureReason {
   const { breakingTracks = [], goneTracks = [], hasTranscript = false, hasRecap = false } = context;
   // Once a session's audio has expired, that of those recordings has too.
   if (breakingTracks.length === 0 || isSessionExpired(error)) return describeOthers(error, context);
-  const alone = failureNeedsClips(error) && context.retryableClips === 0 && goneTracks.length === 0;
+  const unread = context.clips?.unread ?? 0;
+  const alone = nothingLeft(error, context) && goneTracks.length === 0 && unread === 0;
   const failure = alone ? NOTHING_TRANSCRIBED : describeOthers(error, context);
-  return describeBreaking(failure, breakingTracks, { hasTranscript, hasRecap }, alone);
+  // Unless the reason is about those already.
+  const others = failure.reason.includes("couldn't read") ? 0 : unread;
+  return describeBreaking(failure, breakingTracks, others, { hasTranscript, hasRecap }, alone);
+}
+
+function nothingLeft(error: string | null, { retryableClips }: SessionFailureContext): boolean {
+  return error !== null && NO_CLIP.test(error) && retryableClips === 0;
 }
 
 function describeOthers(
@@ -545,7 +749,7 @@ function describeOthers(
   context: SessionFailureContext,
 ): SessionFailureReason {
   const { goneTracks = [], hasTranscript = false, hasRecap = false, audioKept = null } = context;
-  if (failureNeedsClips(error) && context.retryableClips === 0 && goneTracks.length > 0) {
+  if (nothingLeft(error, context) && goneTracks.length > 0 && !context.clips?.unread) {
     return tracksGone(goneTracks, audioKept);
   }
   const failure = describeError(error, context);
@@ -563,22 +767,56 @@ function describeOthers(
 function describeBreaking(
   failure: SessionFailureReason,
   tracks: BreakingTrack[],
+  unread: number,
   kept: KeptResults,
   alone: boolean,
 ): SessionFailureReason {
-  const note = breakingTracksNote(tracks.length, kept) ?? "";
+  const note = breakingTracksNote(tracks.length, kept, unread) ?? "";
+  const fix = unread > 0 ? bothFixes(failure.fix, unreadRecordingsFix(unread)) : failure.fix;
   // Not her name twice in a row.
   const said = failure.reason.startsWith("Libby ") ? note.replace(/^Libby/, "She") : note;
   return {
     ...failure,
     reason: `${failure.reason} ${said}`,
-    fix: bothFixes(alone ? null : failure.fix, breakingTracksFix(tracks, kept)),
+    fix: bothFixes(alone ? null : fix, breakingTracksFix(tracks, kept)),
+    recoverable: true,
   };
 }
 
 function describeError(error: string | null, context: SessionFailureContext): SessionFailureReason {
-  if (!error) return UNKNOWN_FAILURE;
-  if (failureNeedsClips(error) && context.retryableClips === 0) return NO_AUDIO_SAVED;
+  const { clips } = context;
+  const canRun = !clips || !nothingSaved(clips);
+  const unknown = { ...UNKNOWN_FAILURE, recoverable: canRun };
+  if (!error) return unknown;
+  if (clips && noWords(error, clips)) {
+    if (clips.retryable === 0) {
+      if (clips.unread > 0) {
+        const unread = recordingsUnread(clips);
+        if (clips.unsplit === 0) return unread;
+        // Another run looks for the tracks storage didn't have, and tries those the
+        // conversion breaks on again (describeBreaking).
+        const breaking = context.breakingTracks?.length ?? 0;
+        return {
+          ...unread,
+          fix:
+            clips.unsplit > breaking
+              ? audioNotFoundFix(null, context.audioKept)
+              : unreadRecordingsFix(clips.unread),
+          recoverable: true,
+          listenAgain: undefined,
+        };
+      }
+      const over = clips.unsaved > 0 && clips.gone === clips.unsaved;
+      return over ? audioGone(clips) : audioNotSaved(clips, NO_AUDIO_FIX[clips.start]);
+    }
+    if (clips.late === clips.retryable) {
+      const partlyGone = clips.start === "soon" && clips.gone > 0;
+      return audioNotSaved(
+        clips,
+        partlyGone ? LATE_AUDIO_PARTLY_GONE_FIX : LATE_AUDIO_FIX[clips.start],
+      );
+    }
+  }
   for (const known of KNOWN_FAILURES) {
     const match = error.match(known.pattern);
     if (match) {
@@ -587,9 +825,9 @@ function describeError(error: string | null, context: SessionFailureContext): Se
         next: known.next ?? FAILURE_NEXT,
         summary: known.summary(match),
         fix: known.fix(match, context),
-        recoverable: known.recoverable ?? true,
+        recoverable: canRun && (known.recoverable ?? true),
       };
     }
   }
-  return UNKNOWN_FAILURE;
+  return unknown;
 }

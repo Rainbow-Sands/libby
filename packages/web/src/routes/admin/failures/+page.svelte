@@ -461,7 +461,9 @@
                 {#each Object.entries(problem.retry.fields) as [name, value] (name)}
                   <input type="hidden" {name} {value} />
                 {/each}
-                <button class="btn" type="submit">{problem.retry.label}</button>
+                <button class="btn" class:quiet={problem.retry.quiet} type="submit"
+                  >{problem.retry.label}</button
+                >
               </form>
             {/if}
             <a class="btn quiet" href={problem.sessionHref}>Open session</a>

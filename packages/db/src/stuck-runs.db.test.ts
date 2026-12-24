@@ -16,6 +16,7 @@ import { failTrackSplit } from "./tracks.ts";
 import {
   completeSegmentTranscription,
   failSegmentTranscription,
+  getFailedSessionClips,
   waitSegmentTranscription,
 } from "./transcription.ts";
 import {
@@ -589,6 +590,13 @@ describe("stuck run retries (Postgres)", () => {
       ],
     });
     expect(await stopLostRecording(runId)).toEqual({ kind: "stopped" });
+
+    // Until something has looked for its audio, nothing says it is lost.
+    expect(
+      await row(sql`select error from session_segments
+        where session_id = ${sessionId} and segment_id = 'clip-1'`),
+    ).toEqual({ error: "This clip's audio isn't saved yet" });
+    expect(await getFailedSessionClips(sessionId)).toMatchObject({ unsaved: 1, gone: 0 });
 
     // The bot comes back (a network partition heals) and finishes its clip.
     expect(await markSegmentReady(sessionId, runId, "clip-1")).toBe("saved");

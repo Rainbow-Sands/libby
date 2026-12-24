@@ -22,13 +22,13 @@ const both = { hasTranscript: true, hasRecap: true };
 
 describe("partial transcript notice", () => {
   test("describes the gap length when it is known, partly known or unknown", () => {
-    expect(describeGaps({ clips: 1, seconds: 20, unknownLength: 0 })).toBe(
+    expect(describeGaps({ clips: 1, seconds: 20, unknownLength: 0, unread: 0 })).toBe(
       "1 clip (under a minute)",
     );
-    expect(describeGaps({ clips: 2, seconds: 60, unknownLength: 1 })).toBe(
+    expect(describeGaps({ clips: 2, seconds: 60, unknownLength: 1, unread: 0 })).toBe(
       "2 clips (at least 1 minute)",
     );
-    expect(describeGaps({ clips: 2, seconds: 0, unknownLength: 2 })).toBe("2 clips");
+    expect(describeGaps({ clips: 2, seconds: 0, unknownLength: 2, unread: 0 })).toBe("2 clips");
   });
 
   test("names the players whose whole recording is gone, and what misses them", () => {
@@ -94,7 +94,7 @@ describe("partial transcript notice", () => {
   });
 
   test("says what is missing when the conversion broke on uploaded recordings", () => {
-    const none = { clips: 0, seconds: 0, unknownLength: 0, goneTracks: [] };
+    const none = { clips: 0, seconds: 0, unknownLength: 0, unread: 0, goneTracks: [] };
     expect(missingAudioNote({ ...none, breakingTracks: 1 }, null, both)).toBe(
       "Libby couldn't prepare 1 of the uploaded recordings for transcribing, so what was said in it is missing from the transcript and recap.",
     );
@@ -109,7 +109,7 @@ describe("partial transcript notice", () => {
   });
 
   test("tells a gone recording apart from clips that couldn't be transcribed", () => {
-    const none = { clips: 0, seconds: 0, unknownLength: 0 };
+    const none = { clips: 0, seconds: 0, unknownLength: 0, unread: 0 };
     const neither = { hasTranscript: false, hasRecap: false };
     expect(missingAudioNote({ ...none, goneTracks: [], breakingTracks: 0 }, null, both)).toBeNull();
     for (const kept of [both, neither]) {
@@ -150,13 +150,29 @@ it("says when the service answered but heard nothing", () => {
   expect(keptTextNotes({ failed: 0, silent: 0 })).toEqual([]);
 });
 
+const unread = (count: number, clips = 0) => ({
+  clips,
+  seconds: clips * 20,
+  unknownLength: 0,
+  unread: count,
+  goneTracks: [],
+  breakingTracks: 0,
+});
+
 describe("the note on what is missing", () => {
-  const gaps = { clips: 3, seconds: 250, unknownLength: 0, goneTracks: [], breakingTracks: 0 };
+  const gaps = {
+    clips: 3,
+    seconds: 250,
+    unknownLength: 0,
+    unread: 0,
+    goneTracks: [],
+    breakingTracks: 0,
+  };
 
   const LINES = { hasTranscript: true, hasRecap: true };
   const NOTHING = { hasTranscript: false, hasRecap: false };
   const RECAP_ONLY = { hasTranscript: false, hasRecap: true };
-  const one = { clips: 1, seconds: 50, unknownLength: 0, goneTracks: [], breakingTracks: 0 };
+  const one = { ...gaps, clips: 1, seconds: 50 };
   const MISS = ", so the transcript and recap may miss what was said then.";
   const NONE = ". There is no transcript or recap.";
 
@@ -166,10 +182,75 @@ describe("the note on what is missing", () => {
     }
   });
 
+  test("tells clips she hasn't transcribed from ones that wait for a new transcript", () => {
+    const late = (transcribed: number, seconds: number, unknownLength = 0) => ({
+      ...gaps,
+      clips: 3 + transcribed,
+      seconds: 250 + seconds,
+      unknownLength,
+      late: 3,
+      transcribed,
+      transcribedLength: { seconds, unknownLength },
+    });
+    const first = `Libby hasn't transcribed 3 clips (about 4 minutes)${MISS}`;
+    expect(missingAudioNote(late(3, 240), null, LINES)).toBe(
+      `${first} Another 3 clips (about 4 minutes) aren't in the transcript yet either.`,
+    );
+    expect(missingAudioNote(late(1, 50), null, LINES)).toBe(
+      `${first} Another clip (about 1 minute) isn't in the transcript yet either.`,
+    );
+    expect(missingAudioNote(late(1, 0, 1), null, LINES)).toBe(
+      `${first} Another clip isn't in the transcript yet either.`,
+    );
+  });
+
+  test("names unreadable recordings beside ones the conversion broke on", () => {
+    expect(missingAudioNote({ ...unread(1), breakingTracks: 1 }, null, LINES)).toBe(
+      "Libby couldn't read 1 of the uploaded recordings, so what was said in it is missing from the transcript and recap. Libby couldn't prepare 1 of the uploaded recordings for transcribing, so what was said in it is missing from the transcript and recap.",
+    );
+    // Libby has the words of some of the clips beside it.
+    expect(missingAudioNote({ ...unread(1, 3), transcribed: 1 }, null, LINES)).toMatch(
+      / 3 clips \(about 1 minute\) aren't in the transcript yet, so the transcript and recap may miss/,
+    );
+    expect(missingAudioNote({ ...unread(1, 3), notFound: 3, expired: 3 }, null, LINES)).toMatch(
+      / She also no longer has the audio of 3 clips \(about 1 minute\)\.$/,
+    );
+  });
+
+  test("says what is missing when uploaded recordings couldn't be read", () => {
+    const READ = "Libby couldn't read 1 of the uploaded recordings";
+    expect(missingAudioNote(unread(1), null, LINES)).toBe(
+      `${READ}, so what was said in it is missing from the transcript and recap.`,
+    );
+    expect(missingAudioNote(unread(2), null, LINES)).toBe(
+      "Libby couldn't read 2 of the uploaded recordings, so what was said in them is missing from the transcript and recap.",
+    );
+    expect(missingAudioNote(unread(1, 3), null, LINES)).toMatch(
+      / She also couldn't transcribe 3 clips \(about 1 minute\)\.$/,
+    );
+    expect(missingAudioNote({ ...unread(1, 3), notFound: 3 }, null, LINES)).toMatch(
+      / She also couldn't find the audio of 3 clips \(about 1 minute\)\.$/,
+    );
+    expect(missingAudioNote(unread(1), null, RECAP_ONLY)).toBe(`${READ}.`);
+    expect(missingAudioNote(unread(1), null, NOTHING)).toBe(
+      `${READ}. There is no transcript or recap.`,
+    );
+    expect(
+      missingAudioNote(
+        { ...unread(1), goneTracks: [{ username: "Pip", player: "pip", hasMore: false }] },
+        null,
+        LINES,
+      ),
+    ).toBe(
+      `${READ}, so what was said in it is missing from the transcript and recap. ${goneTracksNote(gone("Pip"), LINES)}`,
+    );
+  });
+
   test.each([
     [gaps, null, "Libby couldn't transcribe 3 clips (about 4 minutes)"],
     [{ ...gaps, notFound: 2 }, null, "Libby couldn't transcribe 3 clips (about 4 minutes)"],
     [{ ...gaps, notFound: 3 }, null, "Libby couldn't find the audio of 3 clips (about 4 minutes)"],
+    [{ ...gaps, late: 1 }, null, "Libby hasn't transcribed 3 clips (about 4 minutes)"],
     [null, 3, "Libby couldn't use 3 clips from this session"],
     [null, 1, "Libby couldn't use 1 clip from this session"],
     [gaps, 1, "Libby couldn't transcribe 3 clips (about 4 minutes) and couldn't use 1 other"],

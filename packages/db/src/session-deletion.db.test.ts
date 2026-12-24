@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { db } from "./client.ts";
 import {
   applyWorldEditProposal,
+  createTrackUploadSession,
   deleteSession,
   enqueueWorldUpdate,
+  failTrackSplit,
   getSessionDeletionPlan,
   proposeWorldEdit,
   recordWorldUpdate,
@@ -34,6 +37,7 @@ import {
   twoSessionWorld,
   setRecap,
   editIds,
+  linkRecap,
 } from "./testing/world-fixtures.ts";
 
 // Deleting a session, and taking it back out of the world, against Postgres.
@@ -126,6 +130,41 @@ describe("deleting a session", () => {
     expect(await sessionExists(world.first)).toBe(true);
     const after = await worldOf(world.campaignId);
     expect(after.pages).toHaveLength(3);
+  });
+
+  // What the failures page tells admins to do about such an upload.
+  test("deletes an upload Libby couldn't read under later sessions of the world", async () => {
+    const world = await twoSessionWorld();
+    const id = `manual-${randomUUID().slice(0, 8)}`;
+    const runId = await createTrackUploadSession({
+      id,
+      campaignId: world.campaignId,
+      startedAt: new Date(Date.now() - 5 * 24 * 3600_000),
+      tracks: [{ segmentId: "track-01", audioObjectKey: "a", userId: DM, username: "Mira" }],
+    });
+    await failTrackSplit({ sessionId: id, runId, segmentId: "track-01" }, "unreadable");
+    await remove(world.campaignId, id);
+    expect(await sessionExists(id)).toBe(false);
+  });
+
+  // So the failures page says to delete a session before uploading it again.
+  test("refuses a session once its new upload is in the world, even for the same date", async () => {
+    const world = await twoSessionWorld();
+    const again = await session(world.campaignId, 1);
+    await db.execute(sql`
+      update sessions set started_at = (select started_at from sessions where id = ${world.accident})
+      where id = ${again}`);
+    const refusal = async () =>
+      (await getSessionDeletionPlan(world.campaignId, world.accident)).refusal;
+    expect(await refusal()).toBeNull();
+    await record(
+      world.campaignId,
+      again,
+      update([page("Sea Hag", "npc", "sea-hag", ["She sang."], "A hag.")]),
+      noRecap,
+    );
+    await linkRecap(world.campaignId, again, world.hagId, "sea hag");
+    expect(await refusal()).toMatch(/builds on what this session added/);
   });
 
   test("waits while the session's world update is pending or one is queued", async () => {

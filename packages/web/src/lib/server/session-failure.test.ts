@@ -1,4 +1,4 @@
-import type { GoneTrack } from "@rainbot/db";
+import type { FailedSessionClips, GoneTrack, LateClipStart } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
 import {
   CLIP_TRANSCRIPTION_FIX,
@@ -27,6 +27,23 @@ const nothingLeft = (players: (string | null)[]) =>
   });
 const notFoundFix = (bucket: string) =>
   `The storage answered, but the audio isn't in ${bucket}. Check that S3_BUCKET_AUDIO names the right bucket. If a rule there deletes old files, set AUDIO_KEEP_DAYS to its number of days. Then run it again.`;
+
+function clips(counts: Partial<FailedSessionClips>): FailedSessionClips {
+  return {
+    retryable: 0,
+    late: 0,
+    transcribed: 0,
+    silent: 0,
+    unsplit: 0,
+    unsaved: 0,
+    gone: 0,
+    empty: 0,
+    unread: 0,
+    read: 0,
+    start: "never",
+    ...counts,
+  };
+}
 
 describe("describeSessionFailure", () => {
   it("tells admins to pick a model in AI providers when one is missing", () => {
@@ -181,9 +198,9 @@ describe("describeSessionFailure", () => {
       "Processing exhausted its retry limit",
       "Libby couldn't cut a player's recording into lines after several tries.",
     ]) {
-      expect(describeSessionFailure(error, { retryableClips: 2 }).fix.text).not.toMatch(
-        /try(ing)? again|retry/i,
-      );
+      expect(
+        describeSessionFailure(error, { clips: clips({ retryable: 2 }) }).fix.text,
+      ).not.toMatch(/try(ing)? again|retry/i);
     }
   });
 
@@ -245,7 +262,7 @@ describe("describeSessionFailure", () => {
       "Processing exhausted its retry limit",
       "Libby couldn't cut a player's recording into lines after several tries.",
     ]) {
-      const failure = describeSessionFailure(error, { retryableClips: 0 });
+      const failure = describeSessionFailure(error, { clips: clips({ unsaved: 2 }) });
       expect(failure.next).toBe(FAILURE_NEXT);
       expect(`${failure.reason} ${failure.next}`).not.toMatch(
         /try(ing)? again|regenerat|retry|your DM|pick (it|this) back up|notified|admin/i,
@@ -257,7 +274,7 @@ describe("describeSessionFailure", () => {
     // worker TRACK_SPLIT_EXHAUSTED; ffmpeg's own error stays in the log.
     const failure = describeSessionFailure(
       "Libby couldn't cut a player's recording into lines after several tries.",
-      { retryableClips: 3 },
+      { clips: clips({ retryable: 3 }) },
     );
     expect(failure).toMatchObject({
       reason: "Libby couldn't cut one player's recording into lines, even after several tries.",
@@ -328,11 +345,11 @@ describe("describeSessionFailure", () => {
       "Libby couldn't read the recording uploaded for this session.",
       "Libby couldn't read the uploaded recording",
       "Check that the file plays, or save it again as MP3 or WAV. Then upload it as a new session.",
-      "Running this again won't help, because Libby can't read the file itself. The error is in the worker log. Once the recording is uploaded again, delete this session from its page.",
+      "Running this again won't help, because Libby can't read the file itself. The error is in the worker log. Check that the recording plays, and save it again as MP3 or WAV. Then delete this session from its page and upload the new file.",
       "Libby can't read the recording uploaded for this session, so running it again won't help.",
     ],
   ])("promises no other try for a recording of the table: %s", (error, summary, next, fix, no) => {
-    expect(describeSessionFailure(error, { retryableClips: 0 })).toEqual({
+    expect(describeSessionFailure(error, { clips: clips({}) })).toEqual({
       reason: error,
       summary,
       next,
@@ -370,7 +387,7 @@ describe("describeSessionFailure", () => {
   it("refuses no other failure of such a recording", () => {
     for (const error of [null, "fetch failed", "Speaker detection exhausted its retry limit"]) {
       expect(roomRecordingRefusal(error)).toBeNull();
-      expect(describeSessionFailure(error, { retryableClips: 0 }).recoverable).toBe(true);
+      expect(describeSessionFailure(error, { clips: clips({}) }).recoverable).toBe(true);
     }
   });
 
@@ -402,22 +419,256 @@ describe("describeSessionFailure", () => {
   });
 
   it("offers a retry when no clip was transcribed but some have audio", () => {
-    const failure = describeSessionFailure("No clip could be transcribed", { retryableClips: 3 });
+    const failure = describeSessionFailure("No clip could be transcribed", {
+      clips: clips({ retryable: 3 }),
+    });
     expect(failure.reason).toBe("Libby couldn't transcribe any of this session's audio.");
     expect(failure.recoverable).toBe(true);
   });
 
-  it("says nothing can be done when no clip has saved audio", () => {
+  it("says nothing can be run when no clip has saved audio", () => {
     const failure = describeSessionFailure(
       "Processing exhausted its retry limit: No clip could be transcribed",
-      { retryableClips: 0 },
+      { clips: clips({ unsaved: 2 }) },
     );
-    expect(failure.reason).toMatch(/^None of this session's audio was saved/);
+    expect(failure.reason).toBe(
+      "Libby couldn't save this session's audio in time to transcribe it.",
+    );
     expect(failure.recoverable).toBe(false);
-    expect(failure.summary).toBe("Libby has no audio saved from this session");
+    expect(failure.summary).toBe("Libby couldn't save this session's audio in time");
+    expect(failure.fix.text).toMatch(/^Libby keeps trying to save the clips she still has/);
   });
 
   const NO_CLIP = "No clip could be transcribed";
+
+  it("can cut tracks again when nothing else of the session is left", () => {
+    const failed = (unsplit: number) =>
+      describeSessionFailure("Libby couldn't cut a player's recording into lines", {
+        clips: clips({ unsplit, unsaved: 1, unread: 1 }),
+      });
+    expect(failed(1).recoverable).toBe(true);
+    expect(failed(0).recoverable).toBe(false);
+  });
+
+  it("explains the recordings she couldn't read, then names whose are gone", () => {
+    const failure = describeSessionFailure(NO_CLIP, {
+      retryableClips: 0,
+      goneTracks: [{ username: "Morgan", player: "morgan", hasMore: false }],
+      clips: clips({ unsplit: 1, unsaved: 1, unread: 1, read: 1 }),
+    });
+    expect(failure.reason).toBe(
+      "Libby couldn't read some of the recordings uploaded for this session, and didn't hear anyone speak in the rest. Libby no longer has Morgan's recording.",
+    );
+    expect(failure.next).toMatch(/^Check that the files play/);
+    // Another run looks for Morgan's.
+    expect(failure.fix.text).toMatch(/^The storage answered/);
+    expect(failure.recoverable).toBe(true);
+  });
+  const PARTLY =
+    "Libby couldn't save all of this session's audio in time, and didn't hear anyone speak in the part she had.";
+
+  it("says only part of the audio is missing when the rest holds no speech", () => {
+    // A broken transcription service hears no words either.
+    expect(
+      describeSessionFailure(NO_CLIP, { clips: clips({ silent: 1, unsaved: 2, gone: 1 }) }),
+    ).toMatchObject({
+      reason: PARTLY,
+      summary: "Libby couldn't save all of this session's audio in time",
+      next: FAILURE_NEXT,
+      fix: {
+        text: "Check that the transcription service works, then use Regenerate transcript to have Libby listen again to the clips she has saved.",
+        href: "/admin/ai",
+        label: "AI providers",
+        also: expect.stringMatching(
+          /^Libby keeps trying to save the clips that aren't saved yet, but/,
+        ),
+      },
+      recoverable: true,
+      listenAgain: {
+        question:
+          "Libby listens again to the clips she has saved. 1 clip isn't saved yet. If it's saved later, she won't add it by herself, so use Regenerate transcript again then.",
+      },
+    });
+    expect(
+      describeSessionFailure(NO_CLIP, { clips: clips({ silent: 1, unsaved: 3 }) }).listenAgain,
+    ).toEqual({
+      question:
+        "Libby listens again to the clips she has saved. 3 clips aren't saved yet. If they're saved later, she won't add them by herself, so use Regenerate transcript again then.",
+    });
+    expect(
+      describeSessionFailure(NO_CLIP, {
+        clips: clips({ silent: 1, unsaved: 1, retryable: 1, late: 1, start: "waiting" }),
+      }),
+    ).toMatchObject({
+      reason: PARTLY,
+      fix: { text: expect.stringMatching(/^At least some of the audio is saved now/) },
+      recoverable: true,
+    });
+  });
+
+  it("has her listen to silent clips again before the session is given up", () => {
+    expect(
+      describeSessionFailure(NO_CLIP, { clips: clips({ silent: 1, unsaved: 2, gone: 2 }) }),
+    ).toEqual({
+      reason: "Libby lost some of this session's audio, and didn't hear anyone speak in the rest.",
+      summary: "Libby lost some of this session's audio",
+      next: FAILURE_NEXT,
+      fix: {
+        text: "Check that the transcription service works, then use Regenerate transcript to have Libby listen to the rest again. If she still hears no one, there's nothing left to transcribe, and you can delete the session from its page or mark it handled on the failures page.",
+        href: "/admin/ai",
+        label: "AI providers",
+      },
+      recoverable: true,
+      listenAgain: { question: null },
+    });
+  });
+
+  it.each([
+    [
+      1,
+      "Libby can't read 1 of the recordings, and heard no one speak in the rest. Check that the transcription service works, then use Regenerate transcript to have her listen to the rest again. To include the recording she can't read, save it again as MP3 or WAV, delete this session from its page, then upload all the recordings again.",
+    ],
+    [
+      2,
+      "Libby can't read 2 of the recordings, and heard no one speak in the rest. Check that the transcription service works, then use Regenerate transcript to have her listen to the rest again. To include the recordings she can't read, save them again as MP3 or WAV, delete this session from its page, then upload all the recordings again.",
+    ],
+  ])("has her listen again beside %i unreadable recordings", (unread, text) => {
+    const counts = { silent: 3, unsaved: unread, unread, read: 1 };
+    expect(describeSessionFailure(NO_CLIP, { clips: clips(counts) })).toMatchObject({
+      reason:
+        "Libby couldn't read some of the recordings uploaded for this session, and didn't hear anyone speak in the rest.",
+      fix: { text, href: "/admin/ai" },
+      recoverable: true,
+      listenAgain: { question: null },
+    });
+  });
+
+  it("offers a run after any failure while a silent clip is saved", () => {
+    for (const error of [null, NO_CLIP, "fetch failed", "Audio file not found"]) {
+      for (const lost of [{ unsaved: 2 }, { unsaved: 2, gone: 2 }, { unsaved: 1, unread: 1 }]) {
+        const failure = describeSessionFailure(error, { clips: clips({ silent: 1, ...lost }) });
+        expect(failure.recoverable).toBe(true);
+      }
+    }
+  });
+
+  it("names no button for an old session of which nothing is saved", () => {
+    const old = (counts: Partial<FailedSessionClips>) =>
+      describeSessionFailure("Audio file not found", { clips: clips(counts) });
+    expect(old({ unsaved: 2 })).toEqual(
+      describeSessionFailure(NO_CLIP, { clips: clips({ unsaved: 2 }) }),
+    );
+    expect(old({ unsaved: 2, transcribed: 1 }).reason).toBe(
+      "Some clips' audio wasn't saved, so Libby couldn't transcribe them.",
+    );
+  });
+
+  it("says it is over once all of the audio is gone", () => {
+    const failure = describeSessionFailure(NO_CLIP, { clips: clips({ unsaved: 2, gone: 2 }) });
+    expect(failure).toEqual({
+      reason: "Libby lost this session's audio before she could save it.",
+      summary: "Libby lost this session's audio",
+      next: null,
+      fix: {
+        text: "Libby can't find any of this session's clips, so there's nothing to transcribe right now. First check that the Discord bot's recordings folder is there and look in it for the missing files. If they turn up there, she still saves them. If they're gone, delete the session from its page, or mark it handled on the failures page.",
+        href: null,
+        label: null,
+      },
+      recoverable: false,
+    });
+  });
+
+  it("sends nobody to look for files that held nothing", () => {
+    const fix = (empty: number) =>
+      describeSessionFailure(NO_CLIP, { clips: clips({ unsaved: 2, gone: 2, empty }) }).fix.text;
+    expect(fix(2)).toBe(
+      "The files of this session's clips held no audio Libby could use, so there's nothing to transcribe. Look for errors in the Discord bot's log, and check that its disk isn't full, so the next session is recorded. Then delete this one from its page, or mark it handled on the failures page.",
+    );
+    expect(fix(1)).toMatch(/look in it for the missing files/);
+  });
+
+  it("doesn't promise to start by herself when she won't", () => {
+    const fix = (start: LateClipStart) =>
+      describeSessionFailure(NO_CLIP, { clips: clips({ unsaved: 1, start }) }).fix.text;
+    expect(fix("waiting")).toMatch(/usually starts the transcription by herself once they're in/);
+    expect(fix("never")).toBe(
+      "Libby keeps trying to save the clips she still has, but she won't start the transcription by herself this time. Once some are in, run it again. If none come in, look for the error in the Discord bot's log.",
+    );
+  });
+
+  it("says which audio is lost for good once the rest came in late", () => {
+    const fix = (counts: Partial<FailedSessionClips>) =>
+      describeSessionFailure(NO_CLIP, { clips: clips({ retryable: 1, late: 1, ...counts }) }).fix
+        .text;
+    expect(fix({ unsaved: 2, gone: 2, start: "soon" })).toBe(
+      "Libby lost some of the audio, and the rest is saved. She should start the transcription by herself in a few minutes, or you can run it again now. The lost clips will be gaps in the transcript.",
+    );
+    expect(fix({ unsaved: 2, gone: 1, start: "waiting" })).toBe(
+      "At least some of the audio is saved now. Libby usually starts the transcription by herself once the clips she still has are in. To go ahead without waiting, run it again; clips that still aren't saved are left out.",
+    );
+  });
+
+  it.each([
+    [
+      0,
+      "Libby couldn't read any of the recordings uploaded for this session.",
+      "Libby couldn't read the uploaded recordings",
+    ],
+    [
+      1,
+      "Libby couldn't read some of the recordings uploaded for this session, and didn't hear anyone speak in the rest.",
+      "Libby couldn't read some of the uploaded recordings",
+    ],
+  ])("says when uploaded recordings couldn't be read (%i read)", (read, reason, summary) => {
+    // failTrackSplit leaves the clip like one that isn't saved, but nothing retries it.
+    const failure = describeSessionFailure(NO_CLIP, {
+      clips: clips({ unsaved: 2, unread: 2, read, start: "waiting" }),
+    });
+    expect(failure).toEqual({
+      reason,
+      summary,
+      next: "Check that the files play, or save them again as MP3 or WAV. Then upload them as a new session.",
+      fix: {
+        text: "Running this again won't help, because Libby can't read the files themselves. The error is in the worker log. Check that the recordings play, and save them again as MP3 or WAV. Then delete this session from its page and upload the new files.",
+        href: null,
+        label: null,
+      },
+      recoverable: false,
+    });
+  });
+
+  it("blames storage, not the transcription model, while every saved clip came in late", () => {
+    const late = (start: LateClipStart) =>
+      describeSessionFailure("No clip could be transcribed", {
+        clips: clips({ retryable: 2, late: 2, unsaved: 1, start }),
+      });
+    expect(late("waiting")).toMatchObject({
+      reason: "Libby couldn't save this session's audio in time to transcribe it.",
+      recoverable: true,
+      fix: { text: expect.stringMatching(/^At least some of the audio is saved now/), href: null },
+    });
+    expect(late("soon").fix.text).toMatch(/^All of the audio is saved now/);
+    expect(late("never").fix.text).toMatch(/^Libby won't start this one by herself/);
+
+    const tried = describeSessionFailure("No clip could be transcribed", {
+      clips: clips({ retryable: 2, late: 1 }),
+    });
+    expect(tried.fix.href).toBe("/admin/ai");
+  });
+
+  it("offers no run for any failure while nothing is saved", () => {
+    for (const error of [null, "fetch failed", "Session could not be recovered after a restart"]) {
+      expect(describeSessionFailure(error, { clips: clips({ unsaved: 2 }) }).recoverable).toBe(
+        false,
+      );
+      expect(
+        describeSessionFailure(error, { clips: clips({ unsaved: 2, retryable: 1 }) }).recoverable,
+      ).toBe(true);
+      // No clips at all: a room recording that failed before it was cut.
+      expect(describeSessionFailure(error, { clips: clips({}) }).recoverable).toBe(true);
+    }
+  });
+
   const pip = { username: "Pip", place: 1, of: 1 };
 
   // Another track that ffmpeg refused changes nothing about the rest.
@@ -442,19 +693,53 @@ describe("describeSessionFailure", () => {
     });
   });
 
+  it("explains the recordings the conversion broke on beside those she couldn't read", () => {
+    const failed = (error: string, counts: Partial<FailedSessionClips>) =>
+      describeSessionFailure(error, {
+        retryableClips: 0,
+        breakingTracks: [pip],
+        clips: clips({ unsplit: 1, unsaved: 1, unread: 1, ...counts }),
+      });
+    for (const counts of [{ silent: 0 }, { silent: 1, read: 1 }]) {
+      const unread = failed(NO_CLIP, counts);
+      expect(unread.reason).toMatch(/^Libby couldn't read (any|some) .* She couldn't prepare 1 of/);
+      const advice = [unread.fix.text, unread.fix.also].join("\n\n").split("\n\n");
+      // She listens to the silent ones again too.
+      if (counts.silent) expect(advice.shift()).toBe(CLIP_TRANSCRIPTION_FIX.text);
+      expect(advice[0]).toMatch(/^What was said in that recording is missing/);
+      expect(advice[1]).toMatch(/^Libby tried more than once/);
+      expect(advice[2]).toMatch(/^If it keeps failing/);
+      // Never that running it again won't help.
+      expect(JSON.stringify(unread.fix)).not.toContain("won't help");
+      expect(unread.recoverable).toBe(true);
+      expect(unread.listenAgain).toBeUndefined();
+    }
+    const other = failed("boom", {});
+    expect(other.reason).toBe(
+      "Something went wrong while Libby was working on this session. Libby couldn't prepare 1 of the uploaded recordings for transcribing, and couldn't read 1 other.",
+    );
+    expect(other.fix.also).toMatch(
+      /^What was said in that recording .*\n\nLibby tried more than once/,
+    );
+    const cut = failed("Libby couldn't cut a player's recording into lines", { unread: 2 });
+    expect(cut.reason).toMatch(
+      /^Libby couldn't cut .* She couldn't prepare 1 of the uploaded recordings for transcribing, and couldn't read 2 others\.$/,
+    );
+  });
+
   it("says first what else failed beside the recordings the conversion broke on", () => {
     const failed = (error: string, retryableClips: number, goneTracks: GoneTrack[] = []) =>
       describeSessionFailure(error, { retryableClips, goneTracks, breakingTracks: [pip] });
     const cut = failed("Libby couldn't cut a player's recording into lines", 0);
     expect(cut.reason).toMatch(/^Libby couldn't cut one player's .* She couldn't prepare 1 of/);
     expect(cut.fix.also).toMatch(/^Libby tried more than once .*\n\nIf it keeps failing/);
-    const clips = failed(NO_CLIP, 2);
-    expect(clips.fix.text).toMatch(/^Check that the transcription provider/);
-    expect(clips.fix.also).toMatch(/^Libby tried more than once/);
+    const tried = failed(NO_CLIP, 2);
+    expect(tried.fix.text).toMatch(/^Check that the transcription provider/);
+    expect(tried.fix.also).toMatch(/^Libby tried more than once/);
     const gone = failed(NO_CLIP, 0, [{ username: "Morgan", player: "track-02", hasMore: false }]);
     expect(gone.reason).toMatch(/no longer has Morgan's recording\. She couldn't prepare 1 of/);
     expect(gone.fix.text).toMatch(/^The storage answered/);
-    for (const { recoverable } of [cut, clips, gone]) expect(recoverable).toBe(true);
+    for (const { recoverable } of [cut, tried, gone]) expect(recoverable).toBe(true);
   });
 
   it("explains work that waited out a long outage and gave up", () => {

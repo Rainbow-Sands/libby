@@ -8,7 +8,7 @@ import {
   getAudioSegmentRefs,
   getMissedAudio,
   getRecordingStoppedAt,
-  LOST_CLIP_MESSAGE,
+  EMPTY_CLIP_MESSAGE,
   countFailedTranscriptions,
   hasUnpublishedText,
   listOrphanedAudioObject,
@@ -200,7 +200,7 @@ export async function completeAudioSegment(
       if (cut === "nothing") {
         await markSegmentDiscarded(sessionId, runId, ref.segmentId, AFTER_STOP_MESSAGE);
       } else {
-        await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+        await markSegmentAudioFailed(sessionId, runId, ref.segmentId, EMPTY_CLIP_MESSAGE);
       }
       await unlink(localPath).catch(() => undefined);
       return "refused";
