@@ -156,6 +156,14 @@ describe("the place for a new recording", () => {
     expect(await pickRecordingsDir("guild-1")).toBe(usual);
   }, 15_000);
 
+  it("is one of two on the same slow disk, once it answers", async () => {
+    vi.mocked(fs.open).mockImplementation(async (...args) => {
+      await sleep(ANSWER_LIMIT_MS + 1_000);
+      return open(...args);
+    });
+    expect([usual, fallback]).toContain(await pickRecordingsDir("guild-1"));
+  }, 30_000);
+
   it("keeps the fallback folder to herself", async () => {
     await lock(usual);
     await pickRecordingsDir("guild-1");
