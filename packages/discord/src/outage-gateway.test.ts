@@ -634,7 +634,7 @@ describe("a /stop that is still being checked when the process ends", () => {
     database.slowMs = 0;
     await finish((await finish(recoverSessions(client, { recordingsDir: root }))).retries);
     expect(isRecording()).toBe(true);
-    expect(gateway.joins).toContain(VOICE);
+    await until(() => gateway.joins.includes(VOICE));
     expect(readStopAskers(sessionDir)).toEqual([]);
   });
 });
@@ -927,7 +927,7 @@ describe("the gateway and the database gone together, voice back first", () => {
       await stored(2);
       expect(readStrangerNote(sessionDir).removable).toHaveLength(1);
       await restartWith();
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
       expect(readStrangerNote(sessionDir)).toMatchObject({ strangers: { size: 1 }, removable: [] });
     });
 
@@ -939,7 +939,7 @@ describe("the gateway and the database gone together, voice back first", () => {
       // Not Mallory, though recorded.
       expect(readStrangerNote(sessionDir).guests).toEqual([CAROL]);
       await restartWith(CAROL, MALLORY);
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
       expect(spoken("ready")).toEqual([ALICE, MALLORY]);
     });
 
@@ -950,7 +950,7 @@ describe("the gateway and the database gone together, voice back first", () => {
       await stored(1);
       database.membersFail = true;
       await restartWith(CAROL);
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
       setVoice(VoiceConnectionStatus.Ready);
       gateway.down = true;
       gateway.drop(false);
@@ -965,7 +965,7 @@ describe("the gateway and the database gone together, voice back first", () => {
 
       database.membersFail = false;
       await restartWith(CAROL, MALLORY);
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
       expect(spoken("ready")).toEqual([ALICE, MALLORY]);
     });
 
@@ -998,7 +998,7 @@ describe("the gateway and the database gone together, voice back first", () => {
       await stored(2);
       expect(await readdir(sessionDir)).toContain(NOTE);
       await restartWith(ALICE, MALLORY);
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
       setVoice(VoiceConnectionStatus.Ready);
       await until(() => readStrangerNote(sessionDir).strangers.size === 0);
       expect(readStrangerNote(sessionDir).guests).toEqual([MALLORY]);
@@ -1057,7 +1057,7 @@ describe("the gateway and the database gone together, voice back first", () => {
       await rm(file);
       await mkdir(file);
       await restartWith(ALICE, MALLORY);
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
       setVoice(VoiceConnectionStatus.Ready);
       await say(ALICE);
       await stored(3);
@@ -1252,7 +1252,7 @@ describe("a connection that Discord closes", () => {
 
       await restart();
       expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
       expect(database.status).toBe("recording");
     },
   );
@@ -1314,7 +1314,7 @@ describe("a connection that Discord closes", () => {
       expect(gateway.identified).toBe(2);
       expect(gateway.resumes).toBe(1);
       expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
-      expect(gateway.joins).toContain(VOICE);
+      await until(() => gateway.joins.includes(VOICE));
     });
 
     it("doesn't exit when the process wakes from a pause, or the clock is set", async () => {
