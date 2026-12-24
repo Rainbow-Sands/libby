@@ -6,6 +6,7 @@ import {
   describeKeptError,
   errorForLog,
   errorFromFields,
+  queueOf,
   storedErrorMessage,
   withoutParams,
 } from "./stored-error.ts";
@@ -158,4 +159,52 @@ it("makes an error of what pg-boss hands over, without its other fields", () => 
   expect(logged).toContain("at one (file.ts:1:1)");
   expect(logged).not.toContain("a secret");
   expect(errorForLog(errorFromFields(undefined))).toContain("pg-boss gave no reason");
+});
+
+it("ends soon for errors that hold each other many times", () => {
+  let inner = new Error("the innermost");
+  for (let i = 0; i < 24; i++) inner = new AggregateError([inner, inner], `level ${i}`);
+  const all = Array.from({ length: 10 }, (_, i) => new AggregateError([], `one ${i}`));
+  for (const one of all) one.errors.push(...all);
+  const began = performance.now();
+  const logged = errorForLog(inner);
+  errorForLog(all[0]);
+  expect(performance.now() - began).toBeLessThan(1_000);
+  expect(logged).toContain("level 20");
+  expect(logged).not.toContain("level 19");
+});
+
+// As pg-boss hands over an error of one of its workers.
+const given = (said: string, queue: string) => ({
+  message: `${said} (Queue: ${queue}, Worker: 0b0c-1f)`,
+  code: "22P02",
+  severity: "ERROR",
+});
+
+it("names pg-boss's queue, and nothing else that the message says", () => {
+  const queues = ["transcribe-segment"];
+  const real = given('invalid input syntax for type uuid: "a secret"', "transcribe-segment");
+  expect(queueOf(real, queues)).toBe("transcribe-segment");
+  expect(errorForLog(errorFromFields(real))).toMatch(
+    /^Database error: invalid input syntax for type uuid \(22P02\)\n/,
+  );
+  expect(queueOf(given("no", "a-secret"), queues)).toBeNull();
+  expect(
+    queueOf({ message: "(Queue: transcribe-segment, Worker: 1) a secret" }, queues),
+  ).toBeNull();
+  expect(queueOf(undefined, queues)).toBeNull();
+});
+
+it("makes an error of anything that pg-boss could hand over", () => {
+  const itself: Record<string, unknown> = { message: "its own cause" };
+  itself.cause = itself;
+  const failing = Object.defineProperty({}, "message", {
+    get() {
+      throw new Error("a secret");
+    },
+  });
+  for (const odd of [itself, failing]) {
+    expect(errorFromFields(odd).message).toBe("an error that Libby can't print");
+    expect(queueOf(odd, ["transcribe-segment"])).toBeNull();
+  }
 });
