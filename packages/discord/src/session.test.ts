@@ -264,6 +264,7 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
 
 const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS, SPLIT_RETRY_MS } =
   await import("./session.ts");
+const { isSilent, lookAtDisks, SilentDiskError } = await import("./disk.ts");
 const { readStrangerNote } = await import("./stranger-clips.ts");
 const {
   getActiveSession,
@@ -2146,6 +2147,63 @@ describe("ending a session", () => {
     }
     expect(notice.closeRecordingNotice).toHaveBeenCalledTimes(2);
     expect(session.lastedMs()).toBe(60 * 60_000);
+  });
+});
+
+describe("a clip that the disk couldn't give when it ended", () => {
+  let answer: () => void;
+  const hang = async () => {
+    vi.stubEnv("RECORDINGS_DIR", path.dirname(sessionDir));
+    const disk = deferred();
+    answer = disk.resolve;
+    await lookAtDisks(() => disk.promise);
+  };
+  afterEach(() => {
+    answer();
+    vi.unstubAllEnvs();
+  });
+  const savedLater = () =>
+    clipFiles.saveUnsavedClips.mock.calls.flatMap(([, , , { only }]) => (only ? [[...only]] : []));
+  const ids = () => worker.registerAudioSegment.mock.calls.map(([, , ref]) => ref.segmentId);
+
+  it("is saved, and no other, once the disk answers after the upload couldn't read it", async () => {
+    worker.completeAudioSegment.mockImplementation(async () => {
+      await hang();
+      throw new SilentDiskError(sessionDir);
+    });
+    const { receiver } = attach();
+    receiver.speak("alice", packet("hello"));
+    receiver.speak("bob", packet("still talking"));
+    await settle();
+    receiver.fallSilent("alice");
+    await vi.waitFor(() => expect(isSilent(sessionDir)).toBe(true), 5_000);
+    await settle();
+    expect(savedLater()).toEqual([]);
+
+    answer();
+    await settle();
+    expect(savedLater()).toEqual([[ids()[0]]]);
+  });
+
+  it("isn't saved when it was a stranger's", async () => {
+    const { client, receiver, supervisor, session } = attach();
+    client.emit(Events.ShardReconnecting, 0);
+    receiver.speak("mallory", packet("who?"));
+    await settle();
+    await hang();
+    clipFiles.checkClipAudio.mockReturnValue("unreadable");
+    receiver.fallSilent("mallory");
+    await settle();
+    supervisor.onLost(STRANGERS_REASON);
+    clipFiles.checkClipAudio.mockReturnValue("usable");
+    answer();
+    await session.end();
+    await settle();
+    expect(savedLater()).toEqual([]);
+    for (const [, , , { skip }] of clipFiles.saveUnsavedClips.mock.calls) {
+      expect([...skip]).toContain(ids()[0]);
+    }
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
   });
 });
 

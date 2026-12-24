@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
   finishRemovingClips: vi.fn(),
+  forgetUnwrittenSidecars: vi.fn(),
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
 }));
@@ -105,10 +106,13 @@ describe("retryUnsavedClips", () => {
     await retryUnsavedClips(root);
     expect(existsSync(dir("guild-1"))).toBe(true);
     expect(existsSync(dir("guild-2"))).toBe(false);
+    // What the disk hadn't taken yet goes with them.
+    expect(clipFiles.forgetUnwrittenSidecars.mock.calls).toEqual([[dir("guild-2")]]);
 
     setActiveSession("guild-1", null);
     await retryUnsavedClips(root);
     expect(existsSync(dir("guild-1"))).toBe(false);
+    expect(clipFiles.forgetUnwrittenSidecars).toHaveBeenLastCalledWith(dir("guild-1"));
   });
 
   it("tries each closed session's clips once, then clears what was saved", async () => {
