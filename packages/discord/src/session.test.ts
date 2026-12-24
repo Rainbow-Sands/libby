@@ -3136,6 +3136,19 @@ describe("the recording heartbeat", () => {
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(3);
   });
 
+  it("doesn't start all the retries again for one that lands late in an outage", async () => {
+    const lost = deferred<boolean>();
+    db.recordRecordingHeartbeat.mockReturnValueOnce(lost.promise);
+    db.recordRecordingHeartbeat.mockRejectedValue(new Error("database down"));
+    attach();
+    // Given up after 30 seconds. Every retry has failed by now, too.
+    await vi.advanceTimersByTimeAsync(70_000);
+    db.recordRecordingHeartbeat.mockClear();
+    lost.resolve(true);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(1);
+  });
+
   it("ends its side when the session was stopped elsewhere, keeping the clip in progress", async () => {
     const { receiver, connection } = attach();
     await settle();

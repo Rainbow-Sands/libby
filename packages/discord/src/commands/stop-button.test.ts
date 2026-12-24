@@ -26,9 +26,16 @@ vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
 
 const { checkRecordingControl } = await import("./recording-control.ts");
 const { stopButton, ALREADY_STOPPED_REPLY } = await import("./stop-button.ts");
-const { CHECKING_REPLY, unknownRecordingReply } = await import("./stop.ts");
-const { beginRecovery, endRecovery, firstTryDone, keepTrying, stopWasAsked } =
-  await import("../pending-recovery.ts");
+const { CHECKING_REPLY, STILL_SAVING_REPLY, unknownRecordingReply } = await import("./stop.ts");
+const {
+  beginRecovery,
+  endRecovery,
+  firstTryDone,
+  keepTrying,
+  noteClosed,
+  noteClosing,
+  stopWasAsked,
+} = await import("../pending-recovery.ts");
 const { recordingNotice, stopButtonId } = await import("../recording-notice.ts");
 
 type Interaction = Parameters<typeof stopButton>[0];
@@ -118,6 +125,7 @@ function activeSession(end = vi.fn(async () => {})) {
         adminIds: new Set(["admin-1"]),
       }),
       check: (userId: string) => checkRecordingControl(userId, "campaign-1", "stop"),
+      hold: () => () => {},
       ask: () => true,
       stop: () => {},
     },
@@ -141,6 +149,25 @@ describe("Stop recording button", () => {
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(session.end).toHaveBeenCalledOnce();
     expect(interaction.editReply).toHaveBeenCalledWith("Stopped. The session lasted 3h 02m.");
+  });
+
+  it("notes the request before Discord has answered, as the process may end at any moment", async () => {
+    const session = activeSession();
+    const hold = vi.spyOn(session.control, "hold");
+    const interaction = click("player-1");
+    const deferred = Promise.withResolvers<void>();
+    interaction.deferReply.mockReturnValue(deferred.promise);
+
+    const stopping = stopButton(interaction as unknown as Interaction);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(interaction.deferReply).toHaveBeenCalledOnce();
+    expect(hold).toHaveBeenCalledWith("player-1");
+    expect(session.end).not.toHaveBeenCalled();
+
+    deferred.resolve();
+    await stopping;
+    expect(session.end).toHaveBeenCalledOnce();
   });
 
   it("stops when Discord no longer takes an answer, as for a click during an outage", async () => {
@@ -328,6 +355,27 @@ describe("Stop recording button", () => {
       [CHECKING_REPLY],
       [unknownRecordingReply(true)],
     ]);
+  });
+
+  it.each([
+    ["while she is still ending it", true, STILL_SAVING_REPLY],
+    ["once she has ended it", false, ALREADY_STOPPED_REPLY],
+  ])("says that it has stopped after half a minute %s", async (_when, busy, reply) => {
+    vi.useFakeTimers();
+    recording.getActiveSession.mockReturnValue(null);
+    beginRecovery(recoveringBot());
+    if (busy) noteClosing("guild-1");
+    else noteClosed("guild-1", { sessionId: SESSION, outcome: "recap" });
+    const interaction = click("player-1");
+    try {
+      const handled = stopButton(interaction as unknown as Interaction);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await handled;
+    } finally {
+      endRecovery("guild-1");
+      vi.useFakeTimers({ toFake: ["Date"] });
+    }
+    expect(interaction.editReply.mock.calls).toEqual([[CHECKING_REPLY], [reply]]);
   });
 
   it("follows the usual rule when recovery resumes the recording", async () => {

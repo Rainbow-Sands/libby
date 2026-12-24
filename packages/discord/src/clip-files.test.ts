@@ -1045,6 +1045,16 @@ describe("clips noted as being removed", () => {
       expect(worker.registerLateAudioSegments).toHaveBeenCalledOnce();
     });
 
+    it("name the list the disk can't read, which somebody may have to repair", () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      Object.assign(failing, { path: listFile(), code: "EMFILE" });
+      expect(() => readRemovedClips(sessionDir)).toThrow("EMFILE");
+      expect(logged).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(listFile()),
+        expect.any(Error),
+      );
+    });
+
     it("neither discard nor delete one that can't be moved, and move it later", async () => {
       await writeFile(listFile(), "");
       const target = path.join(sessionDir, "unusable", "stranger-failed.ogg");

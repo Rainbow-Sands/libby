@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import path from "node:path";
 import { startFailed } from "./failed-start.ts";
 import { closedSessions, getActiveSessions, wasStartedHere } from "./recording.ts";
-import { readRemovedClips, writeNote } from "./removed-clips.ts";
+import { readRemovedClips, replaceNote } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 
 // Notes on the bot's disk, next to a session's clips, that keep a restart from
@@ -69,17 +69,49 @@ export function markStopped(
   void flush(file, sessionDir);
 }
 
-async function flush(...paths: string[]): Promise<void> {
+// The files being flushed, and whether one was written again meanwhile. One
+// flush of each at a time: they share a few threads with everything else that
+// reads a file or looks up a host, and a slow disk would take them all.
+const flushing = new Map<string, { again: boolean }>();
+
+// Only flushes what is there by then, so a late one neither brings back a note
+// nor overwrites a newer one.
+async function flush(file: string, directory: string): Promise<void> {
+  const running = flushing.get(file);
+  if (running) {
+    running.again = true;
+    return;
+  }
+  const state = { again: true };
+  flushing.set(file, state);
   try {
-    for (const name of paths) {
+    while (state.again) {
+      state.again = false;
+      await flushOnce(file, directory);
+    }
+  } finally {
+    flushing.delete(file);
+  }
+}
+
+async function flushOnce(file: string, directory: string): Promise<void> {
+  try {
+    for (const name of [file, directory]) {
       const handle = await open(name, "r");
       await handle.sync().finally(() => handle.close());
     }
   } catch (error) {
-    // The session was closed already, and the mark removed.
+    // The session was closed already, or the request taken back, and the note removed.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    console.error(`[session] could not flush ${paths[0]}:`, error);
+    console.error(`[session] could not flush ${file}:`, error);
   }
+}
+
+// Written for every /stop, also one that turns out not to be allowed. So nothing
+// waits for the disk to have it, as with markStopped.
+function writeAskers(sessionDir: string, userIds: readonly string[]): void {
+  replaceNote(sessionDir, ASKED, { userIds });
+  void flush(path.join(sessionDir, ASKED), sessionDir);
 }
 
 // The one check before Libby joins voice again for a session: what a note on
@@ -191,13 +223,13 @@ export function noteStopAsked(
   return noted.length > 0 && noted.every(Boolean);
 }
 
-// Someone asked to stop this session. Returns whether that is on the disk, so
-// that a restart knows of it too. Never throws.
+// Someone asked to stop this session. Returns whether the disk took that, so that
+// a restart knows of it too. Never throws.
 export function noteAsker(sessionDir: string, userId: string): boolean {
   try {
     const userIds = readStopAskers(sessionDir);
     if (!userIds.includes(userId)) {
-      writeNote(sessionDir, ASKED, { userIds: [...userIds, userId] });
+      writeAskers(sessionDir, [...userIds, userId]);
     }
     return true;
   } catch (error) {
@@ -211,18 +243,20 @@ export function readStopAskers(sessionDir: string): string[] {
   const text = readNote(sessionDir, ASKED);
   if (text === null) return [];
   try {
-    return (JSON.parse(text) as { userIds: string[] }).userIds;
-  } catch (error) {
-    console.error(`[session] the note of who asked for a stop in ${sessionDir} is damaged:`, error);
-    return [];
+    const { userIds } = JSON.parse(text) as { userIds?: unknown };
+    if (Array.isArray(userIds) && userIds.every((id) => typeof id === "string")) return userIds;
+  } catch {
+    // Below.
   }
+  console.error(`[session] the note of who asked for a stop in ${sessionDir} is damaged`);
+  return [];
 }
 
 // Forgets everyone else who asked, once they turned out not to be allowed to:
 // they must not end the session later because they were given a role since.
 export function keepStopAskers(sessionDir: string, userIds: readonly string[]): void {
   try {
-    if (userIds.length > 0) writeNote(sessionDir, ASKED, { userIds });
+    if (userIds.length > 0) writeAskers(sessionDir, userIds);
     else forgetStopAskers(sessionDir);
   } catch (error) {
     console.error(`[session] could not note who still asks for a stop in ${sessionDir}:`, error);

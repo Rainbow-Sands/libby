@@ -19,6 +19,38 @@ const SESSION = "session-1";
 const RUN = "run-1";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
+// While the disk is slow, a flush in the background doesn't end, and one that
+// everything else would have to wait for is counted.
+const disk = vi.hoisted(() => ({ slow: false, heldUp: 0, flushes: [] as (() => void)[] }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const waits = () => void (disk.slow && disk.heldUp++);
+  return {
+    ...actual,
+    fsyncSync: (...args: Parameters<typeof actual.fsyncSync>) => {
+      waits();
+      actual.fsyncSync(...args);
+    },
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+      const [, , options] = args;
+      if (options && typeof options === "object" && options.flush) waits();
+      actual.writeFileSync(...args);
+    },
+  };
+});
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const open = async (...args: Parameters<typeof actual.open>) => {
+    const handle = await actual.open(...args);
+    const sync = handle.sync.bind(handle);
+    handle.sync = () => {
+      if (!disk.slow) return sync();
+      return new Promise<void>((resolve) => disk.flushes.push(resolve));
+    };
+    return handle;
+  };
+  return { ...actual, open };
+});
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...fakeDb,
   canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
@@ -48,6 +80,7 @@ const { endRecovery } = await import("./pending-recovery.ts");
 const { loadRecordingControl } = await import("./commands/recording-control.ts");
 const { attachRecordingSession } = await import("./session.ts");
 const { busyClips } = await import("./clip-files.ts");
+const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { restartedMessage, STRANGERS_REASON, voiceLostNotice } =
@@ -406,6 +439,77 @@ describe("a /stop during a recording from someone Libby can't check", () => {
     expect(isRecording()).toBe(true);
     expect(await readdir(sessionDir)).not.toContain("stop-asked.json");
     expect(gateway.posts).toEqual([]);
+  });
+});
+
+describe("a /stop while the disk is slow", () => {
+  afterEach(() => {
+    disk.slow = false;
+    for (const end of disk.flushes) end();
+  });
+
+  it("doesn't wait for it, and neither does anybody else", async () => {
+    await say(ALICE);
+    await stored(1);
+    Object.assign(disk, { slow: true, heldUp: 0, flushes: [] });
+    for (let i = 0; i < 4; i++) await runStop(MALLORY);
+    expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
+    expect(readStopAskers(sessionDir)).toEqual([]);
+    await runStop(ALICE);
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(connection()).toBeUndefined();
+    expect(disk.flushes).not.toEqual([]);
+    expect(disk.heldUp).toBe(0);
+  });
+});
+
+describe("a /stop that is still being checked when the process ends", () => {
+  const isRecording = () => getActiveSession(GUILD)?.sessionId === SESSION;
+
+  // The database is silent, and less than 3 seconds pass.
+  async function askJustBefore(userId: string) {
+    await say(ALICE);
+    await stored(1);
+    database.slowMs = 60 * 60_000;
+    const received = new Promise<void>((resolve) => {
+      client.once("interactionCreate", (interaction) => {
+        if (interaction.isChatInputCommand()) void stop.handler(interaction).catch(() => {});
+        resolve();
+      });
+    });
+    gateway.command("stop", userId);
+    await received;
+  }
+
+  it("isn't forgotten by a deploy, nor by a crash", async () => {
+    database.members = [ALICE, CAROL];
+    await askJustBefore(CAROL);
+    // All that a crash now would leave.
+    expect(readStopAskers(sessionDir)).toEqual([CAROL]);
+    await finish(getActiveSession(GUILD)!.suspend());
+    expect(readStopAskers(sessionDir)).toEqual([CAROL]);
+    expect(readStopMark(sessionDir)).toBeNull();
+
+    restartProcess();
+    gateway.joins.length = 0;
+    database.slowMs = 0;
+    await finish((await finish(recoverSessions(client, { recordingsDir: root }))).retries);
+    expect(isRecording()).toBe(false);
+    expect(gateway.joins).not.toContain(VOICE);
+    expect(database.status).toBe("transcribing");
+  });
+
+  it("doesn't keep her out of voice when they may not stop it", async () => {
+    await askJustBefore(MALLORY);
+    expect(readStopAskers(sessionDir)).toEqual([MALLORY]);
+    await finish(getActiveSession(GUILD)!.suspend());
+    restartProcess();
+    gateway.joins.length = 0;
+    database.slowMs = 0;
+    await finish((await finish(recoverSessions(client, { recordingsDir: root }))).retries);
+    expect(isRecording()).toBe(true);
+    expect(gateway.joins).toContain(VOICE);
+    expect(readStopAskers(sessionDir)).toEqual([]);
   });
 });
 

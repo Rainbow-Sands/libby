@@ -304,6 +304,35 @@ describe("stopping while the database can't answer", () => {
     });
   });
 
+  describe("the note on disk of someone who is being checked", () => {
+    it("is there before anything is waited for, and stays while they may stop it", async () => {
+      const session = await recording();
+      const answer = checkStopControl(PLAYER, session);
+      expect(asked.note).toHaveBeenCalledExactlyOnceWith(PLAYER);
+      await expect(answer).resolves.toMatchObject({ allowed: true });
+      expect(asked.keep).not.toHaveBeenCalled();
+    });
+
+    it("is taken back when they may not", async () => {
+      const session = await recording();
+      await expect(checkStopControl(OUTSIDER, session)).resolves.toMatchObject({ allowed: false });
+      expect(asked.keep).toHaveBeenCalledExactlyOnceWith([]);
+    });
+
+    it("stays when somebody else is refused meanwhile", async () => {
+      const session = await recording();
+      const release = session.control.hold(PLAYER);
+      await checkStopControl(OUTSIDER, session);
+      expect(asked.keep).toHaveBeenCalledExactlyOnceWith([PLAYER]);
+      // Someone who waits longer is refused by a later read.
+      session.control.ask("another");
+      await vi.advanceTimersByTimeAsync(CONTROL_FIRST_READ_MS);
+      expect(asked.keep).toHaveBeenLastCalledWith([PLAYER]);
+      release();
+      expect(asked.keep).toHaveBeenLastCalledWith([]);
+    });
+  });
+
   // Right answers, but never within the time someone waits for one.
   describe.each([4_000, 6_000, 10_000])("when it takes %i ms to answer", (ms) => {
     const pause = () => new Promise<void>((resolve) => setTimeout(resolve, ms));

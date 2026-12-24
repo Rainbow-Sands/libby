@@ -78,6 +78,11 @@ hasn't answered within 3s. That only decides what the person is told: a slow
 answer still counts, for them and for the record, so never put a short limit on
 the read itself. `/start` and recovery (`checkRecordingControl`) wait for it. A
 recording has one read under way at a time, which everyone shares.
+Every request is noted in `stop-asked.json` before anything is waited for, Discord's
+answer included, and taken back when the person may not stop it (`hold`). So a deploy or a crash
+while it is checked doesn't forget it: recovery asks about them before it joins voice.
+The write doesn't wait for a flush, which follows in the background: a slow disk must not
+hold up the bot's only thread.
 Someone the record doesn't allow is remembered, in memory and in
 `stop-asked.json`, and checked as soon as the database answers (asked again 5s
 after each try): the recording stops then if they may stop it, and otherwise the
@@ -485,7 +490,7 @@ that.
 
 `/start`, `/stop` and the Stop button don't wait for the next try: they start it
 at once (`tryRecoveryNow`), wait up to 30 seconds for it, and answer by how it
-went. Such a try is an extra one and never brings giving up any nearer. After 3
+went. Of several `/stop`s that waited for the same recording, one tells everyone. Such a try is an extra one and never brings giving up any nearer. After 3
 seconds they say that Libby is checking (`sayWhileWaiting`), and the result
 replaces that. When recovery resumed the recording because the person may not
 stop it, the refusal first says that it is still open.

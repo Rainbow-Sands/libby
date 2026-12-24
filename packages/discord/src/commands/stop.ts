@@ -25,7 +25,7 @@ import { checkStopControl } from "./recording-control.ts";
 
 export const UNFINISHED_SHUTDOWN_REPLY =
   "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.";
-const STILL_SAVING_REPLY = "Recording has already stopped. Libby is still saving it.";
+export const STILL_SAVING_REPLY = "Recording has already stopped. Libby is still saving it.";
 
 // The public message once a second /stop has seen an earlier one through.
 async function closedMessage(outcome: StopOutcome, sessionId: string): Promise<string> {
@@ -43,14 +43,42 @@ async function tellRecovered(
   noted: boolean,
 ): Promise<void> {
   const [first, ...others] = tried?.closed ?? [];
-  if (tried && !tried.settled) await interaction.editReply(unknownRecordingReply(noted));
+  if (tried?.closing) await interaction.editReply(STILL_SAVING_REPLY);
+  // Once she has closed one, it is said even if something else is left to do.
+  else if (!first && tried && !tried.settled)
+    await interaction.editReply(unknownRecordingReply(noted));
   else if (!first) await interaction.editReply(NOTHING_RECORDING_REPLY);
   // Several at once: no one of them stands for the others.
   else
-    await announce(
+    await announceOnce(
+      first,
       interaction,
       await closedMessage(others.length ? "unknown" : first.outcome, first.sessionId),
     );
+}
+
+// What everyone has been told. Several /stop commands may wait for the same.
+const announced = new WeakSet<object>();
+
+// Tells everyone what became of a recording. Whoever else asked meanwhile is
+// told privately.
+async function announceOnce(
+  result: object,
+  interaction: CommandInteraction,
+  message: string,
+): Promise<void> {
+  if (announced.has(result)) {
+    await interaction.editReply(message);
+    return;
+  }
+  announced.add(result);
+  let posted: string | null = null;
+  try {
+    posted = await announce(interaction, message);
+  } finally {
+    // The next may still get through.
+    if (posted === null) announced.delete(result);
+  }
 }
 
 // A reply that can't be sent or edited (Discord is down, or the interaction's
@@ -112,6 +140,7 @@ export const stop = {
     // private; what happened to the recording is told publicly. A /stop that
     // can't be answered any more still stops: the notice then says that the
     // recording ended.
+    const checking = session && checkStopControl(interaction.user.id, session);
     const answerable = await deferPrivately(interaction);
     const sayChecking = () =>
       answerIfPossible(answerable, () => interaction.editReply(CHECKING_REPLY));
@@ -157,7 +186,8 @@ export const stop = {
       }
       await tryReply("say how it went", async () => {
         if ("sessionId" in result) {
-          await announce(interaction, await closedMessage(result.outcome, result.sessionId));
+          const message = await closedMessage(result.outcome, result.sessionId);
+          await announceOnce(result, interaction, message);
         } else {
           await interaction.editReply(
             recovering || result.outcome === "unlisted"
@@ -169,7 +199,7 @@ export const stop = {
       return;
     }
 
-    const control = await checkStopControl(interaction.user.id, session);
+    const control = await (checking ?? checkStopControl(interaction.user.id, session));
     if (!control.allowed) {
       const reply = recovering ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
       await answerIfPossible(answerable, () => interaction.editReply(reply));
