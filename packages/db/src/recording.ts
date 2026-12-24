@@ -838,9 +838,11 @@ export interface SessionPeople {
 // everyone it heard, and the campaign's DM and players, who may have been there
 // without a word. The bot's own clips since then (`own`) don't count, nor do those
 // it begins while this waits for the database: `own` is read once it has answered.
+// Whoever has only clips in `strangers` isn't one of them either, but was heard.
 export async function getSessionPeople(
   sessionId: string,
   own: ReadonlySet<string> = new Set(),
+  strangers: { has: (segmentId: string) => boolean } = new Set(),
 ): Promise<SessionPeople> {
   const [clips, members, [session]] = await Promise.all([
     db
@@ -864,8 +866,9 @@ export async function getSessionPeople(
   ]);
   const earlier = clips.filter(({ segmentId }) => !own.has(segmentId));
   const lastClipAt = earlier.reduce((last, clip) => Math.max(last, Date.parse(clip.lastAt)), 0);
+  const known = earlier.filter(({ segmentId }) => !strangers.has(segmentId));
   return {
-    userIds: [...new Set([...earlier, ...members].map(({ userId }) => userId))],
+    userIds: [...new Set([...known, ...members].map(({ userId }) => userId))],
     lastClipAt: lastClipAt ? new Date(lastClipAt) : null,
     recordingsDisk: session?.recordingsDisk ?? null,
   };

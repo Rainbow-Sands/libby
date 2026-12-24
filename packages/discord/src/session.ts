@@ -74,6 +74,7 @@ import {
   LOOKS_BEFORE_TELLING,
   MAX_ASKS,
 } from "./session-people.ts";
+import { trackStrangerClips } from "./stranger-clips.ts";
 import { forgetWaiting, noteWaiting, type Waiting } from "./waiting-note.ts";
 import { within } from "./within.ts";
 import { trackUnseenClips } from "./unseen-clips.ts";
@@ -1227,6 +1228,7 @@ export function attachRecordingSession(
     lastClipAt = Math.max(lastClipAt, startsAt.getTime());
     startedHere.add(segmentId);
     company.recorded(userId);
+    strangerClips.add(segmentId, userId);
     segmentCounter++;
     // Resolve a readable label for the transcript. Use the account username so it
     // matches the username stored for campaign members; fall back to the id.
@@ -1397,6 +1399,7 @@ export function attachRecordingSession(
     recording: () => connection.state.status === VoiceConnectionStatus.Ready && voice.mayRecord(),
     // Whoever arrives first after a long outage decides whether it goes on.
     onChange: () => {
+      strangerClips.update();
       // They may have been heard before Discord said that they came.
       if (voice.mayRecord()) resumeSpeakers();
     },
@@ -1421,6 +1424,7 @@ export function attachRecordingSession(
   };
 
   const unseen = trackUnseenClips(company.knows);
+  const strangerClips = trackStrangerClips(sessionDir, company.knows);
 
   // A clip the last process left may not say yet whose it is. That is asked
   // again, also while recording: later it decides about people whom nobody saw
@@ -1537,6 +1541,7 @@ export function attachRecordingSession(
       company.admit();
       endWait();
       unseen.confirmed();
+      strangerClips.update();
       heartbeat.beatNow();
       showWhetherRecording(true);
       // The receiver doesn't announce anyone again who was already talking.

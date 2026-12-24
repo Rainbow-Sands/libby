@@ -1,6 +1,7 @@
 import { getSessionPeople } from "@rainbot/db";
 import { listSidecarSpeakers } from "./clip-files.ts";
 import { isRecordingsDiskMissing } from "./clip-folder.ts";
+import { readStrangerClips } from "./stranger-clips.ts";
 
 // How often, and how many times, it is tried again to find out who was in a
 // session before a restart, while someone waits whom nobody knows: about 13
@@ -25,15 +26,18 @@ export interface EarlierPeople {
 // The people of a session from before this process: everyone who has a clip,
 // in Postgres or only on disk so far, and the campaign's members. `own` are the
 // clips this process began, which may be a stranger's. Their times can't tell, as
-// the clock may have been set since.
+// the clock may have been set since. Nor does someone count whose clips the last
+// process began without knowing who they were (`strangers`). Throws when the disk
+// fails to say which those are.
 export async function listEarlierPeople(
   sessionId: string,
   sessionDir: string,
   own: ReadonlySet<string> = new Set(),
+  strangers: ReadonlyMap<string, string> = readStrangerClips(sessionDir),
 ): Promise<EarlierPeople> {
   // The files first: a clip registered meanwhile is then in the database.
-  const unregistered = await listSidecarSpeakers(sessionDir, own);
-  const { userIds, lastClipAt, recordingsDisk } = await getSessionPeople(sessionId, own);
+  const unregistered = await listSidecarSpeakers(sessionDir, own, strangers);
+  const { userIds, lastClipAt, recordingsDisk } = await getSessionPeople(sessionId, own, strangers);
   return {
     people: new Set([...userIds, ...unregistered.userIds]),
     complete: unregistered.complete && !lacksDisk(sessionDir, recordingsDisk),

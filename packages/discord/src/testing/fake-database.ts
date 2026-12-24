@@ -194,9 +194,15 @@ export const fakeDb = {
   settleFailureNotice: () => answer(undefined),
   settleNoSpeechNotice: () => answer(undefined),
   // Whoever has a clip, and no campaign members.
-  getSessionPeople: () =>
+  getSessionPeople: (_id: string, own = new Set<string>(), strangers = new Map()) =>
     answer({
-      userIds: [...new Set([...database.rows.values()].map((row) => row.userId))],
+      userIds: [
+        ...new Set(
+          [...database.rows.values()]
+            .filter((row) => !own.has(row.segmentId) && !strangers.has(row.segmentId))
+            .map((row) => row.userId),
+        ),
+      ],
       lastClipAt: null,
       recordingsDisk: database.recordingsDisk,
     }),

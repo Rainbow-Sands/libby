@@ -894,6 +894,15 @@ describe("recovery after a crash", () => {
     own.add("late");
     const earlier = await asked;
     expect(earlier.userIds.toSorted()).toEqual(["quiet-player", "user-1"]);
+
+    // Nor is a stranger, though the recording went on until then.
+    const strangers = new Map([
+      ["late", "guest"],
+      ["again", "user-1"],
+    ]);
+    const heard = await getSessionPeople(sessionId, new Set(), strangers);
+    expect(heard.userIds.toSorted()).toEqual(["quiet-player", "user-1"]);
+    expect(heard.lastClipAt).toEqual(people.lastClipAt);
   });
 
   it("finds the guild's recording and closing sessions with their clips", async () => {

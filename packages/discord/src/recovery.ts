@@ -60,6 +60,7 @@ import { warnAboutMissingFolders } from "./clip-folder.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
+import { readStrangerClips } from "./stranger-clips.ts";
 import { readWaiting } from "./waiting-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
@@ -192,7 +193,8 @@ function markEnded(session: RecoverableSession, state: RecoveryState): void {
   markStopped(session.sessionDir, null, { unexplained });
 }
 
-// A note on disk that says whether the recording had ended can't be read now.
+// A note on disk that says whether the recording had ended, or whom she doesn't
+// know, can't be read now.
 class UnreadableNoteError extends Error {}
 
 // Reads a note of a stop. Throws when the disk fails to say, which may pass:
@@ -472,8 +474,16 @@ async function recoverSession(
     return;
   }
 
+  let strangers: ReadonlyMap<string, string> = new Map();
+  try {
+    strangers = readStrangerClips(session.sessionDir);
+  } catch (error) {
+    unreadable ??= new UnreadableNoteError("can't read whose clips are a stranger's", {
+      cause: error,
+    });
+  }
   const [{ people, complete, lastClipAt }, control] = await Promise.all([
-    listEarlierPeople(session.id, session.sessionDir),
+    listEarlierPeople(session.id, session.sessionDir, undefined, strangers),
     loadRecordingControl(session.campaignId).catch((error: unknown) => {
       console.error(`[recovery] could not read who may stop session ${session.id}:`, error);
       return null;

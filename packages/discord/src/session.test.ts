@@ -2252,8 +2252,16 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       // Asked again while she records, but not about her own clips.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(clipFiles.listSidecarSpeakers).toHaveBeenCalledTimes(2);
-      expect(clipFiles.listSidecarSpeakers).toHaveBeenLastCalledWith(sessionDir, new Set([own]));
-      expect(db.getSessionPeople).toHaveBeenLastCalledWith(SESSION, new Set([own]));
+      expect(clipFiles.listSidecarSpeakers).toHaveBeenLastCalledWith(
+        sessionDir,
+        new Set([own]),
+        new Map([[own, "mallory"]]),
+      );
+      expect(db.getSessionPeople).toHaveBeenLastCalledWith(
+        SESSION,
+        new Set([own]),
+        new Map([[own, "mallory"]]),
+      );
       supervisor.mayRecord.mockReturnValue(false);
       watch.options.onEmpty();
       await settle();

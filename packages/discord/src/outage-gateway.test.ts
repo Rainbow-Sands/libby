@@ -3,8 +3,8 @@
 // of unsaved-clips.ts, around a local gateway and a small database. The voice
 // server is not real: a test says when the voice connection is up.
 import { EventEmitter } from "node:events";
-import { writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -794,6 +794,117 @@ describe("the gateway and the database gone together, voice back first", () => {
     expect(database.status).toBe("transcribing");
     expect(getActiveSession(GUILD)).toBeNull();
     expect(await clearedAway()).toBe(true);
+  });
+
+  describe("a process that ended before it could check who was heard", () => {
+    const NOTE = "stranger-clips.json";
+
+    // Voice is back before the gateway, and the process dies before that is.
+    async function hearMallory(databaseDown = false) {
+      await say(ALICE);
+      await stored(1);
+      database.down = databaseDown;
+      gateway.down = true;
+      gateway.drop(false);
+      await until(() => !isGatewayUp(client.guilds.cache.get(GUILD)));
+      setVoice(VoiceConnectionStatus.Signalling);
+      setVoice(VoiceConnectionStatus.Ready);
+      await say(MALLORY);
+    }
+    async function restartWith(...there: string[]) {
+      await finish(getActiveSession(GUILD)!.suspend(), 1_000);
+      restartProcess();
+      client.removeAllListeners();
+      await client.destroy();
+      gateway.voice.clear();
+      for (const id of there) gateway.voice.set(id, { channelId: VOICE, sessionId: id });
+      gateway.down = false;
+      database.down = false;
+      client = await gateway.connect();
+      gateway.joins.length = 0;
+      await until(() => there.every(isInVoice));
+      return finish(
+        recoverSessions(client, { recordingsDir: root, retryDelaysMs: [1_000, 1_000, 1_000] }),
+      );
+    }
+
+    it.each([
+      ["in the database", false],
+      ["only on disk", true],
+    ])("doesn't go back to a stranger whose clip is %s", async (_where, databaseDown) => {
+      await hearMallory(databaseDown);
+      if (!databaseDown) await stored(2);
+      expect(database.rows.size).toBe(databaseDown ? 1 : 2);
+      const { retries } = await restartWith(MALLORY);
+      await finish(retries);
+      expect(gateway.joins).not.toContain(VOICE);
+      expect(getActiveSession(GUILD)).toBeNull();
+      expect(database.status).toBe("transcribing");
+      expect(await clearedAway()).toBe(true);
+    });
+
+    it("goes back to the session's people, and then everyone there is one of them", async () => {
+      await hearMallory();
+      await stored(2);
+      expect(await readdir(sessionDir)).toContain(NOTE);
+      await restartWith(ALICE, MALLORY);
+      expect(gateway.joins).toContain(VOICE);
+      setVoice(VoiceConnectionStatus.Ready);
+      await until(() => !existsSync(path.join(sessionDir, NOTE)));
+      expect(database.status).toBe("recording");
+    });
+
+    // Her voice connection stays up, so nobody is checked.
+    it.each([
+      ["Discord says that they came", true],
+      ["a while after a new gateway session", false],
+    ])("counts someone heard meanwhile once %s", async (_when, resumable) => {
+      gateway.resumable = resumable;
+      gateway.down = true;
+      gateway.drop();
+      await until(() => !isGatewayUp(client.guilds.cache.get(GUILD)));
+      gateway.move(MALLORY, VOICE);
+      if (!resumable) gateway.move(ALICE, null);
+      await say(MALLORY);
+      expect(await readdir(sessionDir)).toContain(NOTE);
+      gateway.down = false;
+      await until(() => isInVoice(MALLORY) && isGatewayUp(client.guilds.cache.get(GUILD)));
+      if (!resumable) await vi.advanceTimersByTimeAsync(125_000);
+      await until(() => !existsSync(path.join(sessionDir, NOTE)));
+      expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
+    });
+
+    it("waits while the disk can't say whose clips they are", async () => {
+      await hearMallory();
+      await stored(2);
+      const file = path.join(sessionDir, NOTE);
+      const note = await readFile(file);
+      await rm(file);
+      await mkdir(file);
+      const { retries } = await restartWith(MALLORY);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(gateway.joins).not.toContain(VOICE);
+      expect(database.status).toBe("recording");
+      await rm(file, { recursive: true });
+      await writeFile(file, note);
+      await finish(retries);
+      expect(gateway.joins).not.toContain(VOICE);
+      expect(database.status).toBe("transcribing");
+    });
+
+    it("ends the session after six hours of that", async () => {
+      await hearMallory();
+      await stored(2);
+      const file = path.join(sessionDir, NOTE);
+      await rm(file);
+      await mkdir(file);
+      const { retries } = await restartWith(MALLORY);
+      vi.setSystemTime(Date.now() + 6 * 60 * 60_000);
+      await finish(retries);
+      expect(gateway.joins).not.toContain(VOICE);
+      expect(database.status).toBe("transcribing");
+      await rm(file, { recursive: true });
+    });
   });
 
   describe("a restart while nobody is in the channel", () => {
