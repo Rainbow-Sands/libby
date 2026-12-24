@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   getAudioSegmentsForRecovery,
   getSegmentAudioStatuses,
+  type ClipStart,
   isDataError,
   EMPTY_CLIP_MESSAGE,
   LOST_CLIP_MESSAGE,
@@ -300,6 +301,20 @@ export async function listSidecarSpeakers(
     } else if (sidecar !== "missing") complete = false;
   }
   return { userIds, lastClipAt: last ? new Date(last) : null, complete };
+}
+
+// When every clip that isn't in Postgres yet began. Null when one doesn't say.
+export async function listSidecarStarts(sessionDir: string): Promise<ClipStart[] | null> {
+  const starts: ClipStart[] = [];
+  for (const file of await listClips(sessionDir)) {
+    const { name: segmentId, ext } = path.parse(file);
+    if (ext !== SIDECAR_EXTENSION) continue;
+    const sidecar = await readSidecar(sessionDir, segmentId);
+    if (sidecar === "missing") continue;
+    if (typeof sidecar === "string") return null;
+    starts.push({ segmentId, userId: sidecar.userId, recordedAt: sidecar.timestamp });
+  }
+  return starts;
 }
 
 function lacksEarlierClips(sessionDir: string): boolean {

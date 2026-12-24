@@ -14,6 +14,7 @@ import {
   createRecordingSession,
   getClosedSessionDirs,
   getSessionPeople,
+  getClipStarts,
   isRecordingOpen,
   isRecordedElsewhere,
   RecordingAlreadyOpenError,
@@ -914,6 +915,19 @@ describe("recovery after a crash", () => {
     const heard = await getSessionPeople(sessionId, new Set(), strangers);
     expect(heard.userIds.toSorted()).toEqual(["quiet-player", "user-1"]);
     expect(heard.lastClipAt).toEqual(people.lastClipAt);
+  });
+
+  it("says who began each clip of a session, and when, whatever became of it", async () => {
+    const { sessionId, runId } = await startRecording();
+    await recordClip(await startRecording({ guildId: "guild-2" }), "elsewhere", 1);
+    await registerRecordingSegment(sessionId, runId, { ...clipRef("open", 7), userId: "guest" });
+    await registerRecordingSegment(sessionId, runId, clipRef("noise", 2));
+    await markSegmentDiscarded(sessionId, runId, "noise");
+    const starts = await getClipStarts(sessionId);
+    expect(starts.toSorted((a, b) => a.segmentId.localeCompare(b.segmentId))).toEqual([
+      { segmentId: "noise", userId: "user-1", recordedAt: clipRef("noise", 2).timestamp },
+      { segmentId: "open", userId: "guest", recordedAt: clipRef("open", 7).timestamp },
+    ]);
   });
 
   it("finds the guild's recording and closing sessions with their clips", async () => {

@@ -109,7 +109,7 @@ const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { readStrangerNote } = await import("./stranger-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
-const { listEarlierPeople } = await import("./session-people.ts");
+const { listEarlierPeople, listStrangersClips } = await import("./session-people.ts");
 const { unsureMessage } = await import("./recovery-notice.ts");
 const { forgetOwnLeaves, restartedMessage } = await import("./voice-connection.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
@@ -979,6 +979,47 @@ describe("the gateway and the database gone together, voice back first", () => {
       expect(await readdir(sessionDir)).not.toContain(NOTE);
       await restartWith(MALLORY);
       expect(spoken("ready")).toEqual([ALICE, MALLORY, ALICE]);
+    });
+
+    // Bot dead before the next try, or a folder that was away and came back.
+    it.each([
+      ["in the database", false],
+      ["only on disk", true],
+    ])("keeps the clips when an old note names one, and the later clip is %s", async (_w, away) => {
+      await hearMallory();
+      await stored(2);
+      const file = path.join(sessionDir, NOTE);
+      const old = await readFile(file, "utf8");
+      expect(readStrangerNote(sessionDir).removable).toHaveLength(1);
+      database.down = away;
+      await say(ALICE);
+      if (!away) await stored(3);
+      expect(readStrangerNote(sessionDir).removable).toEqual([]);
+      expect(database.rows.size).toBe(away ? 2 : 3);
+      const suspend = getActiveSession(GUILD)!.suspend;
+      getActiveSession(GUILD)!.suspend = async () => {
+        await suspend();
+        await writeFile(file, old);
+        expect(readStrangerNote(sessionDir).removable).toHaveLength(1);
+      };
+      await endsWithout(MALLORY);
+      expect(spoken("ready")).toEqual([ALICE, MALLORY, ALICE]);
+    });
+
+    it("keeps them too when a clip on disk doesn't say when it began", async () => {
+      await hearMallory();
+      await stored(2);
+      const note = readStrangerNote(sessionDir);
+      const people = new Set([ALICE]);
+      const list = () => listStrangersClips(SESSION, sessionDir, note, people);
+      expect(await list()).toEqual(note.removable);
+      const damaged = path.join(sessionDir, "clips", "damaged.json");
+      await writeFile(damaged, "{");
+      expect(await list()).toEqual([]);
+      await rm(damaged);
+      // Nor does a clip go that nothing is known about.
+      database.rows.delete(note.removable[0]!);
+      expect(await list()).toEqual([]);
     });
 
     it("doesn't go back to someone who was taken out of the campaign", async () => {
