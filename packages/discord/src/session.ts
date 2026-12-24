@@ -1182,7 +1182,8 @@ export function attachRecordingSession(
     onReplayed: unseen.gatewayBack,
     onGuildGone: voice.guildGone,
     onVoiceReplaced: (inChannel, lostAt) => {
-      unseen.gatewayLost(lostAt ?? undefined);
+      // Known already, unless Discord alone had an outage.
+      unseen.gatewayLost();
       unseen.gatewayBack();
       // A voice drop noticed this late still starts a check.
       company.doubt(NEW_GATEWAY_SESSION_LEAD_MS);
