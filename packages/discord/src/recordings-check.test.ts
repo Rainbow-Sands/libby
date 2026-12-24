@@ -1,6 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import * as fs from "node:fs/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -19,7 +20,7 @@ vi.mock("./recording.ts", () => ({ getActiveSessions: () => live.sessions }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, statfs: vi.fn(actual.statfs) };
+  return { ...actual, open: vi.fn(actual.open), statfs: vi.fn(actual.statfs) };
 });
 
 const { checkRecordingsFolder } = await import("./recordings-check.ts");
@@ -71,6 +72,19 @@ it("has nothing to say while RECORDINGS_DIR works, and says when it doesn't", as
   await chmod(usual, 0o700);
   expect(await state()).toBeNull();
 });
+
+it("has nothing to say when both folders are only slow, as she records in RECORDINGS_DIR", async () => {
+  const over = new AbortController();
+  const { open } = await vi.importActual<typeof fs>("node:fs/promises");
+  vi.mocked(fs.open).mockImplementation(async (...args) => {
+    const file = await open(...args);
+    file.sync = () => sleep(60_000, undefined, { signal: over.signal }).catch(() => undefined);
+    return file;
+  });
+  expect(await state()).toBeNull();
+  over.abort();
+  vi.mocked(fs.open).mockImplementation(open);
+}, 30_000);
 
 it("waits for the audio in the fallback folder, also of a recording that goes on there", async () => {
   await mkdir(path.join(session, "clips"), { recursive: true });

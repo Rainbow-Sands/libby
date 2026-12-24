@@ -2185,6 +2185,28 @@ describe("a clip that the disk couldn't give when it ended", () => {
     expect(savedLater()).toEqual([[ids()[0]]]);
   });
 
+  it("is waited for when the session ends while it is being saved", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("hello"));
+    await settle();
+    await hang();
+    clipFiles.checkClipAudio.mockReturnValue("unreadable");
+    receiver.fallSilent("alice");
+    await settle();
+    const saving = deferred();
+    clipFiles.checkClipAudio.mockReturnValue("usable");
+    clipFiles.saveUnsavedClips.mockImplementationOnce(() => saving.promise);
+    answer();
+    await settle();
+    expect(savedLater()).toHaveLength(1);
+    const ending = session.end();
+    await settle();
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    saving.resolve();
+    await ending;
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+
   it("isn't saved when it was a stranger's", async () => {
     const { client, receiver, supervisor, session } = attach();
     client.emit(Events.ShardReconnecting, 0);

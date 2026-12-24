@@ -164,7 +164,8 @@ Before every recording Libby writes a file to `RECORDINGS_DIR`. When that fails
 several times, takes more than 5 seconds, or leaves less than 100 MB free, she records in her fallback folder
 instead (`RECORDINGS_FALLBACK_DIR`, by default `rainbot-fallback` in the temporary
 directory), if at least 100 MB are free there. If they aren't, she goes on in `RECORDINGS_DIR` for as long as
-it takes anything, and waits up to 45 seconds for a folder that hasn't answered yet. When neither works, `/start` says that she can't
+it takes anything. When both are only slow to write a file out, she records in `RECORDINGS_DIR`. She waits up to
+45 seconds for a folder that hasn't taken the file at all yet. When neither works, `/start` says that she can't
 save audio. The failures page shows both under **Recordings folder**. She goes
 back to `RECORDINGS_DIR` with the first recording after it works again. Once it had less than
 100 MB free, it needs at least 200 MB for that, so that she doesn't go back and forth. A

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fsp from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ask, isSilent, makeFolder, readFile, SilentDiskError, statfs } from "./disk.ts";
+import { ask, isSilent, lookAtDisks, makeFolder, readFile, SilentDiskError } from "./disk.ts";
 import { configuredDirs, recordingsDirs, refuseFallback } from "./recordings-dir.ts";
 import { replaceNote } from "./removed-clips.ts";
 
@@ -24,14 +24,20 @@ export const WRITE_LIMIT_MS = 5_000;
 const PATIENCE_MS = 45_000;
 
 // Permissions, a read-only disk, a quota and a full disk show only when a file is
-// really written. Runs as one call to the disk.
-async function write(dir: string): Promise<void> {
-  await makeFolder(dir);
+// really written. `wrote` hears how much is free then, before the flush, which may take a
+// minute on a slow disk. Runs as one call to the disk.
+async function write(dir: string, wrote: (free: number | null) => void): Promise<void> {
   const probe = path.join(dir, `.write-test-${randomUUID()}`);
   try {
     const file = await fsp.open(probe, "wx");
     try {
       await file.writeFile(Buffer.alloc(PROBE_BYTES));
+      wrote(
+        await fsp.statfs(dir).then(
+          ({ bavail, bsize }) => bavail * bsize,
+          () => null,
+        ),
+      );
       await file.sync();
     } finally {
       await file.close();
@@ -44,99 +50,151 @@ async function write(dir: string): Promise<void> {
 interface Test {
   // Why the folder can't take a file, null when it can.
   why: unknown;
-  // Null when the disk doesn't say.
+  // Null when the disk doesn't say, or not yet.
   free: number | null;
+  // It took the file, though it may not have flushed it yet.
+  written: boolean;
 }
 
 class SlowFolderError extends Error {}
 
+// Null until the file is written.
+type Written = Promise<number | null>;
+
+// The one write under way in each recordings folder. Whoever needs one meanwhile shares it: it
+// says how the disk does, whichever server's folder it is in.
+const writes = new Map<string, { written: Written; done: Promise<void> }>();
+
+function writeIn(root: string, dir: string): { written: Written; done: Promise<void> } {
+  const earlier = writes.get(root);
+  if (earlier) return earlier;
+  const {
+    promise: written,
+    resolve: wrote,
+    reject: failed,
+  } = Promise.withResolvers<number | null>();
+  const done = ask(dir, () => write(dir, wrote), "test").finally(() => writes.delete(root));
+  // Also when it is given up on before it wrote anything.
+  done.catch(failed);
+  written.catch(() => undefined);
+  const writing = { written, done };
+  writes.set(root, writing);
+  return writing;
+}
+
+interface Testing {
+  since: number;
+  answer: Promise<Test>;
+  // While its write isn't flushed yet.
+  written: Test | null;
+}
+
 // Whoever asks while a folder is being tested gets the same answer, in the order they
 // asked: a second test would tell nothing new, and one on a slow disk may be nearly done.
-const underWay = new Map<string, { since: number; answer: Promise<Test> }>();
+const underWay = new Map<string, Testing>();
 
 // Waits until the test has gone on for so long, or for `patienceMs` more. Never rejects.
-async function test(dir: string, patienceMs?: number): Promise<Test> {
+async function test(root: string, within: string, patienceMs?: number): Promise<Test> {
+  const dir = path.join(root, within);
   let testing = underWay.get(dir);
   if (!testing) {
-    const answer = tryWriting(dir).finally(() => underWay.delete(dir));
-    testing = { since: performance.now(), answer };
+    testing = { since: performance.now(), written: null } as Testing;
+    testing.answer = tryWriting(root, dir, testing).finally(() => underWay.delete(dir));
     underWay.set(dir, testing);
   }
+  const { answer } = testing;
   const waitMs = patienceMs ?? testing.since + WRITE_LIMIT_MS - performance.now();
   const answered = new AbortController();
   const tooSlow = sleep(Math.max(0, waitMs), undefined, { signal: answered.signal }).then(
-    () => ({ why: new SlowFolderError(`${dir} takes too long to write a file`), free: null }),
+    (): Test =>
+      testing.written ?? {
+        why: new SlowFolderError(`${dir} takes too long to write a file`),
+        free: null,
+        written: false,
+      },
     // Answered.
-    () => testing.answer,
+    () => answer,
   );
-  return Promise.race([testing.answer, tooSlow]).finally(() => answered.abort());
+  return Promise.race([answer, tooSlow]).finally(() => answered.abort());
 }
 
 // Not after one failed write, which may have been a moment's trouble.
-async function tryWriting(dir: string): Promise<Test> {
+async function tryWriting(root: string, dir: string, testing: Testing): Promise<Test> {
   let why: unknown;
   for (let tries = 0; tries < TRIES; tries++) {
     if (tries) await sleep(PAUSE_MS);
     try {
-      await ask(dir, () => write(dir), "test");
-      return { why: null, free: await freeBytes(dir) };
+      // Its own rights, as the write may be in another server's folder.
+      await ask(dir, () => makeFolder(dir).then(() => makeFile(dir)), "test");
+      const { written, done } = writeIn(root, dir);
+      const free = await written;
+      const slow = new SlowFolderError(`${dir} takes too long to flush a file`);
+      testing.written = { why: slow, free, written: true };
+      await done;
+      return { why: null, free, written: true };
     } catch (error) {
+      testing.written = null;
       why = error;
       if (error instanceof SilentDiskError) break;
     }
   }
-  return { why, free: null };
+  return { why, free: null, written: false };
+}
+
+function makeFile(dir: string): Promise<void> {
+  const file = path.join(dir, `.write-test-${randomUUID()}`);
+  return fsp.writeFile(file, "").finally(() => fsp.rm(file, { force: true }));
 }
 
 // Whether a small file can be made in a folder on a disk that works.
 export async function takesFiles(dir: string): Promise<boolean> {
-  const file = path.join(dir, `.write-test-${randomUUID()}`);
-  return ask(dir, () => fsp.writeFile(file, "").finally(() => fsp.rm(file, { force: true }))).then(
+  return ask(dir, () => makeFile(dir)).then(
     () => true,
     () => false,
   );
 }
 
-async function freeBytes(dir: string): Promise<number | null> {
-  return statfs(dir).then(
-    ({ bavail, bsize }) => bavail * bsize,
-    () => null,
-  );
-}
-
-const hasRoom = ({ why, free }: Test, enough = MIN_FREE_BYTES) =>
-  why === null && (free === null || free >= enough);
+const hasRoom = ({ written, free }: Test, enough = MIN_FREE_BYTES) =>
+  written && (free === null || free >= enough);
 const problem = ({ why, free }: Test) => why ?? `only ${Math.floor(free! / 2 ** 20)} MB left`;
+// A disk that took the file and is only slow to flush it does for a recording, which
+// waits for no flush.
+async function takesIt({ why, written }: Test, root: string): Promise<boolean> {
+  if (why === null || !written) return written;
+  await lookAtDisks();
+  return !isSilent(root);
+}
 // It may still take one.
 const isLate = ({ why }: Test) => why instanceof SilentDiskError || why instanceof SlowFolderError;
 
 // The RECORDINGS_DIR that was nearly full, until it has room again.
 let nearlyFull: string | null = null;
 
-// The place for a new recording: RECORDINGS_DIR while it can take files and isn't nearly
-// full, else the fallback if that has room, else RECORDINGS_DIR as long as it takes
-// anything, else null. `within` is the folder there that has to be writable. Never rejects.
+// The place for a new recording: the first that takes a file in good time and isn't nearly full,
+// RECORDINGS_DIR before the fallback. Else the first that has room and is only slow to flush. Else
+// RECORDINGS_DIR as long as it takes anything, else null. `within` is the folder there that has
+// to be writable. Never rejects.
 export async function findRecordingsDir(within = ""): Promise<string | null> {
   await checkFallback();
   const [usual, fallback] = recordingsDirs();
-  const dir = path.join(usual!, within);
-  const first = await test(dir);
-  if (hasRoom(first, nearlyFull === usual ? FREE_AGAIN_BYTES : MIN_FREE_BYTES)) {
-    nearlyFull = null;
-    return usual!;
-  }
-  if (first.why === null) nearlyFull = usual!;
-  console.error(`[recordings] can't use ${dir}:`, problem(first));
+  const first = await test(usual!, within);
+  const enough = nearlyFull === usual ? FREE_AGAIN_BYTES : MIN_FREE_BYTES;
+  const roomy = hasRoom(first, enough);
+  if (first.written) nearlyFull = roomy ? null : usual!;
+  if (roomy && first.why === null) return usual!;
+  console.error(`[recordings] can't use ${path.join(usual!, within)} at once:`, problem(first));
   let second: Test | null = null;
   if (fallback) {
-    second = await test(path.join(fallback, within));
-    if (hasRoom(second)) return fallback;
+    second = await test(fallback, within);
+    if (second.why === null && hasRoom(second)) return fallback;
     console.error(
       `[recordings] nor the fallback folder ${path.join(fallback, within)}:`,
       problem(second),
     );
   }
-  if (first.why === null) return usual!;
+  if (roomy && (await takesIt(first, usual!))) return usual!;
+  if (second && hasRoom(second) && (await takesIt(second, fallback!))) return fallback!;
+  if (await takesIt(first, usual!)) return usual!;
   const late = [isLate(first) && usual!, second && isLate(second) && fallback!];
   return waitForOne(
     late.filter((root) => typeof root === "string"),
@@ -151,15 +209,14 @@ const LOOK_AGAIN_MS = 500;
 async function waitForOne(roots: string[], within: string): Promise<string | null> {
   const until = performance.now() + PATIENCE_MS;
   const tries = roots.map(async (root) => {
-    const dir = path.join(root, within);
-    for (let left = PATIENCE_MS; left > 0; left = until - performance.now()) {
-      const answer = await test(dir, left);
-      if (answer.why === null) {
+    while (performance.now() < until) {
+      const answer = await test(root, within, LOOK_AGAIN_MS);
+      if (await takesIt(answer, root)) {
         if (root === recordingsDirs()[0] || hasRoom(answer)) return root;
         throw new Error("no room");
       }
       if (!isLate(answer)) throw answer.why;
-      if (isSilent(dir)) await sleep(LOOK_AGAIN_MS);
+      if (isSilent(root)) await sleep(LOOK_AGAIN_MS);
     }
     throw new SlowFolderError();
   });

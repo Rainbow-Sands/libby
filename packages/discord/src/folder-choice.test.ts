@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { lookAtDisks } from "./disk.ts";
+import { ask as askDisk, lookAtDisks } from "./disk.ts";
 import {
   findRecordingsDir,
   FREE_AGAIN_BYTES,
@@ -163,7 +163,7 @@ describe("the place for a new recording", () => {
     await vi.waitFor(async () => expect(await pickRecordingsDir("guild-1")).toBe(usual));
   }, 15_000);
 
-  it("is tested by two calls at most in one folder, however many servers ask", async () => {
+  it("is tested by one write in each folder, however many servers ask", async () => {
     const disk = Promise.withResolvers<never>();
     const inUsual = () =>
       vi.mocked(fs.open).mock.calls.filter(([file]) => String(file).startsWith(usual));
@@ -172,9 +172,22 @@ describe("the place for a new recording", () => {
     );
     const asked = Array.from({ length: 6 }, (_, i) => pickRecordingsDir(`guild-${i}`));
     expect(new Set(await Promise.all(asked))).toEqual(new Set([fallback]));
-    expect(inUsual()).toHaveLength(2);
+    expect(inUsual()).toHaveLength(1);
     disk.reject(new Error("EIO"));
   }, 15_000);
+
+  it("is found while every other place for a call is taken, with how much room is left", async () => {
+    const reading = Promise.withResolvers<void>();
+    // As by clips that are read for uploads.
+    const reads = Array.from({ length: 8 }, () => askDisk(usual, () => reading.promise));
+    const began = performance.now();
+    expect(await pickRecordingsDir("guild-1")).toBe(usual);
+    left(1, 0);
+    expect(await pickRecordingsDir("guild-1")).toBe(fallback);
+    expect(performance.now() - began).toBeLessThan(WRITE_LIMIT_MS);
+    reading.resolve();
+    await Promise.all(reads);
+  });
 
   it("is one whose disk didn't answer, once it does", async () => {
     await lock(fallback);

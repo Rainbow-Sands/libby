@@ -330,7 +330,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   work: it skips the check when her permissions aren't known or the gateway is
   down.
 - `/start` records in `RECORDINGS_DIR` as long as a real write there works, tried a few
-  times (`pickRecordingsDir`), else in the fallback folder, which a new container loses. A
+  times (`pickRecordingsDir`), else in the fallback folder, which a new container loses. A disk that takes the
+  file but is slow to flush it never refuses a `/start`: only a quicker fallback goes before it. A
   session's clips stay in the folder it began in. Whatever looks for sessions, clips or
   notes looks in every one of `recordingsDirs()`. When a session's own disk refuses
   `stopped.json`, `stop-asked.json`, `failed-start.json` or `removed-clips.json`, the note goes to the same

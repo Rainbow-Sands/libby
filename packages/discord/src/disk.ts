@@ -211,7 +211,6 @@ export const readFile = async(fsp.readFile);
 export const rename = async(fsp.rename);
 export const rm = async(fsp.rm);
 export const rmdir = async(fsp.rmdir);
-export const statfs = async(fsp.statfs);
 export const mkdir = (dir: string, options: { recursive?: boolean } = {}) =>
   ask(dir, () => fsp.mkdir(dir, { ...modeIn(dir), ...options }));
 
