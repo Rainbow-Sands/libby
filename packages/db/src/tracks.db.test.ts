@@ -30,7 +30,11 @@ import {
   listUnsplitTracks,
   type TrackClip,
 } from "./tracks.ts";
-import { TRACK_RECORDING_GONE, TRACK_SPLIT_EXHAUSTED } from "./unsplit-tracks.ts";
+import {
+  TRACK_BREAKS_FFMPEG,
+  TRACK_RECORDING_GONE,
+  TRACK_SPLIT_EXHAUSTED,
+} from "./unsplit-tracks.ts";
 import { STORAGE_GAVE_UP_PREFIX } from "./domain.ts";
 import {
   canFinishWithGaps,
@@ -485,6 +489,61 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       .set({ createdAt: new Date(Date.now() + 60_000) })
       .where(eq(sessionArtifacts.sessionId, sessionId));
     await transcribeClip(sessionId, "track-02-00001");
+    expect((await run(again)).status).toBe("aggregating");
+  });
+
+  it("tries a track that breaks ffmpeg once more, at no cost to the others", async () => {
+    const { sessionId, runId, job } = await upload(["lyra", "pip"]);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
+    await transcribeClip(sessionId, "track-01-00001");
+    // The first run goes on without it.
+    await failTrackSplit(job("track-02"), TRACK_BREAKS_FFMPEG);
+    expect((await run(runId)).status).toBe("aggregating");
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await finishRun(sessionId, runId);
+    expect(await listUnsplitTracks(sessionId)).toEqual([
+      expect.objectContaining({ gone: false, breaks: true }),
+    ]);
+    expect((await listSessionProblems())[0]).toMatchObject({ kind: "partial", unsplitTracks: 1 });
+    const results = async () => ({
+      session: await session(sessionId),
+      artifacts: await db.execute(
+        sql`select id, is_current from session_artifacts where session_id = ${sessionId}`,
+      ),
+      text: (await segment(sessionId, "track-01-00001"))!.transcript,
+    });
+    const { updatedAt: _, ...before } = (await results()).session as { updatedAt?: Date };
+    const { artifacts, text } = await results();
+    expect(text).not.toBeNull();
+
+    // It breaks once more: the session keeps all it has, and nothing is written again.
+    const second = await startFailedTranscriptionRetry(sessionId);
+    expect((await splitJobs()).filter((queued) => queued.runId === second)).toEqual([
+      { sessionId, runId: second, segmentId: "track-02" },
+    ]);
+    await failTrackSplit({ ...job("track-02"), runId: second }, TRACK_BREAKS_FFMPEG);
+    expect((await run(second)).status).toBe("failed");
+    const after = await results();
+    expect(after.session).toMatchObject(before);
+    expect(after).toMatchObject({ artifacts, text });
+    expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toHaveLength(1);
+
+    // A newer ffmpeg gets through it.
+    const third = await startFailedTranscriptionRetry(sessionId);
+    await completeTrackSplit({ ...job("track-02"), runId: third }, [clip("track-02-00001", 3, 4)]);
+    await transcribeClip(sessionId, "track-02-00001");
+    expect((await run(third)).status).toBe("aggregating");
+    expect(await getTranscriptSegments(third)).toHaveLength(2);
+  });
+
+  it("finishes a session that never finished without a track that breaks ffmpeg again", async () => {
+    const { sessionId, job } = await upload(["lyra", "pip"]);
+    await failTrackSplit(job("track-02"), TRACK_BREAKS_FFMPEG);
+    await exhaustTrackSplit(job("track-01"));
+    const again = await startFailedTranscriptionRetry(sessionId);
+    await failTrackSplit({ ...job("track-02"), runId: again }, TRACK_BREAKS_FFMPEG);
+    await completeTrackSplit({ ...job("track-01"), runId: again }, [clip("track-01-00001", 1, 3)]);
+    await transcribeClip(sessionId, "track-01-00001");
     expect((await run(again)).status).toBe("aggregating");
   });
 

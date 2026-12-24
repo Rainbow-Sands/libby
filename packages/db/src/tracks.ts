@@ -8,7 +8,12 @@ import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
-import { TRACK_SPLIT_EXHAUSTED, goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
+import {
+  TRACK_SPLIT_EXHAUSTED,
+  breakingTrackSql,
+  goneTrackSql,
+  unsplitTrackSql,
+} from "./unsplit-tracks.ts";
 
 // Per-player ("tracks") uploads: one long recording per speaker, all starting
 // together, such as a Craig export. Each track is stored whole, then the
@@ -263,6 +268,8 @@ export interface UnsplitTrack {
   audioObjectKey: string;
   // Storage didn't have it the last time it was asked.
   gone: boolean;
+  // ffmpeg broke on it at every try.
+  breaks: boolean;
 }
 
 export async function listUnsplitTracks(sessionId: string): Promise<UnsplitTrack[]> {
@@ -270,6 +277,7 @@ export async function listUnsplitTracks(sessionId: string): Promise<UnsplitTrack
     .select({
       audioObjectKey: sessionSegments.audioObjectKey,
       gone: sql<boolean>`${goneTrackSql()}`,
+      breaks: sql<boolean>`${breakingTrackSql()}`,
     })
     .from(sessionSegments)
     .where(and(eq(sessionSegments.sessionId, sessionId), unsplitTrackSql()));

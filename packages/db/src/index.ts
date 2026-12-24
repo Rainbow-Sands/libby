@@ -759,7 +759,11 @@ export {
   type TrackSplitTarget,
   type UploadedTrack,
 } from "./tracks.ts";
-export { TRACK_RECORDING_GONE, TRACK_SPLIT_EXHAUSTED } from "./unsplit-tracks.ts";
+export {
+  TRACK_BREAKS_FFMPEG,
+  TRACK_RECORDING_GONE,
+  TRACK_SPLIT_EXHAUSTED,
+} from "./unsplit-tracks.ts";
 export {
   SPEAKER_LABEL_PREFIX,
   VOICE_MATCH_THRESHOLD,

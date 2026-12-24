@@ -44,6 +44,7 @@ import type { SessionArtifactRef } from "./artifacts.ts";
 import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
 import {
   TRACK_RECORDING_GONE,
+  breakingTrackSql,
   goneTrackSql,
   playerTrackSql,
   unsplitTrackSql,
@@ -614,7 +615,7 @@ async function gotNothingNew(
 }
 
 // The same for a run that was started only to cut players' tracks again, when
-// storage still has none of them or they can't be read. A clip may have text that
+// storage still has none of them, or they can't be read or break ffmpeg. A clip may have text that
 // an earlier run got and then failed to publish: that is worth writing.
 async function tracksGaveNothing(
   tx: DatabaseTransaction,

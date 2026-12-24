@@ -2,12 +2,13 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { UnsplitTrack } from "@rainbot/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   getAudioSegmentRefs: vi.fn(),
   startSpeakerDetectionAgain: vi.fn(),
-  listUnsplitTracks: vi.fn(async (): Promise<{ audioObjectKey: string; gone: boolean }[]> => []),
+  listUnsplitTracks: vi.fn(async (): Promise<UnsplitTrack[]> => []),
   startFailedTranscriptionRetry: vi.fn(),
   startTranscriptRebuild: vi.fn(),
   startTranscriptRegeneration: vi.fn(),
@@ -509,7 +510,9 @@ describe("requestTranscriptRegeneration", () => {
   });
 
   it("cuts the tracks that were never cut, and keeps the clips there are", async () => {
-    db.listUnsplitTracks.mockResolvedValueOnce([{ audioObjectKey: "audio/s1/t.ogg", gone: false }]);
+    db.listUnsplitTracks.mockResolvedValueOnce([
+      { audioObjectKey: "audio/s1/t.ogg", gone: false, breaks: false },
+    ]);
     db.startFailedTranscriptionRetry.mockResolvedValue("splitting-run");
     db.startTranscriptRegeneration.mockClear();
     await expect(requestTranscriptRegeneration("s1")).resolves.toBe("started");
@@ -607,7 +610,7 @@ describe("requestTranscriptRegeneration", () => {
       storage.findMissing.mockImplementation(async (_prefix: string, keys: string[]) =>
         keys.filter((key) => key === "audio/s1/track.ogg"),
       );
-      const gone = [{ audioObjectKey: "audio/s1/track.ogg", gone: true }];
+      const gone = [{ audioObjectKey: "audio/s1/track.ogg", gone: true, breaks: false }];
       db.listUnsplitTracks.mockResolvedValueOnce(gone);
       await requestTranscriptRegeneration("s1", transcript);
       expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", refs);
@@ -631,6 +634,20 @@ describe("requestTranscriptRegeneration", () => {
         expect.any(AbortSignal),
       );
       expect(db.startTranscriptRebuild).not.toHaveBeenCalled();
+    });
+
+    it("transcribes a finished session again without a track that breaks ffmpeg", async () => {
+      storage.findMissing.mockResolvedValue([]);
+      const breaking = { audioObjectKey: "audio/s1/track.webm", gone: false, breaks: true };
+      db.listUnsplitTracks.mockResolvedValue([breaking]);
+      await requestTranscriptRegeneration("s1", transcript);
+      expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", refs);
+      expect(db.startFailedTranscriptionRetry).not.toHaveBeenCalled();
+
+      // One that never finished has nothing to lose by another try.
+      await requestTranscriptRegeneration("s1");
+      expect(db.startFailedTranscriptionRetry).toHaveBeenCalledWith("s1");
+      db.listUnsplitTracks.mockResolvedValue([]);
     });
 
     it("doesn't take a transcript it can't get to for a lost one", async () => {
