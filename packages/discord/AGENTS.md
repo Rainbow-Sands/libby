@@ -463,6 +463,13 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   that person is there or heard. While voice doesn't connect, she goes on trying their channel
   (`wantedNow`). For another campaign (`makeWay`) the waiting session ends as with
   `/stop`, within the turn of `openRecording`, and the new one doesn't wait for it to be saved.
+  That is only done once the database said who may start the new one, so an outage leaves the
+  waiting session alone. Going on with the waiting one doesn't need the database when its
+  suggestion was picked (`findWaiting`). A `/start` that still waits for the
+  database looks at what Libby records on every try.
+  When she changes channels, Discord says so before her voice connection changes, which
+  still carries the channel she left. So nobody whom Discord shows in another channel is
+  recorded (`isElsewhere`), except while the gateway is down, as that may be out of date.
   A grace period that runs out while the gateway is down ends nothing; once the
   gateway is back an empty channel gets a new one. A session that ends while the
   channel is empty, `/stop` included, ended when it emptied (`emptySince`): that is

@@ -1067,6 +1067,7 @@ describe("a connection that Discord closes", () => {
   });
 });
 
+const storm = () => [...database.others.values()];
 const heard = () => [...database.rows.values()].map((row) => row.userId);
 
 const goTo = async (id: string, channelId: string) => {
@@ -1623,6 +1624,132 @@ describe("a voice channel that the session's people have left", () => {
         await until(() => database.status === "transcribing");
         expect([...database.others.values()]).not.toContain("recording");
         expect(getActiveSession(GUILD)).toBeNull();
+      });
+    });
+
+    describe("while the database is away", () => {
+      const WAITING =
+        "Libby can't reach her records right now, so she isn't recording yet. She'll keep trying for 2 minutes, and will post here once she's recording.";
+      const ALREADY =
+        "A recording has already started in this server. To record something else, use `/stop` first.";
+
+      // Uses /start for a name that only the database knows, and waits for it.
+      async function startInOutage(asked: string) {
+        await come(MALLORY);
+        await posted(2);
+        followTimers();
+        database.down = true;
+        const one = startCommand(MALLORY, asked);
+        const started = run(one);
+        await until(() => one.editReply.mock.calls.length > 0);
+        expect(reply(one)).toBe(WAITING);
+        expect(live().sessionId).toBe(SESSION);
+        return { one, started };
+      }
+
+      it("goes on with the one she waits for, without the database", async () => {
+        await come(MALLORY);
+        await posted(2);
+        await goTo(ALICE, OTHER_VOICE);
+        database.down = true;
+        const one = startCommand(ALICE, TALE);
+        await finish(run(one));
+        expect(publicly(one)).toEqual([
+          `${CARRIES_ON} Everyone in <#${OTHER_VOICE}> is being recorded.`,
+        ]);
+        database.down = false;
+        await say(ALICE);
+        await stored(2);
+        expect(live().sessionId).toBe(SESSION);
+      });
+
+      it("ends the waiting one only once the new one can be saved", async () => {
+        const { started } = await startInOutage(OTHER_CAMPAIGN);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(live().sessionId).toBe(SESSION);
+        database.down = false;
+        await finish(started);
+        expect(live().campaignId).toBe(OTHER_CAMPAIGN);
+        await until(() => database.status === "transcribing");
+        await until(() => gateway.posts.some((post) => post.includes(MADE_WAY)));
+      });
+
+      it("records the new one also when the time ran out meanwhile", async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+        const { started } = await startInOutage(OTHER_CAMPAIGN);
+        await until(() => getActiveSession(GUILD) === null, 1_000);
+        database.down = false;
+        await finish(started);
+        expect(live().campaignId).toBe(OTHER_CAMPAIGN);
+        await until(() => database.status === "transcribing", 1_000);
+        expect(spoken("ready")).toEqual([ALICE]);
+      });
+
+      it("begins a new session of the same campaign when the time ran out meanwhile", async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+        database.admins = [MALLORY];
+        const { started } = await startInOutage("The Sunken Library");
+        await until(() => getActiveSession(GUILD) === null, 1_000);
+        database.down = false;
+        await finish(started);
+        expect(live().campaignId).toBe(TALE);
+        expect(live().sessionId).not.toBe(SESSION);
+      });
+
+      it("goes on with it for a typed name once the database is back", async () => {
+        database.admins = [MALLORY];
+        const { one, started } = await startInOutage("The Sunken Library");
+        database.down = false;
+        await finish(started);
+        expect(publicly(one)).toEqual([CARRIES_ON + AND_EVERYONE]);
+        expect(live().sessionId).toBe(SESSION);
+        expect(storm()).toEqual([]);
+      });
+
+      it("keeps the old one when somebody of it comes back meanwhile", async () => {
+        const { one, started } = await startInOutage(OTHER_CAMPAIGN);
+        await come(ALICE);
+        await finish(started);
+        expect(reply(one)).toBe(ALREADY);
+        database.down = false;
+        await say(ALICE);
+        await stored(2);
+        expect(live().sessionId).toBe(SESSION);
+        expect(storm()).toEqual([]);
+      });
+
+      it("says so too when the database never answers", async () => {
+        await come(MALLORY);
+        await posted(2);
+        followTimers();
+        database.slowMs = 60 * 60_000;
+        const one = startCommand(MALLORY, OTHER_CAMPAIGN);
+        const started = run(one);
+        await until(() => one.editReply.mock.calls.length > 0, 500);
+        await come(ALICE);
+        await finish(started, 1_000);
+        expect(one.followUp.mock.lastCall![0]).toMatchObject({ content: ALREADY });
+        expect(live().sessionId).toBe(SESSION);
+        database.slowMs = 0;
+      });
+
+      it.each<[string, () => Promise<unknown>]>([
+        ["a /stop", () => runStop(ALICE, 500)],
+        ["her removal", async () => gateway.move(BOT, null)],
+      ])("ends both by %s", async (_how, end) => {
+        const { one, started } = await startInOutage(OTHER_CAMPAIGN);
+        await end();
+        await finish(started);
+        expect(one.followUp.mock.lastCall![0].content).toMatch(/Nothing was recorded\.$/);
+        expect(getActiveSession(GUILD)).toBeNull();
+        database.down = false;
+        // As every 5 minutes.
+        await finish(Promise.allSettled(getUnfinishedShutdowns().map((close) => close())));
+        gateway.joins.length = 0;
+        await until(() => database.status === "transcribing", 1_000);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(storm()).toEqual([]);
+        expect(gateway.joins).toEqual([]);
       });
     });
 

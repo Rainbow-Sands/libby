@@ -72,7 +72,7 @@ export const OTHER_CAMPAIGN = "campaign-2";
 const isOpen = () => database.status === "recording" || database.status === "closing";
 
 const statusOf = (id: string) =>
-  id === database.session?.id ? database.status : database.others.get(id);
+  id === (database.session?.id ?? "session-1") ? database.status : database.others.get(id);
 
 const rowsBut = (...statuses: Row["audioStatus"][]) =>
   [...database.rows.values()].filter((row) => !statuses.includes(row.audioStatus));
