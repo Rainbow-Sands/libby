@@ -298,7 +298,7 @@ describe("failed world update during a regeneration", () => {
   const TOO_LATE =
     "Libby couldn't add this session to the world, and a later session has been added since, so she can't add it any more. This session's recap and transcript are safe.";
   const TRY_AGAIN =
-    "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
+    "Libby couldn't add this session to the world. Libby will try again once she finishes rewriting the recap.";
 
   async function notes(user: string) {
     const { value } = (await call(page.load, user, { url: WORLD_TAB })) as {
@@ -390,7 +390,7 @@ describe("failed world update during a regeneration", () => {
 
     expect(await notes(PLAYER)).toEqual({ failed: PLAIN, admin: null });
     expect((await notes(ADMIN)).admin).toBe(
-      "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed.",
+      "Libby will add this session to the world once the re-transcription finishes, if she hears any speech. If she hears none, the world update stays failed.",
     );
   });
 

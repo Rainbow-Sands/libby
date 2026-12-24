@@ -123,7 +123,7 @@
   }
 
   function speakerOption(count: number): string {
-    return count === 1 ? "Just 1" : `About ${count} (GM + ${count - 1} players)`;
+    return count === 1 ? "Just 1" : `About ${count} (DM + ${plural(count - 1, "player")})`;
   }
 
   function chooseFile(file: File | undefined) {
@@ -477,9 +477,8 @@
   </form>
   {:else}
   <p class="muted">
-    Add one long recording per speaker, such as a Craig export. All recordings are treated as
-    starting together, so Whisper's per-utterance timestamps keep the combined transcript in session
-    order.
+    Add one recording per player, such as a Craig export. Libby treats them all as starting at the
+    same time, so the transcript stays in order.
   </p>
 
   <form method="POST" enctype="multipart/form-data" onsubmit={uploadTracks}>
@@ -527,7 +526,9 @@
       <button type="button" class="secondary" onclick={addRecording} disabled={progress !== null || rows.length >= MAX_RECORDINGS}
         >Add another recording</button
       >
-      <button type="submit" disabled={progress !== null}>Start ingestion</button>
+      <button type="submit" disabled={progress !== null}
+        >{data.waits ? "Upload" : "Upload and transcribe"}</button
+      >
     </div>
   </form>
   {/if}

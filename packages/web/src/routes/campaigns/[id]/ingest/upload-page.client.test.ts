@@ -27,7 +27,7 @@ class FakeRequest extends EventTarget {
 }
 
 let page: object | undefined;
-let open: (canDelete?: boolean) => void;
+let open: (canDelete?: boolean, waits?: boolean) => void;
 const MAE = { id: "u1", username: "Mae", characterName: null };
 const TOBIN = { id: "u2", username: "Tobin", characterName: null };
 // What the server says became of an upload, and which it was asked about.
@@ -57,10 +57,10 @@ beforeEach(() => {
     waits: false,
     trialRemaining: null,
   };
-  open = (canDelete = true) => {
+  open = (canDelete = true, waits = false) => {
     page = mount(IngestPage, {
       target: document.body,
-      props: { data: { ...data, canDelete } as never, form: null },
+      props: { data: { ...data, canDelete, waits } as never, form: null },
     });
     flushSync();
   };
@@ -96,12 +96,34 @@ function submit() {
 const alertText = () =>
   document.querySelector('[role="alert"]')?.textContent!.replace(/\s+/g, " ").trim();
 
+const submitLabel = () => document.querySelector('button[type="submit"]')!.textContent;
+
 function openTracks() {
   [...document.querySelectorAll("button")]
     .find((button) => button.textContent === "A file per player")!
     .click();
   flushSync();
 }
+
+it("counts the DM and the players among the people talking", () => {
+  const options = [...document.querySelector("select")!.options].map(({ text }) => text);
+  expect(options.slice(0, 3)).toEqual([
+    "Just 1",
+    "About 2 (DM + 1 player)",
+    "About 3 (DM + 2 players)",
+  ]);
+});
+
+it.each([
+  ["Upload and transcribe", false],
+  ["Upload", true],
+])("offers '%s' on both forms when waiting for a subscription is %s", async (label, waits) => {
+  await unmount(page!);
+  open(true, waits);
+  expect(submitLabel()).toBe(label);
+  openTracks();
+  expect(submitLabel()).toBe(label);
+});
 
 it("turns down a file that is no recording before sending it, and keeps it chosen", async () => {
   choose("notes.txt", "The party met at the inn.");

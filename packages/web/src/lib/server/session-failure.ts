@@ -300,7 +300,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /was too busy to take this for .* so she stopped waiting/,
     reason: () =>
       "Libby's AI service was too busy to take this for a long time, so Libby stopped waiting for it.",
-    summary: () => "Libby stopped waiting for its busy AI service",
+    summary: () => "Libby stopped waiting for her busy AI service",
     fix: () =>
       inAiProviders(
         "Give the provider room for more requests at once, or switch this job to another provider.",
@@ -353,7 +353,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
   {
     pattern: /\b(401|403)\b|unauthori[sz]ed|invalid api key|incorrect api key|authentication/i,
     reason: () => "Libby's AI service turned down her request.",
-    summary: () => "Libby can't sign in to its AI service",
+    summary: () => "Libby can't sign in to her AI service",
     fix: () => inAiProviders("Check the provider's API key, or switch to another provider."),
   },
   {
@@ -414,7 +414,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /Libby couldn't reach provider .* and stopped waiting/,
     reason: () =>
       "Libby's AI service didn't answer for a long time, so Libby stopped waiting for it.",
-    summary: () => "Libby stopped waiting for its AI service",
+    summary: () => "Libby stopped waiting for her AI service",
     fix: () =>
       inAiProviders("Make sure the provider is running and reachable, or switch to another."),
   },
@@ -427,7 +427,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern:
       /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|fetch failed|other side closed|Cannot connect|Couldn't reach|timed? ?out/i,
     reason: () => "Libby couldn't reach her AI service.",
-    summary: () => "Libby couldn't reach its AI service",
+    summary: () => "Libby couldn't reach her AI service",
     fix: () =>
       inAiProviders("Make sure the provider is running and reachable, or switch to another."),
   },

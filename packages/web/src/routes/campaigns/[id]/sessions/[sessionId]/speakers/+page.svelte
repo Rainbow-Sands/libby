@@ -51,7 +51,7 @@
   }
 
   function memberLabel(member: PageData["campaign"]["members"][number]): string {
-    if (member.role === "dm") return `${member.username} (GM)`;
+    if (member.role === "dm") return `${member.username} (DM)`;
     return member.characterName ? `${member.username} (${member.characterName})` : member.username;
   }
 
@@ -200,7 +200,7 @@
           </div>
         {/each}
       </div>
-      <p class="muted">Several speakers can be the same person, such as a GM's villain voice.</p>
+      <p class="muted">Several speakers can be the same person, such as a DM's villain voice.</p>
       <div class="actions">
         <button type="submit" class="btn" disabled={unnamed > 0}
           >{confirmLabel}</button

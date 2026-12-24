@@ -162,7 +162,7 @@ for workspace-wide conventions.
   both say Libby can't add it any more (`worldTooLateText`), and never that she
   is looking into it, also while the session is regenerated. It promises no time and offers the
   DM no retry: only a recap rewrite or a site admin's Run again (in the
-  session menu or on `/admin/failures`, the same label in both) puts it back. "Libby couldn't reach its AI service" as a failure
+  session menu or on `/admin/failures`, the same label in both) puts it back. "Libby couldn't reach her AI service" as a failure
   reason now only fits runs that failed before outage holds, or dropped
   connections that used up their retries; work held through an outage or for
   a busy provider past `AI_OUTAGE_MAX_HOLD_HOURS` fails with its own reason.
