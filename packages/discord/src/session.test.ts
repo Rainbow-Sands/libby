@@ -3744,7 +3744,10 @@ describe("a session before Libby is in voice", () => {
     expect(sent).toEqual([]);
   });
 
-  it("takes another /start that waits along when someone disconnects her", async () => {
+  it.each([
+    ["someone disconnects her", REMOVED_REASON, "removed"],
+    ["Discord never says whether she is let in", NO_ANSWER_REASON, "unjoinable"],
+  ] as const)("takes another /start that waits along when %s", async (_why, lost, reason) => {
     const { session, supervisor, client, guild } = attach();
     const there = new Map([["alice", { user: { bot: false } }]]);
     const channel = guild.channels.cache.get("voice-1") ?? { id: "voice-1" };
@@ -3757,8 +3760,8 @@ describe("a session before Libby is in voice", () => {
     );
     try {
       expect(() => waiting.check()).not.toThrow();
-      supervisor.onLost(REMOVED_REASON);
-      expect(() => waiting.check()).toThrow(new StartEndedError("removed"));
+      supervisor.onLost(lost);
+      expect(() => waiting.check()).toThrow(new StartEndedError(reason));
     } finally {
       waiting.close();
     }

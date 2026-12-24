@@ -398,7 +398,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   counting a gateway outage, or the new recording has asked twice already, it was a removal.
   Discord most likely answers in that order but doesn't promise it; in another one the recording ends.
   Until she is in voice she asks a second time only once the old answers are in or 5s have
-  passed, and `join()`, after which people are told that she records, waits for the same. When
+  passed. Once her own leave was heard, `join()`, after which people are told that she
+  records, waits until Discord has put her back. When
   5s pass before she was ever in voice, she only says that she couldn't get in
   (`NO_ANSWER_REASON`), as nobody may have disconnected her. A removal
   during a gateway outage is heard only if the gateway resumes its session.
