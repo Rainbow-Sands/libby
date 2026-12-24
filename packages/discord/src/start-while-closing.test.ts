@@ -738,6 +738,21 @@ describe("/start while Libby can't get into voice yet", () => {
     expect(await readdir(path.join(root, "guild-1"))).toEqual([]);
   });
 
+  it("tells another /start given at the same moment that she is still trying", async () => {
+    world.joinsAtOnce = false;
+    const first = runStart();
+    const second = await runUntilSettled(runStart());
+    expect(second.editReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        content: expect.stringContaining("Libby is still trying to get into the voice channel"),
+      }),
+    );
+    const { closed } = live();
+    discord.everyoneLeaves();
+    await runUntilSettled(first);
+    await runUntilSettled(closed);
+  });
+
   it("lets /stop end it, and a new /start record", async () => {
     world.joinsAtOnce = false;
     const starting = runStart();

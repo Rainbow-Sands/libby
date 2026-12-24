@@ -768,12 +768,17 @@ export async function removeRecordedSegments(
 export async function recordRecordingHeartbeat(
   sessionId: string,
   runId: string,
-  { channelId, voiceLostAt }: { channelId?: string; voiceLostAt?: Date | null } = {},
+  {
+    channelId,
+    voiceLostAt,
+    startedAt,
+  }: { channelId?: string; voiceLostAt?: Date | null; startedAt?: Date } = {},
 ): Promise<boolean> {
   const [row] = await db.execute<{ recording: boolean }>(sql`
     with beat as (
       update ${sessions} set last_heartbeat_at = now(),
         channel_id = coalesce(${channelId ?? null}, ${sessions.channelId}),
+        started_at = coalesce(${startedAt?.toISOString() ?? null}, ${sessions.startedAt}),
         voice_lost_at = ${voiceLostAt === undefined ? sql`${sessions.voiceLostAt}` : (voiceLostAt?.toISOString() ?? null)}
       where ${sessions.id} = ${sessionId} and ${sessions.activeRunId} = ${runId}
         and ${sessions.status} = 'recording'

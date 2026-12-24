@@ -218,21 +218,27 @@ const NEWER_RECORDING_REPLY =
 const UNSAVED_BESIDE_NEWER_REPLY =
   "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording has started since. If you meant the new one, use `/stop` again.";
 
-// Whether Libby records a session that a /start began, other than this one.
-function recordsNewer(guildId: string, sessionId?: string): boolean {
+// While Libby isn't in voice yet for a new one, another /stop would end that.
+const UNSAVED_BESIDE_JOINING_REPLY =
+  "Libby stopped recording but couldn't save the session yet. She'll keep trying.";
+
+// The session that a /start began, other than this one.
+function newerSession(guildId: string, sessionId?: string): RecordingSession | null {
   const live = getActiveSession(guildId);
-  return live !== null && live.sessionId !== sessionId && wasStartedHere(live.sessionId);
+  return live && live.sessionId !== sessionId && wasStartedHere(live.sessionId) ? live : null;
 }
 
 const unlessNewer = (guildId: string, reply: string) =>
-  recordsNewer(guildId) ? NEWER_RECORDING_REPLY : reply;
+  newerSession(guildId)?.inVoice ? NEWER_RECORDING_REPLY : reply;
 
 export const checkingReply = (guildId: string) => unlessNewer(guildId, CHECKING_REPLY);
 
 // For a recording that has ended but couldn't be saved. `endedId` is its session
 // when that was still recording.
 export function unfinishedShutdownReply(guildId: string, endedId?: string): string {
-  return recordsNewer(guildId, endedId) ? UNSAVED_BESIDE_NEWER_REPLY : UNFINISHED_SHUTDOWN_REPLY;
+  const newer = newerSession(guildId, endedId);
+  if (!newer) return UNFINISHED_SHUTDOWN_REPLY;
+  return newer.inVoice ? UNSAVED_BESIDE_NEWER_REPLY : UNSAVED_BESIDE_JOINING_REPLY;
 }
 
 export const stop = {

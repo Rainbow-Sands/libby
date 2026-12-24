@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fsPromises from "node:fs/promises";
+import { noteFailedStart } from "./failed-start.ts";
 import { closedSessions, noteStartedHere } from "./recording.ts";
 import { noteRemovedClips } from "./removed-clips.ts";
 import {
@@ -189,10 +190,27 @@ describe("the mark of an ended recording", () => {
       writeFileSync(path.join(dir("s1"), "failed-start.json"), text);
     };
     const failed = { stoppedAt: null, unexplained: false, startFailed: true };
+    const failure = () => ({
+      guildId: "guild-1",
+      sessionId: "s1",
+      runId: "run-1",
+      sessionDir: dir("s1"),
+    });
 
     it.each(['{"runId":"run-1"}', "{"])("says that the start failed: %s", (text) => {
       failedStart(text);
       expect(recordingHadEnded(dir("s1"), "run-1")).toEqual(failed);
+    });
+
+    it("has people told when the restart itself cut the start short", () => {
+      noteFailedStart(failure(), "underway");
+      expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+        stoppedAt: null,
+        unexplained: true,
+        startFailed: true,
+      });
+      noteFailedStart(failure());
+      expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ unexplained: false });
     });
 
     it("has nobody told why it ended, whatever else ended it", () => {

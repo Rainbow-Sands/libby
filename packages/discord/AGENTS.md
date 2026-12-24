@@ -325,7 +325,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   down.
 - Nobody is told that Libby records before she is in voice. The session is active
   from `attachRecordingSession` on, with `inVoice` false until the supervisor's
-  `onJoined`, which also sets `startedAt`. `/start` waits for `joined`
+  `onJoined`, which also sets `startedAt` (the next heartbeat saves it). `/start` waits for `joined`
   (`untilInVoice`): after 10 seconds it tells the person that she is still trying,
   after 2 minutes the channel. Until then an empty voice channel ends the
   session at once, `/stop` and a removal end it as always, and `joined` says why.

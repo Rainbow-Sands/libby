@@ -241,5 +241,11 @@ export function closeFailedStart(start: FailedStart): void {
 // The database may be back by now. A failed start is in no one's way while it
 // waits (open-recording.ts), so a new /start doesn't wait for it.
 export function retryFailedStarts(guildId: string): void {
-  for (const finish of getUnfinishedShutdowns(guildId)) if (finish.failedStart) void finish();
+  for (const finish of getUnfinishedShutdowns(guildId)) {
+    if (!finish.failedStart) continue;
+    // An unhandled rejection would end the bot, and with it every recording.
+    finish().catch((error: unknown) =>
+      console.error(`[start] could not close a failed start in ${guildId}:`, error),
+    );
+  }
 }

@@ -1085,7 +1085,7 @@ describe("/start before Libby is in voice", () => {
     inVoice: false,
     startedAt: new Date(),
     joined: null as unknown as Promise<StartEnd | null>,
-    post: vi.fn(async (_: string) => {}),
+    post: vi.fn(async (_: string): Promise<(() => Promise<unknown>) | undefined> => undefined),
     recordedMs: () => 0,
   };
   beforeEach(() => {
@@ -1173,6 +1173,60 @@ describe("/start before Libby is in voice", () => {
     settleJoined("denied");
     await running;
     expect(live.post).toHaveBeenLastCalledWith(ENDED_REPLIES.denied);
+  });
+
+  it.each<[string, StartEnd | null]>([
+    ["she records", null],
+    ["it is over", "denied"],
+  ])("takes back that she keeps trying when Discord posts it once %s", async (_what, never) => {
+    const { running } = await run();
+    const slow = Promise.withResolvers<() => Promise<unknown>>();
+    live.post.mockReturnValueOnce(slow.promise);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    if (never) settleJoined(never);
+    else joins();
+    await running;
+    const takeBack = vi.fn(async (): Promise<unknown> => undefined);
+    takeBack.mockRejectedValueOnce(new Error("Service Unavailable"));
+    slow.resolve(takeBack);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(takeBack).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves that message when it came in time, and doesn't try it again once she records", async () => {
+    const takeBack = vi.fn(async () => undefined);
+    const first = await run();
+    live.post.mockResolvedValueOnce(takeBack);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    joins();
+    await first.running;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(takeBack).not.toHaveBeenCalled();
+
+    setActiveSession("guild-1", null);
+    live.inVoice = false;
+    live.joined = new Promise((resolve) => (settleJoined = resolve));
+    live.post.mockReset().mockRejectedValue(new Error("Service Unavailable"));
+    const second = await run();
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    expect(live.post).toHaveBeenCalledOnce();
+    joins();
+    await second.running;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(live.post).toHaveBeenCalledOnce();
+  });
+
+  it("says that she records only after Discord took that she is still trying", async () => {
+    const { interaction, running } = await run();
+    const slow = Promise.withResolvers<void>();
+    interaction.editReply.mockReturnValueOnce(slow.promise);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_MS);
+    joins();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    slow.resolve();
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(aNotice);
   });
 
   it("starts though Discord takes no answer, and posts why when it didn't work", async () => {

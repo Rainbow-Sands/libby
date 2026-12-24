@@ -1,5 +1,13 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
@@ -245,6 +253,7 @@ const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS, SPLIT_RETRY_
 const {
   getActiveSession,
   getEndings,
+  addUnfinishedShutdown,
   getUnfinishedShutdown,
   removeUnfinishedShutdown,
   setActiveSession,
@@ -252,7 +261,7 @@ const {
 const { postStartNotice } = await import("./start-notice.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
-const { hasNoClips, noteFailedStart, startFailed, startWasUnderway } =
+const { hasNoClips, noteFailedStart, retryFailedStarts, startFailed, startWasUnderway } =
   await import("./failed-start.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { readStopMark } = await import("./stop-mark.ts");
@@ -3608,13 +3617,26 @@ describe("a session before Libby is in voice", () => {
     expect(startWasUnderway(sessionDir)).toBe(true);
 
     vi.setSystemTime(Date.now() + 5 * 60_000);
+    db.recordRecordingHeartbeat.mockClear();
+    db.recordRecordingHeartbeat.mockRejectedValueOnce(new Error("database down"));
+    supervisor.onResumed(true);
     supervisor.onJoined!();
     await settle();
+    const { startedAt } = session;
     expect(joined).toHaveBeenCalledExactlyOnceWith(null);
     expect(session.inVoice).toBe(true);
     expect(session.startedAt).toEqual(new Date());
     expect(startFailed(sessionDir, RUN)).toBe(false);
     expect(existsSync(sessionDir)).toBe(true);
+    // Saved, for a restart, until the database has it, and only then.
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    const saved = db.recordRecordingHeartbeat.mock.calls.map((call) => (call as unknown[])[2]);
+    expect(saved.length).toBeGreaterThan(3);
+    expect(saved.map((beat) => (beat as { startedAt?: Date }).startedAt)).toEqual([
+      startedAt,
+      startedAt,
+      ...saved.slice(2).map(() => undefined),
+    ]);
   });
 
   type Attached = ReturnType<typeof attach>;
@@ -3690,9 +3712,73 @@ describe("a session before Libby is in voice", () => {
     worker.beginSessionShutdown.mockResolvedValue(undefined);
     const finish = getUnfinishedShutdown(GUILD)!;
     expect(finish.failedStart).toBe(true);
+    // What /stop is about is a recording that has to be saved, if there is one.
+    const saving = vi.fn(async () => ({ outcome: "nothing-open" as const }));
+    addUnfinishedShutdown(GUILD, saving);
+    expect(getUnfinishedShutdown(GUILD)).toBe(saving);
+    removeUnfinishedShutdown(GUILD, saving);
     expect(await runUntilSettled(finish())).toEqual({ outcome: "nothing-open" });
     expect(db.removeEmptyRecording).toHaveBeenCalledOnce();
     expect(existsSync(sessionDir)).toBe(false);
+  });
+
+  it("can't end the bot when the next /start tries to close it", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      worker.beginSessionShutdown.mockRejectedValue(new Error("database down"));
+      const { supervisor } = attach();
+      supervisor.onLost(REMOVED_REASON);
+      await settle();
+      // During the first try, and once that is over.
+      retryFailedStarts(GUILD);
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      retryFailedStarts(GUILD);
+      const finish = getUnfinishedShutdown(GUILD)!;
+      expect(await runUntilSettled(finish())).toEqual({ outcome: "unlisted" });
+
+      const broken = Object.assign(async () => Promise.reject(new Error("broken")), {
+        failedStart: true,
+      });
+      addUnfinishedShutdown(GUILD, broken);
+      retryFailedStarts(GUILD);
+      removeUnfinishedShutdown(GUILD, broken);
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+
+      worker.beginSessionShutdown.mockResolvedValue(undefined);
+      expect(await runUntilSettled(finish())).toEqual({ outcome: "nothing-open" });
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("isn't called a recording when it ends on a request that counts only later", async () => {
+    db.getCampaignMeta.mockResolvedValueOnce({
+      name: "The Sunken Library",
+      dmId: "mia",
+      recordingControl: "dm",
+    } as never);
+    db.getCampaignRoleHolders.mockResolvedValue({ memberIds: [], adminIds: [] });
+    const { session } = attach();
+    session.control.ask("mia");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await session.joined).toBe("stopped");
+    await runUntilSettled(session.closed);
+    expect(sent).toEqual([]);
+  });
+
+  it("keeps a session whose clips the disk can't list", () => {
+    const clips = path.join(sessionDir, "clips");
+    mkdirSync(clips, { recursive: true });
+    expect(hasNoClips(sessionDir)).toBe(true);
+    chmodSync(clips, 0o000);
+    try {
+      expect(hasNoClips(sessionDir)).toBe(false);
+    } finally {
+      chmodSync(clips, 0o700);
+    }
   });
 
   it("is closed like any other when the row can't be taken away", async () => {

@@ -110,6 +110,10 @@ function newSessionId(): string {
   return lastSessionId.toString();
 }
 
+// Null when another process records.
+const alreadyStartedReply = (live: RecordingSession | null) =>
+  live && !live.inVoice ? ALREADY_JOINING_REPLY : ALREADY_RECORDING_REPLY;
+
 interface Started {
   campaignId: string;
   campaignName: string;
@@ -278,7 +282,7 @@ async function startRecording(
     const waits = await findWaiting(interaction, guildId);
     if (waits) return waits;
     const live = getActiveSession(guildId);
-    if (live && !live.inVoice) return { reply: ALREADY_JOINING_REPLY };
+    if (live && !live.inVoice) return { reply: alreadyStartedReply(live) };
     const notJoinable =
       !live && voiceChannel && whyNotJoinable(voiceChannel, interaction.client.user);
     if (notJoinable) return { reply: notJoinable };
@@ -437,15 +441,20 @@ async function untilInVoice(
   let over = false;
   let toldPerson = null as Promise<boolean> | null;
   let toldTable = false;
-  const post = (message: string, wanted = () => true) =>
-    postUntilSent(`why ${session.sessionId} isn't recording`, () => session.post(message), {
-      wanted,
-      hopeless: isRefusedByDiscord,
-    });
+  const about = `why ${session.sessionId} isn't recording`;
+  const sayJoining = async () => {
+    let takeBack: Awaited<ReturnType<typeof session.post>>;
+    const post = async () => (takeBack = await session.post(stillJoiningMessage(campaignName)));
+    await postUntilSent(about, post, { wanted: () => !over, hopeless: isRefusedByDiscord });
+    // Posted so slowly that this is settled, and what came of it was said.
+    if (over && takeBack) {
+      await postUntilSent(`${about}, taking it back`, takeBack, { hopeless: isRefusedByDiscord });
+    }
+  };
   const slow = setTimeout(() => (toldPerson = answer(interaction, JOINING_REPLY)), SLOW_JOIN_MS);
   const verySlow = setTimeout(() => {
     toldTable = true;
-    void post(stillJoiningMessage(campaignName), () => !over);
+    void sayJoining();
   }, SLOW_JOIN_PUBLIC_MS);
   const never = await session.joined;
   over = true;
@@ -459,7 +468,9 @@ async function untilInVoice(
   const reason = ENDED_REPLIES[never];
   const told = await sayEnded(interaction, { waited, waitingPosted: posted }, reason);
   // Also when Discord no longer takes an answer to the command.
-  if (toldTable || !told) void post(reason);
+  if (toldTable || !told) {
+    void postUntilSent(about, () => session.post(reason), { hopeless: isRefusedByDiscord });
+  }
   return false;
 }
 

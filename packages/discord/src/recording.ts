@@ -51,8 +51,9 @@ export interface RecordingSession {
   // startup recovery resumes it.
   suspend: () => Promise<void>;
   // Posts in the channel /start was run in, or where Libby may post instead.
-  // Works after the session ended too.
-  post: (message: string) => Promise<void>;
+  // Works after the session ended too. Resolves to a function that deletes the
+  // message again, if it was posted.
+  post: (message: string) => Promise<(() => Promise<unknown>) | undefined>;
   // Posts from now on in this channel, when the one /start was run in refuses
   // messages.
   postTo: (channelId: string) => void;

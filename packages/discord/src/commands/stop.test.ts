@@ -848,6 +848,30 @@ describe("/stop", () => {
       );
     });
 
+    it("calls nothing a new recording while Libby isn't in voice for it yet", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const joining = () => {
+        activeSession(vi.fn(async () => "recap" as const));
+        const session = recording.getActiveSession();
+        recording.getActiveSession.mockReturnValue({ ...session, inVoice: false });
+        recording.wasStartedHere.mockReturnValue(true);
+      };
+      const first = await stopDuring(joining);
+      expect(first.editReply).toHaveBeenLastCalledWith("No recording is currently in progress.");
+      recording.wasStartedHere.mockReturnValue(false);
+
+      const retry = vi.fn(async () => {
+        joining();
+        throw new Error("no answer");
+      });
+      const second = await stopDuring(() => recording.getUnfinishedShutdown.mockReturnValue(retry));
+      recording.wasStartedHere.mockReturnValue(false);
+      // Not that another /stop retries: it would end that /start.
+      expect(second.editReply).toHaveBeenLastCalledWith(
+        "Libby stopped recording but couldn't save the session yet. She'll keep trying.",
+      );
+    });
+
     it("doesn't have people retry with what would end a newer recording", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const end = vi.fn(async () => "recap" as const);

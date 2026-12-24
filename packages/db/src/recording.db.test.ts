@@ -929,6 +929,13 @@ describe("recovery after a crash", () => {
     ]);
     expect(await getRecoverableSessionsForGuild("guild-2")).toEqual([]);
 
+    const startedAt = new Date("2026-06-01T19:00:00Z");
+    await recordRecordingHeartbeat(recording.sessionId, recording.runId, { startedAt });
+    await recordRecordingHeartbeat(recording.sessionId, recording.runId);
+    expect(await getRecoverableSessionsForGuild("guild-1")).toEqual([
+      expect.objectContaining({ startedAt, voiceLostAt }),
+    ]);
+
     const clips = await getAudioSegmentsForRecovery(recording.sessionId);
     expect(clips.map((clip) => [clip.segmentId, clip.audioStatus]).toSorted()).toEqual([
       ["open", "recording"],

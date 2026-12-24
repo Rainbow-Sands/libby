@@ -554,6 +554,11 @@ export function attachRecordingSession(
   const endAndTell = (madeWay: string | null = null) => {
     // Leaves voice, and is noted on disk, before anyone is told.
     const ending = endSession();
+    if (!session.inVoice) {
+      // Nothing was recorded, which /start says.
+      ending.catch((err: unknown) => console.error("[session] could not end:", err));
+      return;
+    }
     stopTold = true;
     const { tell } = postStopped(client, guildId, sessionId, findNotificationChannel, {
       durationMs: lastedMs(),
@@ -745,10 +750,9 @@ export function attachRecordingSession(
   };
   // One of its own errors must not keep it open, and /start refused, for ever.
   const giveUp = createShutdownFailures();
-  const finishEnding: FinishShutdown = async () => {
+  const closeOrGiveUp = async (): Promise<StopOutcome> => {
     try {
-      const outcome = await endSession();
-      return session.inVoice ? { outcome, sessionId } : { outcome: "nothing-open" };
+      return await endSession();
     } catch (error) {
       if (!giveUp(error)) throw error;
       const cause = error instanceof SessionShutdownIncompleteError ? error.cause : error;
@@ -764,7 +768,19 @@ export function attachRecordingSession(
       reportStop("failed");
       markClosed("failed");
       markSettled(Promise.resolve(null));
-      return { outcome: "failed", sessionId };
+      return "failed";
+    }
+  };
+  const finishEnding: FinishShutdown = async () => {
+    if (session.inVoice) return { outcome: await closeOrGiveUp(), sessionId };
+    // Nothing was recorded, so there is nothing that anyone should hear couldn't
+    // be saved. The same as closeFailedStart, which never rejects either.
+    try {
+      await closeOrGiveUp();
+      return { outcome: "nothing-open" };
+    } catch (error) {
+      console.error(`[session] could not close ${sessionId} yet, trying later:`, error);
+      return { outcome: "unlisted" };
     }
   };
 
@@ -1126,7 +1142,7 @@ export function attachRecordingSession(
     closed,
     settled,
     suspend: suspendSession,
-    post: async (message) => void (await postToSessionChannel(message)),
+    post: (message) => postToSessionChannel(message),
     postTo: (postChannelId) => (notificationChannel = Promise.resolve(postChannelId)),
   };
   setActiveSession(guildId, session);
@@ -1558,6 +1574,10 @@ export function attachRecordingSession(
   };
   if (!everyoneKnown) askAgain();
 
+  // When recording began, until a heartbeat has saved it: the row has the time of
+  // /start, and a restart would count the wait for voice.
+  let unsavedStart: Date | null = null;
+
   // Started last: a connection that is already gone ends the session at once.
   const voice = superviseVoiceConnection(connection, `${guildId}:${sessionId}`, {
     notify: postToSessionChannel,
@@ -1613,6 +1633,7 @@ export function attachRecordingSession(
       endWait();
       unseen.confirmed();
       strangerClips.update();
+      if (!session.inVoice) unsavedStart = new Date();
       heartbeat.beatNow();
       if (session.inVoice) showWhetherRecording(true);
       // The receiver doesn't announce anyone again who was already talking.
@@ -1628,7 +1649,7 @@ export function attachRecordingSession(
           // From here on a restart resumes it.
           forgetStartUnderway(sessionDir);
           session.inVoice = true;
-          session.startedAt = new Date();
+          session.startedAt = unsavedStart ?? new Date();
           markJoined(null);
         },
     onLost: (reason) => {
@@ -1664,11 +1685,16 @@ export function attachRecordingSession(
   const heartbeat = startRecordingHeartbeat({
     label: `${guildId}:${sessionId}`,
     inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
-    beat: () =>
-      recordRecordingHeartbeat(sessionId, runId, {
+    beat: async () => {
+      const joinedAt = unsavedStart;
+      const recording = await recordRecordingHeartbeat(sessionId, runId, {
         channelId: channelWatch.channelId,
         voiceLostAt: voice.awaySince(),
-      }),
+        ...(joinedAt && { startedAt: joinedAt }),
+      });
+      if (unsavedStart === joinedAt) unsavedStart = null;
+      return recording;
+    },
     onSessionGone: endClosedSession,
   });
   const whyLost = (reason: string): StartEnd => {

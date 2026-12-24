@@ -1277,6 +1277,28 @@ describe("a voice connection nobody was recorded on yet", () => {
     expect(onLost).not.toHaveBeenCalled();
   });
 
+  it("takes nobody for a stranger, however long it took", async () => {
+    const { connection, onJoined, onLost } = joining({
+      company: () => "strangers",
+      timings: { ...timings, longOutageMs: 20 },
+    });
+    await sleep(50);
+    becomeReady(connection);
+    await vi.waitFor(() => expect(onJoined).toHaveBeenCalledOnce());
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it("has missed nothing before that, so a later return says nothing of it", async () => {
+    const { connection, notify, onJoined, voiceReplaced } = joining();
+    voiceReplaced(null);
+    becomeReady(connection);
+    await vi.waitFor(() => expect(onJoined).toHaveBeenCalledOnce());
+    disconnect(connection);
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING));
+    becomeReady(connection);
+    await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith(VOICE_REJOINED_MESSAGE));
+  });
+
   it("warns as usual when the connection drops after that", async () => {
     const { connection, notify, onJoined } = joining();
     becomeReady(connection);
