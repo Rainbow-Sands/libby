@@ -47,7 +47,10 @@ Recording also ends when the voice channel has been empty for
 `EMPTY_CHANNEL_GRACE_SECONDS` (default 900, 15 minutes), or when someone
 disconnects the bot from it. The time it was empty at the end doesn't count as
 part of the session. `/stop` and the Stop recording button end it at once, also
-while the channel is empty. If the bot loses its connection instead, it keeps trying to rejoin
+while the channel is empty. Until then the bot waits for the session's own people: members
+of the campaign, and anyone who was in the channel while it recorded. It doesn't record
+others who come meanwhile, and tells them so once in the voice channel's own chat.
+If the bot loses its connection instead, it keeps trying to rejoin
 for up to six hours; nothing is recorded meanwhile. If it
 was away for more than a couple of minutes, or can't tell whether someone
 disconnected it meanwhile, it carries on only once someone who was in the

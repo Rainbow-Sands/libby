@@ -9,6 +9,8 @@ export interface RecordingSession {
   segmentCount: number;
   // When recording began; a session resumed after a restart keeps its original start.
   startedAt: Date;
+  // The voice channel Libby is in, or goes back to.
+  voiceChannelId: () => string;
   // Who may stop it, for when the database can't be asked.
   control: RememberedControl;
   // How long the session has gone on, up to when it last recorded.

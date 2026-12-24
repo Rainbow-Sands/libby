@@ -1,4 +1,9 @@
-import { PermissionFlagsBits, type Client, type VoiceBasedChannel } from "discord.js";
+import {
+  escapeMarkdown,
+  PermissionFlagsBits,
+  type Client,
+  type VoiceBasedChannel,
+} from "discord.js";
 import { type AudioReceiveStream, EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
 import {
   failProcessingRun,
@@ -32,6 +37,7 @@ import {
 import { keepStopAskers, markStopped, noteAsker, removeStopNotes } from "./stop-mark.ts";
 import { outcomeAfterUploads, postStopped, reportOutcome } from "./stop-report.ts";
 import {
+  CONTROL_WAIT_MS,
   type RecordingControlRecord,
   rememberRecordingControl,
 } from "./commands/recording-control.ts";
@@ -66,6 +72,8 @@ import {
   LOOKS_BEFORE_TELLING,
   MAX_ASKS,
 } from "./session-people.ts";
+import { forgetWaiting, noteWaiting, type Waiting } from "./waiting-note.ts";
+import { within } from "./within.ts";
 import { trackUnseenClips } from "./unseen-clips.ts";
 import { trackSessionCompany } from "./session-company.ts";
 import {
@@ -94,6 +102,11 @@ import {
 const FRAME_SIZE = 960; // 20ms at 48kHz — Discord's standard Opus frame duration
 // A clip ends after this long without packets from its speaker.
 const CLIP_END_SILENCE_MS = 2000;
+// How much later than their leaving what someone said may still arrive.
+const LATE_PACKETS_MS = 5_000;
+// How long someone counts as back after they were heard, while Discord doesn't
+// show them in the channel.
+const HEARD_FOR_MS = 60_000;
 // Someone who never stops for that long gets a new clip at their first short
 // pause after SPLIT_AT_PAUSE_MS, or mid-word at SPLIT_ANYWAY_MS. It bounds what
 // one bad clip can lose, and lets long speeches be transcribed as they go.
@@ -369,6 +382,10 @@ export interface ResumedSession {
   peopleComplete: boolean;
   // The last process's last sign of life.
   awaySince: Date;
+  // When its last clip ended, in ms since 1970, as far as that is known.
+  lastClipAt?: number;
+  // Everyone had left before the restart.
+  waited?: Waiting | null;
   campaignName: string;
   // Settles once recovery no longer edits the notice.
   noticeUpdated?: Promise<unknown>;
@@ -444,6 +461,7 @@ export function attachRecordingSession(
   };
 
   const startRemoving = () => {
+    meetMembers();
     if (!everyoneKnown) {
       console.error("[session] kept all clips: not sure who was there before the restart");
       return;
@@ -460,6 +478,9 @@ export function attachRecordingSession(
   // When the last clip known of began, or for one from before a restart, when
   // it ended if that is known.
   let lastClipAt = resumed?.awaySince.getTime() ?? 0;
+  if (resumed?.waited?.since && resumed.peopleComplete && resumed.lastClipAt !== undefined) {
+    lastClipAt = Math.max(resumed.waited.since.getTime(), resumed.lastClipAt);
+  }
   // Until when the session went on, for people: the last time it recorded, or
   // when everyone left, if that isn't now. `endsAt` is its end in Postgres and in
   // the note on disk (stop-mark.ts), which is never before one of its clips began.
@@ -470,7 +491,8 @@ export function attachRecordingSession(
     const lastRecorded = Math.min(
       Date.now(),
       voice.awaySince()?.getTime() ?? Infinity,
-      channelWatch.emptySince ?? Infinity,
+      // Unless someone is talking whom Discord doesn't show.
+      listening.size ? Infinity : (channelWatch.emptySince ?? Infinity),
     );
     const until = Math.max(lastRecorded, lastClipAt + 1);
     return {
@@ -486,6 +508,10 @@ export function attachRecordingSession(
   const remembered = rememberRecordingControl(campaignId, control, {
     note: (userId) => noteAsker(sessionDir, userId),
     keep: (userIds) => keepStopAskers(sessionDir, userIds),
+    // Someone in the channel may be a member by now.
+    onRead: () => {
+      if (isWaiting()) channelWatch.checkNow();
+    },
     stop: () => {
       console.log(`[session] stopping ${guildId}:${sessionId}, as someone asked before`);
       // Leaves voice, and is noted on disk, before anyone is told.
@@ -518,6 +544,7 @@ export function attachRecordingSession(
     for (const stream of awaitingPacket.values()) stream.destroy();
     restartNote?.stop();
     clearTimeout(askTimer);
+    clearTimeout(heardTimer);
     remembered.stop();
     connection.receiver.speaking.off("start", speakingStartHandler);
     // Nothing said from now on is recorded, however long the database takes
@@ -700,21 +727,171 @@ export function attachRecordingSession(
   let attaching = true;
   // Nobody Libby may record has been in the channel since the restart.
   let emptySinceRestart = false;
+  // Everyone has left, and Libby waits for someone from the session to come back.
+  // Others may come: nobody records them, and they are told once per wait.
+  let waits = 0;
+  let waitBegan = 0;
+  let telling = false;
+  let refusedToTell = false;
+  // Who was there and being recorded, though silent, when this wait began.
+  let recordedBefore: string[] = [];
+  let toldIn = resumed?.waited?.toldIn ?? null;
+  // Where the last return was said to people who had been told that.
+  let backSaidIn: string | null = null;
+  // Someone from the session was heard whom Discord doesn't show in the channel.
+  let heardBack = false;
+  let saidHeard = false;
+  let heardTimer: ReturnType<typeof setTimeout> | undefined;
+  const isWaiting = () => !stopping && !heardBack && channelWatch.emptySince !== null;
+  const campaign = () => {
+    const name = remembered.record()?.campaignName ?? resumed?.campaignName;
+    return name ? `**${escapeMarkdown(name)}**` : "this session";
+  };
+  const beginWait = () => {
+    heardBack = false;
+    clearTimeout(heardTimer);
+    waitBegan = performance.now();
+    if (voice.awaitPeople()) recordedBefore = company.present();
+    noteWaiting(sessionDir, channelWatch.emptySince ?? Date.now(), toldIn);
+  };
+  // Libby records again, whoever is there.
+  const endWait = () => {
+    waits++;
+    refusedToTell = false;
+    recordedBefore = [];
+    backSaidIn = toldIn;
+    toldIn = null;
+    forgetWaiting(sessionDir);
+    const channel = backSaidIn;
+    if (!channel) return;
+    void postUntilSent(
+      `that ${sessionId} records everyone again`,
+      () =>
+        postToChannel(
+          client,
+          channel,
+          `Someone from ${campaign()} is back, so Libby is recording again. That includes everyone in the voice channel.`,
+        ),
+      { wanted: () => !stopping && voice.mayRecord(), hopeless: isRefusedByDiscord },
+    );
+  };
+  const sayBack = async () => {
+    const saidIn = backSaidIn;
+    const message = `Someone from ${campaign()} is back, so Libby is still recording it.`;
+    try {
+      const channel = await findNotificationChannel();
+      // Unless it was said there already, with more.
+      if (channel !== saidIn) await postToChannel(client, channel, message);
+    } catch (error) {
+      console.error("[session] could not post rejoin notice:", error);
+    }
+  };
+  const tellOutsiders = async () => {
+    const isThere = () => isWaiting() && whoIsThere() === "strangers";
+    if (toldIn || telling || refusedToTell || !isThere()) return;
+    if (connection.state.status !== VoiceConnectionStatus.Ready) return;
+    telling = true;
+    const wait = waits;
+    try {
+      // Someone may have been added to the campaign a moment ago.
+      await within(remembered.refresh(), CONTROL_WAIT_MS, "reading who belongs to the session");
+    } catch (error) {
+      console.error("[session] going by the last list of the campaign's members:", error);
+    }
+    const message = () => {
+      const present = company.present();
+      const what = recordedBefore.some((id) => present.includes(id))
+        ? "Libby has stopped recording you."
+        : "Libby isn't recording you.";
+      return `${what} She's still here for ${campaign()}, in case its players come back. To record your own session, use \`/start\`.`;
+    };
+    await postUntilSent(
+      `that outsiders of ${sessionId} aren't recorded`,
+      async () => {
+        // Those people may not see the channel /start was run in.
+        for (const channel of [channelWatch.channelId, await findNotificationChannel()]) {
+          let takeBack: Awaited<ReturnType<typeof postToChannel>>;
+          try {
+            takeBack = await postToChannel(client, channel, message());
+          } catch (error) {
+            if (!isRefusedByDiscord(error)) throw error;
+          }
+          if (!takeBack) continue;
+          if (wait === waits && !stopping) {
+            toldIn = channel;
+            noteWaiting(sessionDir, channelWatch.emptySince ?? Date.now(), toldIn);
+            return;
+          }
+          // Posted so slowly that it isn't true any more.
+          await takeBack().catch((error: unknown) =>
+            console.error("[session] could not take back a message:", error),
+          );
+          return;
+        }
+        refusedToTell = true;
+        console.error(`[session] no channel takes the message to outsiders of ${sessionId}`);
+      },
+      { wanted: () => wait === waits && isThere() },
+    );
+    telling = false;
+    // They came back meanwhile, and left again.
+    if (wait !== waits) void tellOutsiders();
+  };
+  // Someone is heard while the channel is empty as far as Discord told. When they
+  // are from the session, they are back, and count for as long as they talk.
+  const heardFrom = (userId: string): boolean => {
+    meetMembers();
+    // What they said just before they left may arrive after that.
+    const late = performance.now() - waitBegan < LATE_PACKETS_MS;
+    if (!isWaiting() || late || isBot(userId) || !company.knows(userId)) return false;
+    heardBack = true;
+    if (!voice.mayRecord()) {
+      heardBack = false;
+      return false;
+    }
+    stillHeard();
+    // They may pause for longer than they count for.
+    if (!saidHeard) void sayBack();
+    saidHeard = true;
+    return true;
+  };
+  const stillHeard = () => {
+    channelWatch.heard();
+    clearTimeout(heardTimer);
+    heardTimer = setTimeout(() => {
+      if (stopping || !heardBack) return;
+      if (listening.size) stillHeard();
+      else beginWait();
+    }, HEARD_FOR_MS);
+  };
   // Stopped (and its grace timer cleared) by stopListening, whichever way the
   // session ends, so it never ends a session that already ended.
   const channelWatch = watchVoiceChannel(client, guildId, channelId, {
     graceMs: EMPTY_CHANNEL_GRACE_MS,
+    ...(resumed?.waited && { emptySince: resumed.waited.since?.getTime() ?? Date.now() }),
+    counts: (waiting) => (waiting ? whoIsThere() === "known" : !company.onlyOutsiders()),
     onGraceStart: (graceMs) => {
+      beginWait();
+      saidHeard = false;
       // Everyone may have left hours before the restart.
       if (attaching && resumed) emptySinceRestart = true;
       if (emptySinceRestart) return;
+      const [name, time] = [campaign(), describeDuration(graceMs)];
       postToSessionChannel(
-        `Everyone left the voice channel, so Libby will stop recording in ${describeDuration(graceMs)} unless someone rejoins.`,
+        // People who came during the last wait may still be there.
+        company.onlyOutsiders()
+          ? `Everyone from ${name} has left the voice channel, so Libby will stop recording it in ${time} unless someone from the session comes back.`
+          : `Everyone left the voice channel, so Libby will stop recording ${name} in ${time} unless someone from the session comes back.`,
       ).catch((err: unknown) =>
         console.error("[session] could not post empty-channel notice:", err),
       );
     },
     onGraceCancel: () => {
+      if (heardBack) {
+        heardBack = false;
+        clearTimeout(heardTimer);
+        return;
+      }
       // Away from voice, or not sure yet that this is someone from the
       // session: another message says so once Libby records again.
       const before = resumes;
@@ -723,9 +900,7 @@ export function attachRecordingSession(
       if (connection.state.status !== VoiceConnectionStatus.Ready || !records) return;
       // This arrival settled it, and that message is on its way.
       if (resumes !== before) return;
-      postToSessionChannel("Someone's back, so Libby is still recording.").catch((err: unknown) =>
-        console.error("[session] could not post rejoin notice:", err),
-      );
+      void sayBack();
     },
     // Recovery rejoins the channel the bot was in last. If this fails, the next
     // heartbeat saves it. Not one itself: she may not be back in voice yet.
@@ -735,10 +910,15 @@ export function attachRecordingSession(
       );
     },
     onEmpty: () => {
+      // They may be the session's people, and that is still being looked up.
+      if (EMPTY_CHANNEL_GRACE_MS > 0 && whoIsThere() === "unsure") {
+        channelWatch.checkNow();
+        return;
+      }
       console.log("[session] voice channel empty, auto-ending");
       // Only if it still had to be checked who was there. Otherwise Libby went on
       // recording whoever came, and their clips are the session's.
-      if (!voice.mayRecord()) startRemoving();
+      if (voice.mustCheck()) startRemoving();
       endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
     },
   });
@@ -749,6 +929,7 @@ export function attachRecordingSession(
     campaignId,
     segmentCount: 0,
     startedAt,
+    voiceChannelId: () => channelWatch.channelId,
     control: remembered,
     lastedMs,
     stopTold: () => stopTold,
@@ -771,7 +952,9 @@ export function attachRecordingSession(
   const speakingStartHandler = (userId: string) => {
     // Checked before anything else, a split included. When it settles who is
     // there, it resumes those already talking itself.
-    if (stopping || !voice.mayRecord()) return;
+    if (stopping) return;
+    if (!voice.mayRecord() && !heardFrom(userId)) return;
+    if (heardBack) stillHeard();
     const current = listening.get(userId);
     if (current) {
       // They paused for a moment, a good place to split a long clip.
@@ -873,6 +1056,7 @@ export function attachRecordingSession(
     // The clock may have been set back since the last one.
     lastClipAt = Math.max(lastClipAt, startsAt.getTime());
     startedHere.add(segmentId);
+    company.recorded(userId);
     segmentCounter++;
     // Resolve a readable label for the transcript. Use the account username so it
     // matches the username stored for campaign members; fall back to the id.
@@ -921,6 +1105,10 @@ export function attachRecordingSession(
         logStreamError(userId, error);
       },
       async (endedAt, readable) => {
+        // Nothing else says until when someone was there whom Discord doesn't show.
+        if (channelWatch.emptySince !== null) {
+          lastClipAt = Math.max(lastClipAt, Date.parse(endedAt));
+        }
         const registration = await registered;
         if (removed.has(segmentId)) {
           await removeClip(sessionDir, segmentId);
@@ -1026,6 +1214,15 @@ export function attachRecordingSession(
     // Whoever arrives first after a long outage decides whether it goes on.
     onChange: () => void voice.mayRecord(),
   });
+  // The campaign's members belong to the session whether or not they were there.
+  let metRecord: RecordingControlRecord | null = null;
+  const meetMembers = () => {
+    const record = remembered.record();
+    if (!record || record === metRecord) return;
+    metRecord = record;
+    company.meet(record.memberIds);
+    if (record.dmId) company.meet([record.dmId]);
+  };
 
   const showWhetherRecording = (recording: boolean) => {
     const wanted = () => !stopping && (voice.awaySince() === null) === recording;
@@ -1047,7 +1244,10 @@ export function attachRecordingSession(
   let unsureLooks = 0;
   let saidUnsure = false;
   const whoIsThere = () => {
+    if (heardBack) return "known";
+    meetMembers();
     const who = company.who();
+    if (who !== "empty" && isWaiting()) company.noteOutsiders();
     return who === "strangers" && !everyoneKnown ? "unsure" : who;
   };
   const askWhoWasThere = async () => {
@@ -1061,6 +1261,7 @@ export function attachRecordingSession(
       away = isDatabaseUnreachable(error);
       console.error("[session] could not look up who was there before the restart:", error);
     }
+    if (!stopping && everyoneKnown) void tellOutsiders();
     if (stopping || everyoneKnown) return;
     if (whoIsThere() !== "unsure" || voice.mayRecord()) {
       asks = 0;
@@ -1112,7 +1313,12 @@ export function attachRecordingSession(
     },
     stillOpen: () => isRecordingOpen(sessionId, runId),
     onClosed: endClosedSession,
-    company: whoIsThere,
+    company: () => {
+      const who = whoIsThere();
+      if (who === "strangers") void tellOutsiders();
+      return who;
+    },
+    waitsForPeople: () => channelWatch.emptySince !== null,
     onUnconfirmed: () => {
       // Their speakers may be others by now. What was said is saved as usual.
       for (const activation of activeActivations) void activation.finish();
@@ -1138,6 +1344,7 @@ export function attachRecordingSession(
       unsureLooks = 0;
       saidUnsure = false;
       company.admit();
+      endWait();
       unseen.confirmed();
       heartbeat.beatNow();
       showWhetherRecording(true);
@@ -1195,6 +1402,8 @@ export function attachRecordingSession(
       unseen.gatewayBack();
       // A voice drop noticed this late still starts a check.
       company.doubt(NEW_GATEWAY_SESSION_LEAD_MS);
+      // Discord says who is there, and that they aren't.
+      if (heardBack && channelWatch.emptySince !== null) beginWait();
       voice.voiceReplaced(inChannel, lostAt);
     },
   });

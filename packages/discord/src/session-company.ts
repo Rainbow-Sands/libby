@@ -16,8 +16,17 @@ export interface SessionCompany {
   people: () => Iterable<string>;
   // Counts these people as part of the session, whether they are there or not.
   meet: (userIds: Iterable<string>) => void;
-  // Counts everyone in the channel now as part of the session.
+  // Counts everyone in the channel now as part of the session, except those
+  // noted as outsiders.
   admit: () => void;
+  // Those there now whom the session never met came while Libby waited for its
+  // people. Only being recorded makes them part of it.
+  noteOutsiders: () => void;
+  // Who is there now, bots aside.
+  present: () => string[];
+  // Whether there are people, and all of them such outsiders.
+  onlyOutsiders: () => boolean;
+  recorded: (userId: string) => void;
   // Discord began a new gateway session, and nobody saw who came meanwhile. For
   // this long, being in the channel makes someone part of the session only if
   // somebody from it is there too, as the bot may yet have to check who is.
@@ -60,20 +69,24 @@ export function trackSessionCompany(
   { channelId, recording, known: before, onChange }: SessionCompanyOptions,
 ): SessionCompany {
   const known = new Set<string>(before);
+  const outsiders = new Set<string>();
   let doubtUntil = 0;
   let doubtTimer: ReturnType<typeof setTimeout> | undefined;
 
   const present = () => humansIn(client.guilds.cache.get(guildId)?.channels.cache.get(channelId()));
+  const addPresent = () => {
+    for (const id of present()) if (!outsiders.has(id)) known.add(id);
+  };
   const admit = () => {
     doubtUntil = 0;
-    for (const id of present()) known.add(id);
+    addPresent();
   };
   const who = () => companyOf(present(), known);
   // Admits a newcomer along with those there.
   const meet = () => {
     if (!recording()) return;
     if (performance.now() >= doubtUntil) admit();
-    else if (who() === "known") for (const id of present()) known.add(id);
+    else if (who() === "known") addPresent();
   };
 
   const onVoiceState = (_old: VoiceState, state: VoiceState) => {
@@ -93,6 +106,17 @@ export function trackSessionCompany(
       for (const id of userIds) known.add(id);
     },
     admit,
+    noteOutsiders: () => {
+      for (const id of present()) if (!known.has(id)) outsiders.add(id);
+    },
+    present,
+    onlyOutsiders: () => {
+      const here = present();
+      return here.length > 0 && here.every((id) => outsiders.has(id) && !known.has(id));
+    },
+    recorded: (userId) => {
+      if (outsiders.delete(userId)) known.add(userId);
+    },
     doubt: (ms) => {
       // Not by the clock: set forward, it would admit a stranger at once.
       doubtUntil = performance.now() + ms;

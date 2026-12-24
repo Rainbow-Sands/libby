@@ -60,6 +60,7 @@ import { warnAboutMissingFolders } from "./clip-folder.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
+import { readWaiting } from "./waiting-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 import { loadRecordingControl, recordingControlCheck } from "./commands/recording-control.ts";
@@ -516,8 +517,10 @@ async function recoverSession(
   // Whether someone removed the bot meanwhile isn't known, so only the session's
   // people are recorded again. In an empty channel, which gets the same grace
   // period as in a session that was never interrupted, the first to come is
-  // checked.
-  if (companyOf(humansIn(voiceChannel), people) === "strangers") {
+  // checked. If she was waiting for them before the restart, she goes on with that,
+  // whoever else is there.
+  const waited = readWaiting(session.sessionDir);
+  if (companyOf(humansIn(voiceChannel), people) === "strangers" && !(waited && complete)) {
     if (!complete) {
       // For the pages: nothing is recorded, and Libby is still at it.
       // Unless another process beats for it: then that one records it.
@@ -558,6 +561,8 @@ async function recoverSession(
         people,
         peopleComplete: complete,
         awaySince,
+        lastClipAt,
+        waited,
         campaignName: session.campaignName,
         noticeUpdated: noticeUpdated(session.id),
       },

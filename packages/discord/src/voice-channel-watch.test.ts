@@ -411,3 +411,66 @@ describe("describeDuration", () => {
     expect(describeDuration(1_000)).toBe("1 second");
   });
 });
+
+describe("watchVoiceChannel with people who don't count", () => {
+  function waiting() {
+    const guild = fakeGuild("guild-1", { "channel-1": [] });
+    const client = Object.assign(new EventEmitter(), {
+      user: { id: BOT_ID },
+      guilds: { cache: new Map([[guild.id, guild]]) },
+    });
+    const [onEmpty, onGraceStart, onGraceCancel] = [vi.fn(), vi.fn(), vi.fn()];
+    const members = new Set(["alice"]);
+    const here = () => [...guild.channels.cache.get("channel-1")!.members.keys()];
+    const counts = vi.fn((_waiting: boolean) => here().some((id) => members.has(id)));
+    const watch = watchVoiceChannel(client as unknown as Client, "guild-1", "channel-1", {
+      onEmpty,
+      onGraceStart,
+      onGraceCancel,
+      counts,
+      graceMs: GRACE_MS,
+      emptySince: 1_000,
+    });
+    const join = (id: string) => {
+      guild.channels.cache.get("channel-1")!.members.set(id, { user: { bot: false } });
+      watch.checkNow();
+    };
+    watch.checkNow();
+    return { watch, join, counts, onEmpty, onGraceStart, onGraceCancel };
+  }
+
+  it("goes on waiting while only they come, from when the last one left", () => {
+    const { watch, join, counts, onEmpty, onGraceCancel, onGraceStart } = waiting();
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    join("mallory");
+    expect(counts).toHaveBeenLastCalledWith(true);
+    expect(onGraceStart).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1);
+    expect(onEmpty).toHaveBeenCalledOnce();
+    expect(onGraceCancel).not.toHaveBeenCalled();
+    // From before a restart.
+    expect(watch.emptySince).toBe(1_000);
+  });
+
+  it("stops waiting for someone who counts", () => {
+    const { watch, join, onEmpty, onGraceCancel } = waiting();
+    join("mallory");
+    join("alice");
+    expect(onGraceCancel).toHaveBeenCalledOnce();
+    expect(watch.emptySince).toBeNull();
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).not.toHaveBeenCalled();
+  });
+
+  it("starts the time again from when someone was heard", () => {
+    const { watch, onEmpty } = waiting();
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    watch.heard();
+    const heardAt = Date.now();
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    expect(onEmpty).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onEmpty).toHaveBeenCalledOnce();
+    expect(watch.emptySince).toBe(heardAt);
+  });
+});

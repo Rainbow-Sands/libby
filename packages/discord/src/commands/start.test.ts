@@ -780,4 +780,105 @@ describe("/start while the database is away", () => {
     expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES.stopped);
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
+
+const ask = (people: string) =>
+  `Libby is already recording **Tale** in this server. To record **Storm**, ask ${people} of **Tale** to use \`/stop\` first.`;
+
+describe("/start while another campaign is being recorded", () => {
+  const STORM = "campaign-2";
+  let holders: Record<string, string[]>;
+  let control: "members" | "dm";
+  let sees: boolean | null;
+
+  async function tryStart(campaignId = STORM) {
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => campaignId;
+    interaction.guild.channels.cache.set("voice-9", {
+      id: "voice-9",
+      name: "Cellar",
+      permissionsFor: () => (sees === null ? null : { has: () => sees }),
+    } as never);
+    await start.handler(interaction as unknown as StartInteraction);
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    return interaction.editReply.mock.calls.at(-1)![0];
+  }
+
+  beforeEach(() => {
+    holders = { "campaign-1": ["alice"], [STORM]: ["user-1"] };
+    control = "members";
+    sees = true;
+    db.getCampaignsForGuild.mockResolvedValue([
+      { id: "campaign-1", name: "Tale" },
+      { id: STORM, name: "Storm" },
+    ]);
+    db.getCampaignMeta.mockResolvedValue({
+      name: "Storm",
+      dmId: null,
+      recordingControl: "members",
+    });
+    db.getCampaignRoleHolders.mockImplementation(async (id: string) => ({
+      memberIds: holders[id],
+      adminIds: [],
+    }));
+    const record = () => ({
+      campaignName: "Tale",
+      control,
+      dmId: "dm-1",
+      memberIds: new Set(holders["campaign-1"]),
+      adminIds: new Set<string>(),
+    });
+    setActiveSession("guild-1", {
+      sessionId: "s1",
+      campaignId: "campaign-1",
+      voiceChannelId: () => "voice-9",
+      control: { record },
+    } as never);
+  });
+  afterEach(() => setActiveSession("guild-1", null));
+
+  it("says which one, and that they can stop it, whether or not they see the channel", async () => {
+    holders["campaign-1"]!.push("user-1");
+    sees = false;
+    expect(await tryStart()).toBe(
+      "Libby is already recording **Tale** in this server. To record **Storm**, use `/stop` first.",
+    );
+  });
+
+  it("says who can stop it", async () => {
+    expect(await tryStart()).toBe(ask("the DM or a player"));
+    // A player may not then.
+    control = "dm";
+    holders["campaign-1"]!.push("user-1");
+    expect(await tryStart()).toBe(ask("the DM"));
+  });
+
+  it.each([false, null])(
+    "doesn't name it to someone who may not see the channel: %s",
+    async (seen) => {
+      sees = seen;
+      expect(await tryStart()).toBe(
+        "Libby is already recording another campaign in this server. She can record **Storm** once that recording has stopped.",
+      );
+    },
+  );
+
+  it("refuses for other reasons first, and names nothing", async () => {
+    holders[STORM] = [];
+    expect(await tryStart()).toBe(
+      "Libby only lets the DM and players of **Storm** start recording.",
+    );
+    expect(await tryStart("campaign-9")).toBe("That campaign does not exist in this server.");
+  });
+
+  it.each(["the same campaign", "a database that is down"])(
+    "says only that there is one for %s",
+    async (why) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      if (why !== "the same campaign") db.getCampaignsForGuild.mockRejectedValue(new Error("down"));
+      expect(await tryStart(why === "the same campaign" ? "campaign-1" : STORM)).toBe(
+        "A recording has already started in this server. To record something else, use `/stop` first.",
+      );
+    },
+  );
 });

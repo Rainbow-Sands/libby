@@ -12,7 +12,16 @@ import { getVoiceConnection, VoiceConnectionStatus } from "@discordjs/voice";
 import type { Client, VoiceBasedChannel } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { database, fakeDb, fakeWorker, resetDatabase } from "./testing/fake-database.ts";
-import { ALICE, BOT, CAROL, FakeGateway, GUILD, MALLORY, VOICE } from "./testing/fake-gateway.ts";
+import {
+  ALICE,
+  BOT,
+  CAROL,
+  FakeGateway,
+  GUILD,
+  MALLORY,
+  TEXT,
+  VOICE,
+} from "./testing/fake-gateway.ts";
 import { settle } from "./testing/fake-voice.ts";
 
 const SESSION = "session-1";
@@ -758,14 +767,15 @@ describe("the gateway and the database gone together, voice back first", () => {
       expect(gateway.posts).toEqual([]);
     });
 
-    it("records nobody when a stranger comes, and ends", async () => {
+    it("records nobody when a stranger comes, tells them, and ends once the time is up", async () => {
       gateway.move(MALLORY, VOICE, "m");
       await until(() => isInVoice(MALLORY));
-      if (connection()) await say(MALLORY);
-      await until(() => database.status === "transcribing");
-      expect([...database.rows.values()].map((row) => row.userId)).toEqual([ALICE]);
+      await say(MALLORY);
+      expect(getActiveSession(GUILD)).not.toBeNull();
       await until(() => gateway.posts.length > 0);
-      expect(gateway.posts).toEqual([voiceLostNotice(STRANGERS_REASON)]);
+      await until(() => database.status === "transcribing", 1_000);
+      expect([...database.rows.values()].map((row) => row.userId)).toEqual([ALICE]);
+      expect(gateway.posts).toEqual([expect.stringMatching("^Libby isn't recording you")]);
     });
 
     it("goes on when someone from the session comes back", async () => {
@@ -1011,5 +1021,300 @@ describe("a connection that Discord closes", () => {
       await pass(600_000);
       expect(gone).not.toHaveBeenCalled();
     });
+  });
+});
+
+const heard = () => [...database.rows.values()].map((row) => row.userId);
+
+describe("a voice channel that the session's people have left", () => {
+  const LEFT =
+    "Everyone left the voice channel, so Libby will stop recording **The Sunken Library** in 2 minutes unless someone from the session comes back.";
+  const NOT_YOU =
+    "Libby isn't recording you. She's still here for **The Sunken Library**, in case its players come back. To record your own session, use `/start`.";
+  const NOT_YOU_NOW = NOT_YOU.replace("isn't recording", "has stopped recording");
+  const BACK = "Someone from **The Sunken Library** is back, so Libby is still recording it.";
+  const EVERYONE =
+    "Someone from **The Sunken Library** is back, so Libby is recording again. That includes everyone in the voice channel.";
+  const said = () => gateway.posts.map((post, i) => [gateway.postedIn[i], post]);
+
+  async function come(id: string) {
+    gateway.move(id, VOICE);
+    await until(() => isInVoice(id));
+  }
+  async function leave(id: string) {
+    gateway.move(id, null);
+    await until(() => !isInVoice(id));
+  }
+  async function posted(count: number) {
+    await until(() => gateway.posts.length >= count);
+    // And nothing more.
+    await until(() => true);
+    await sleep(50);
+    expect(gateway.posts).toHaveLength(count);
+  }
+  const restart = async () => {
+    await finish(getActiveSession(GUILD)!.suspend());
+    restartProcess();
+    await finish(recoverSessions(client, { recordingsDir: root }));
+    if (connection()) setVoice(VoiceConnectionStatus.Ready);
+  };
+  let leftAt = 0;
+
+  beforeEach(async () => {
+    await say(ALICE);
+    await stored(1);
+    await leave(ALICE);
+    leftAt = Date.now();
+    await posted(1);
+    expect(said()).toEqual([[TEXT, LEFT]]);
+  });
+
+  it("isn't recorded for others, who are told once where they can see it", async () => {
+    await come(MALLORY);
+    await say(MALLORY);
+    await posted(2);
+    expect(said()[1]).toEqual([VOICE, NOT_YOU]);
+    await come(CAROL);
+    await say(CAROL);
+    await leave(MALLORY);
+    await come(MALLORY);
+    await say(MALLORY);
+    await posted(2);
+    expect(getActiveSession(GUILD)).not.toBeNull();
+    await until(() => database.status === "transcribing", 1_000);
+    expect(heard()).toEqual([ALICE]);
+    // The two minutes don't start over, and don't count.
+    expect(Date.now() - leftAt).toBeLessThan(130_000);
+    expect(database.endedAt!.getTime() - leftAt).toBeLessThan(100);
+    expect(await clearedAway()).toBe(true);
+  });
+
+  it("records everyone again once somebody of the session is back, and says so in both places", async () => {
+    await come(MALLORY);
+    await posted(2);
+    await come(ALICE);
+    await posted(4);
+    expect(said().slice(2)).toEqual(
+      expect.arrayContaining([
+        [VOICE, EVERYONE],
+        [TEXT, BACK],
+      ]),
+    );
+    await say(MALLORY);
+    await say(ALICE);
+    await stored(3);
+    expect(heard()).toEqual([ALICE, MALLORY, ALICE]);
+    expect(await readdir(sessionDir)).not.toContain("waiting.json");
+  });
+
+  it("only says that it goes on when nobody else was told anything", async () => {
+    await come(ALICE);
+    await posted(2);
+    expect(said()[1]).toEqual([TEXT, BACK]);
+    await say(ALICE);
+    await stored(2);
+  });
+
+  it("tells others in the campaign's channel when the voice channel takes no messages", async () => {
+    gateway.closedTo.add(VOICE);
+    await come(MALLORY);
+    await posted(2);
+    await come(ALICE);
+    await posted(3);
+    expect(said().slice(1)).toEqual([
+      [TEXT, NOT_YOU],
+      [TEXT, EVERYONE],
+    ]);
+  });
+
+  it("goes on for a member of the campaign who wasn't there before", async () => {
+    // Added while she waits, a moment before joining.
+    database.members = [ALICE, CAROL];
+    await come(CAROL);
+    await posted(2);
+    expect(said()[1]).toEqual([TEXT, BACK]);
+    await say(CAROL);
+    await stored(2);
+  });
+
+  it("goes by the last known members without the database, and by the new ones once it is back", async () => {
+    database.down = true;
+    database.members = [ALICE, CAROL];
+    await come(CAROL);
+    await posted(2);
+    expect(said()[1]).toEqual([VOICE, NOT_YOU]);
+    await say(CAROL);
+    database.down = false;
+    // She doesn't have to join again.
+    await until(() => gateway.posts.includes(EVERYONE), 1_000);
+    await say(CAROL);
+    await stored(2);
+    expect(heard()).toEqual([ALICE, CAROL]);
+  });
+
+  it("waits again when only those are left who came while she waited and weren't recorded since", async () => {
+    await come(MALLORY);
+    await posted(2);
+    await come(ALICE);
+    await posted(4);
+    await leave(ALICE);
+    leftAt = Date.now();
+    await say(MALLORY);
+    await posted(6);
+    // Two messages in two channels, which may arrive in either order.
+    const again = said().slice(4);
+    expect(again).toContainEqual([VOICE, NOT_YOU_NOW]);
+    expect(again).toContainEqual([
+      TEXT,
+      "Everyone from **The Sunken Library** has left the voice channel, so Libby will stop recording it in 2 minutes unless someone from the session comes back.",
+    ]);
+    await until(() => database.status === "transcribing", 1_000);
+    expect(heard()).toEqual([ALICE]);
+    expect(database.endedAt!.getTime() - leftAt).toBeLessThan(100);
+  });
+
+  it.each([
+    ["to others who come once those are gone", false],
+    ["when a restart leaves that unknown", true],
+  ])("doesn't say that she has stopped recording them %s", async (_when, restarts) => {
+    await come(MALLORY);
+    await posted(2);
+    await come(ALICE);
+    await posted(4);
+    // Discord takes no message until then.
+    gateway.failPosts = Infinity;
+    await leave(ALICE);
+    if (restarts) {
+      await restart();
+    } else {
+      await leave(MALLORY);
+      await come(CAROL);
+    }
+    gateway.failPosts = 0;
+    const inVoice = () => said().filter(([channel]) => channel === VOICE);
+    await until(() => inVoice().length === 3, 500);
+    expect(inVoice()[2]).toEqual([VOICE, NOT_YOU]);
+  });
+
+  it("goes on for a guest who was recorded since", async () => {
+    await come(MALLORY);
+    await posted(2);
+    await come(ALICE);
+    await posted(4);
+    await say(MALLORY);
+    await leave(ALICE);
+    await say(MALLORY);
+    await stored(3);
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(database.status).toBe("recording");
+    await posted(4);
+  });
+
+  it("ends for somebody who comes at the last moment, unless they are of the session", async () => {
+    await vi.advanceTimersByTimeAsync(119_000 - (Date.now() - leftAt));
+    gateway.move(MALLORY, VOICE);
+    while (!isInVoice(MALLORY)) await sleep(1);
+    await until(() => database.status === "transcribing");
+    expect(heard()).toEqual([ALICE]);
+  });
+
+  it("goes on for somebody of the session who comes at the last moment", async () => {
+    await vi.advanceTimersByTimeAsync(119_000 - (Date.now() - leftAt));
+    gateway.move(ALICE, VOICE);
+    while (!isInVoice(ALICE)) await sleep(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(database.status).toBe("recording");
+    await say(ALICE);
+    await stored(2);
+  });
+
+  it("ends at once on /stop, at the time everyone left", async () => {
+    await come(MALLORY);
+    await posted(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await runStop(ALICE);
+    await until(() => database.status === "transcribing");
+    expect(database.endedAt!.getTime() - leftAt).toBeLessThan(100);
+    expect(heard()).toEqual([ALICE]);
+  });
+
+  it("takes no /stop from the others", async () => {
+    await come(MALLORY);
+    await posted(2);
+    await runStop(MALLORY);
+    expect(getActiveSession(GUILD)).not.toBeNull();
+    expect(database.status).toBe("recording");
+  });
+
+  it("keeps waiting through restarts with only others there, without telling them again", async () => {
+    await come(MALLORY);
+    await posted(2);
+    for (let i = 0; i < 2; i++) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      await restart();
+      expect(getActiveSession(GUILD)).not.toBeNull();
+      await say(MALLORY);
+    }
+    await posted(2);
+    const lasted = leftAt - database.session!.startedAt.getTime();
+    expect(Math.abs(getActiveSession(GUILD)!.lastedMs() - lasted)).toBeLessThan(100);
+    await come(ALICE);
+    await until(() => gateway.posts.length === 4);
+    expect(said().slice(2)).toEqual(
+      expect.arrayContaining([
+        [VOICE, EVERYONE],
+        [TEXT, restartedMessage("The Sunken Library")],
+      ]),
+    );
+    await say(MALLORY);
+    await stored(2);
+    expect(heard()).toEqual([ALICE, MALLORY]);
+  });
+
+  it("ends after a restart too once the time is up", async () => {
+    await come(MALLORY);
+    await posted(2);
+    await restart();
+    await until(() => database.status === "transcribing", 1_000);
+    expect(heard()).toEqual([ALICE]);
+  });
+
+  it("tells them after a restart when it hadn't been said, or nobody knows", async () => {
+    await restart();
+    await come(MALLORY);
+    await posted(2);
+    expect(said()[1]).toEqual([VOICE, NOT_YOU]);
+    await writeFile(path.join(sessionDir, "waiting.json"), "{");
+    await restart();
+    await posted(3);
+    expect(said()[2]).toEqual([VOICE, NOT_YOU]);
+  });
+
+  it("keeps waiting for them when voice drops meanwhile", async () => {
+    await come(MALLORY);
+    await posted(2);
+    gateway.joins.length = 0;
+    setVoice(VoiceConnectionStatus.Signalling);
+    await vi.advanceTimersByTimeAsync(1_000);
+    setVoice(VoiceConnectionStatus.Ready);
+    await say(MALLORY);
+    expect(heard()).toEqual([ALICE]);
+    await come(ALICE);
+    await say(ALICE);
+    await stored(2);
+    expect(database.status).toBe("recording");
+  });
+
+  it("keeps waiting through a new gateway session with only others there", async () => {
+    gateway.drop(false);
+    gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
+    await until(() => gateway.identified === 2 && isInVoice(MALLORY));
+    await say(MALLORY);
+    expect(database.status).toBe("recording");
+    expect(heard()).toEqual([ALICE]);
+    await come(ALICE);
+    await until(() => gateway.posts.some((post) => post === EVERYONE || post === BACK));
+    await say(ALICE);
+    await stored(2);
   });
 });
