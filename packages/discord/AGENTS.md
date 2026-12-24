@@ -338,9 +338,13 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   every 10 seconds. While someone unmuted is there and no packet could be read from
   anybody for 5 minutes (15 once she heard someone on this connection), she connects
   to voice again without leaving the channel (`reconnect` in `voice-connection.ts`),
-  once until she hears somebody. Nobody is told, unless she doesn't get back: then
-  it is a lost connection like any other. After 2 more minutes she posts that she
-  hears nobody. A server-deafened Libby says so at once.
+  once until she hears somebody. She asks to join in the same tick, so that a table
+  that was only quiet misses next to nothing. Nobody is told, unless she isn't back
+  after 15 seconds: then it is a lost connection like any other. After 2 more minutes
+  she posts that she hears nobody, which a quiet table reads too: it must not claim a
+  fault. The watch goes by `isRecording()`, never by `mayRecord()`, which can end a wait
+  for people. So it does nothing before she is in voice, during such a wait or while it
+  is checked who is there, nor for 2 minutes after a new gateway session. A server-deafened Libby says so at once.
 - No failed Discord reply keeps `/start` from recording. What a session has to say
   goes to the channel `/start` was run in, then to the voice channel's chat when
   that one refuses it, then in a DM to whoever ran `/start`.

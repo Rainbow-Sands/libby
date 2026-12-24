@@ -91,6 +91,7 @@ const voice = vi.hoisted(() => ({
     stop: ReturnType<typeof vi.fn>;
     mayRecord: ReturnType<typeof vi.fn>;
     voiceReplaced: ReturnType<typeof vi.fn>;
+    isRecording: ReturnType<typeof vi.fn>;
     reconnect: ReturnType<typeof vi.fn>;
     guildGone: ReturnType<typeof vi.fn>;
     unsureForGood: ReturnType<typeof vi.fn>;
@@ -194,6 +195,7 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
         | "mayRecord"
         | "awaySince"
         | "voiceReplaced"
+        | "isRecording"
         | "reconnect"
         | "guildGone"
         | "unsureForGood"
@@ -216,7 +218,8 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
         mayRecord,
         awaySince: vi.fn((): Date | null => null),
         voiceReplaced: vi.fn(),
-        reconnect: vi.fn(),
+        isRecording: vi.fn(() => mayRecord()),
+        reconnect: vi.fn(() => true),
         guildGone: vi.fn(),
         unsureForGood: vi.fn(),
         awaitPeople: vi.fn(),
@@ -3935,6 +3938,33 @@ describe("a recording that gets no audio", () => {
       await vi.advanceTimersByTimeAsync(MINUTE);
     }
     expect(supervisor.reconnect).toHaveBeenCalledOnce();
+    await runUntilSettled(session.end());
+  });
+
+  it("doesn't connect again for audio that only the encoder doesn't take", async () => {
+    const { receiver, supervisor, session } = attach();
+    voice.cannotSpawn = true;
+    for (let i = 0; i < 20; i++) {
+      receiver.speak("alice");
+      await vi.advanceTimersByTimeAsync(10_000);
+      receiver.speak("alice", packet("lost"));
+      await settle();
+      receiver.fallSilent("alice");
+      await vi.advanceTimersByTimeAsync(MINUTE);
+    }
+    expect(supervisor.reconnect).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+    await runUntilSettled(session.end());
+  });
+
+  it("only looks: whether she may record is asked by nobody", async () => {
+    const { supervisor, session } = attach();
+    supervisor.isRecording.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    supervisor.mayRecord.mockClear();
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(supervisor.mayRecord).not.toHaveBeenCalled();
+    expect(supervisor.reconnect).not.toHaveBeenCalled();
     await runUntilSettled(session.end());
   });
 

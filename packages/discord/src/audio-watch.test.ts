@@ -8,12 +8,13 @@ const person = (voice: Record<string, boolean> = {}, bot = false) => ({
 });
 
 function watch() {
-  const state = { deaf: false, recording: true, people: [person()] };
-  const reconnect = vi.fn();
+  const state = { deaf: false, connected: true, recording: true, people: [person()] };
+  const reconnect = vi.fn(() => true);
   const warnings: { message: string; wanted: () => boolean }[] = [];
   const watched = watchForAudio({
     bot: () => ({ serverDeaf: state.deaf }),
     people: () => state.people as never,
+    connected: () => state.connected,
     recording: () => state.recording,
     reconnect,
     warn: (message, wanted) => void warnings.push({ message, wanted }),
@@ -103,9 +104,9 @@ describe("in voice without any audio", () => {
     const { state, heard, reconnect, warnings } = watch();
     heard();
     pass(4);
-    state.recording = false;
+    state.connected = state.recording = false;
     pass(1);
-    state.recording = true;
+    state.connected = state.recording = true;
     // It says nothing about this connection that the last one was heard.
     pass(5);
     expect(reconnect).toHaveBeenCalledOnce();
@@ -127,6 +128,46 @@ describe("in voice without any audio", () => {
     pass(1.5);
     expect(reconnect).toHaveBeenCalledOnce();
     expect(warnings.map(({ message }) => message)).toEqual([unheardWarning(5)]);
+  });
+
+  it("doesn't take a break for a new connection, or count it", () => {
+    const { state, heard, reconnect } = watch();
+    heard();
+    pass(10);
+    // Everyone leaves, and she waits for them.
+    state.recording = false;
+    pass(60);
+    state.recording = true;
+    pass(14.5);
+    expect(reconnect).not.toHaveBeenCalled();
+    pass(0.5);
+    expect(reconnect).toHaveBeenCalledOnce();
+  });
+
+  it("tries later when it isn't the moment to connect again", () => {
+    const { reconnect, warnings } = watch();
+    reconnect.mockReturnValue(false);
+    pass(8);
+    expect(warnings).toEqual([]);
+    reconnect.mockClear();
+    reconnect.mockReturnValue(true);
+    pass(1);
+    expect(reconnect).toHaveBeenCalledOnce();
+    expect(warnings).toEqual([]);
+    pass(1.5);
+    expect(warnings).toHaveLength(1);
+  });
+
+  it("never connects again more than once in 15 minutes, however briefly that helps", () => {
+    const { heard, reconnect } = watch();
+    // Every new connection brings a little audio, and then none.
+    reconnect.mockImplementation(() => {
+      setTimeout(heard, 2_000);
+      return true;
+    });
+    pass(5 + 3 * 60);
+    expect(reconnect.mock.calls.length).toBeGreaterThan(8);
+    expect(reconnect.mock.calls.length).toBeLessThanOrEqual(1 + (3 * 60) / 15);
   });
 
   it("does nothing once the recording has ended", () => {

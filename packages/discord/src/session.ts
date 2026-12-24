@@ -1281,8 +1281,11 @@ export function attachRecordingSession(
       heardAll = false;
       restarts.failed(userId, 0);
       // Closing the stream resumes them.
-      if (awaiting) awaiting.destroy();
-      else resumeSpeaker(userId);
+      if (awaiting) {
+        // Heard, though not recorded: another connection wouldn't help.
+        audioWatch.heard();
+        awaiting.destroy();
+      } else resumeSpeaker(userId);
       return;
     }
     awaitingPacket.delete(userId);
@@ -1746,10 +1749,8 @@ export function attachRecordingSession(
       const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelWatch.channelId);
       return channel?.isVoiceBased() ? [...channel.members.values()] : [];
     },
-    recording: () =>
-      connection.state.status === VoiceConnectionStatus.Ready &&
-      isGatewayUp(client.guilds.cache.get(guildId)) &&
-      voice.mayRecord(),
+    connected: () => connection.state.status === VoiceConnectionStatus.Ready,
+    recording: () => voice.isRecording() && isGatewayUp(client.guilds.cache.get(guildId)),
     reconnect: voice.reconnect,
     warn: (message, wanted) =>
       void postUntilSent(

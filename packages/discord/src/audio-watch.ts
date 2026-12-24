@@ -19,10 +19,13 @@ export interface AudioWatchOptions {
   bot: () => Pick<VoiceState, "serverDeaf"> | null;
   // Everyone in the voice channel, bots included.
   people: () => Pick<GuildMember, "user" | "voice">[];
-  // Whether Libby is in voice, and would record whoever speaks.
+  // Whether her voice connection stands.
+  connected: () => boolean;
+  // Whether she would also record whoever speaks. Asking must change nothing.
   recording: () => boolean;
-  // Connects to voice again without a word, in the same session.
-  reconnect: () => void;
+  // Connects to voice again without a word, in the same session. Returns false if
+  // that has to wait.
+  reconnect: () => boolean;
   // Posts the warning, for as long as it is wanted. Must not reject.
   warn: (message: string, wanted: () => boolean) => void;
 }
@@ -43,6 +46,7 @@ export interface AudioWatch {
 export function watchForAudio({
   bot,
   people,
+  connected,
   recording,
   reconnect,
   warn,
@@ -71,8 +75,9 @@ export function watchForAudio({
     if (!recording()) {
       // On its way back from reconnect(), which is part of the same silence.
       if (!back && now - reconnectedAt! < AFTER_RECONNECT_MS) return;
-      // Whatever was heard before says nothing about the next connection.
-      heardBefore = false;
+      // Whatever was heard before says nothing about the next connection. When she only
+      // waited for people to come back, it is still the same one.
+      if (!connected()) heardBefore = false;
       quietSince = now;
       return;
     }
@@ -87,9 +92,9 @@ export function watchForAudio({
     const quietMs = now - quietSince;
     if (warned || quietMs < (heardBefore ? HEARD_BEFORE_MS : NEVER_HEARD_MS)) return;
     if (reconnectedAt === null) {
+      if (!reconnect()) return;
       reconnectedAt = now;
       back = false;
-      reconnect();
       return;
     }
     if (now - reconnectedAt < AFTER_RECONNECT_MS) return;

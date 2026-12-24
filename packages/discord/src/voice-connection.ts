@@ -370,9 +370,12 @@ export interface SupervisedVoice {
   // bot isn't among them, it has to rejoin, and whether someone removed it
   // isn't known.
   voiceReplaced: (channelId: string | null, lostAt?: number | null) => void;
+  // Whether it is recording. Unlike mayRecord, asking changes nothing.
+  isRecording: () => boolean;
   // Connects to voice again without leaving the channel, for a connection that
-  // brings no audio. Nobody is told unless Libby doesn't get back at once.
-  reconnect: () => void;
+  // brings no audio. Nobody is told unless Libby doesn't get back at once. Returns
+  // false if this isn't the moment for it.
+  reconnect: () => boolean;
   // The bot was removed from the server.
   guildGone: () => void;
   // Whether the people there belong to the session can't be found out: ends it.
@@ -494,8 +497,8 @@ export function superviseVoiceConnection(
   let recovering = false;
   // The connection was dropped by dropOut, not by the library.
   let droppedHere = false;
-  // It was dropped by reconnect, and nobody needs to know yet.
-  let quietly = false;
+  // It was dropped by reconnect, which asks to join again at once.
+  let reconnecting = false;
 
   // When the connection was found not Ready, until the bot records again.
   let outageSince: number | null = restart?.awaySince.getTime() ?? null;
@@ -603,12 +606,6 @@ export function superviseVoiceConnection(
       console.error(`[session] could not post voice status — ${label}:`, error);
       if (about === outage && warning === "posting") warning = "failed";
     }
-  };
-
-  const tell = () => {
-    quietly = false;
-    if (warning === "none" || warning === "failed") void warn();
-    nowAway();
   };
 
   const unconfirm = () => {
@@ -755,7 +752,6 @@ export function superviseVoiceConnection(
     if (wasReady) backAt = performance.now();
     wasReady = true;
     droppedHere = false;
-    quietly = false;
     readyAt = performance.now();
     if (stopped || (outageSince === null && joined)) return;
     noteLongOutage();
@@ -820,7 +816,8 @@ export function superviseVoiceConnection(
   // session whose people are still there.
   const rejoinUntilReady = async () => {
     console.warn(`[session] voice connection disconnected, rejoining — ${label}`);
-    if (!quietly) tell();
+    if (warning === "none" || warning === "failed") void warn();
+    nowAway();
     let gatewayWasDown = false;
     const backoff = () => {
       const ms = Math.min(t.rejoinBackoffMs * 2 ** Math.min(attempt - 1, 20), t.maxRejoinBackoffMs);
@@ -837,7 +834,6 @@ export function superviseVoiceConnection(
       }
       if (!gatewayUp()) {
         gatewayWasDown = true;
-        if (quietly) tell();
         attempt = 0;
         await sleep(t.gatewayPollMs);
         continue;
@@ -855,7 +851,6 @@ export function superviseVoiceConnection(
       }
       noteLongOutage();
       if (unconfirmed) {
-        if (quietly) tell();
         const who = company();
         if (who === "strangers" && !waitsForPeople()) {
           giveUp(STRANGERS_REASON);
@@ -886,7 +881,6 @@ export function superviseVoiceConnection(
       if (!gatewayUp() || "lost" in now) continue;
       if (unconfirmed && company() !== "known") continue;
       const isBack = rejoin(now.channelId) && (await readyWithin(t.readyTimeoutMs));
-      if (!isBack && quietly) tell();
       if (!isBack) await backoff();
       attempt++;
       if (isBack) break;
@@ -897,8 +891,14 @@ export function superviseVoiceConnection(
     if (recovering || stopped) return;
     recovering = true;
     try {
+      if (reconnecting) {
+        // Without the waits below, so that little is missed if somebody begins to talk.
+        reconnecting = false;
+        const { channelId } = connection.joinConfig;
+        if (channelId) rejoin(channelId);
+      }
       // Nothing for the library to recover from a connection dropped here.
-      const reconnecting =
+      const underWay =
         connection.state.status !== VoiceConnectionStatus.Disconnected ||
         (!droppedHere &&
           (await Promise.race([
@@ -906,7 +906,7 @@ export function superviseVoiceConnection(
             reachesWithin(VoiceConnectionStatus.Connecting, t.reconnectGraceMs),
           ])));
       droppedHere = false;
-      if (reconnecting && (await readyWithin(t.readyTimeoutMs))) {
+      if (underWay && (await readyWithin(t.readyTimeoutMs))) {
         return;
       }
       if (stopped || isDestroyed() || isReady()) return;
@@ -964,10 +964,18 @@ export function superviseVoiceConnection(
     };
   };
   const reconnect = () => {
-    if (stopped || !isReady() || !gatewayUp()) return;
+    if (!isRecording() || !isReady() || !gatewayUp() || "lost" in rejoinable()) return false;
+    // A drop now would count as one in which something may have been missed.
+    if (
+      newGatewaySessionAt !== null &&
+      performance.now() - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
+    ) {
+      return false;
+    }
     console.warn(`[session] connecting to voice again — ${label}`);
-    quietly = true;
+    reconnecting = true;
     drop();
+    return true;
   };
   // A bot whose voice connection outlived the gateway session is in voice
   // under the old one, and a removal would look like Discord dropping that
@@ -1079,6 +1087,7 @@ export function superviseVoiceConnection(
     mayRecord,
     awaySince,
     voiceReplaced,
+    isRecording,
     reconnect,
     guildGone: () => giveUp(REMOVED_REASON),
     unsureForGood,

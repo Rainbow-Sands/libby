@@ -1380,8 +1380,10 @@ describe("connecting again for a connection that brings no audio", () => {
     const { connection, joins, notify, onLost, onUnconfirmed, reconnect, mayRecord } = start(
       () => true,
     );
-    reconnect();
+    expect(reconnect()).toBe(true);
     expect(connection.state.status).not.toBe(VoiceConnectionStatus.Ready);
+    // In the same tick: whoever begins to talk now is missed until she is back.
+    expect(joins).toEqual(["channel-1"]);
     await vi.waitFor(() => expect(connection.state.status).toBe(VoiceConnectionStatus.Ready));
     await sleep(50);
     // It never leaves, which would look like a removal.
@@ -1409,7 +1411,7 @@ describe("connecting again for a connection that brings no audio", () => {
 
   it("tells people when Discord goes away meanwhile", async () => {
     let up = true;
-    const { notify, reconnect } = start(() => true, { gatewayUp: () => up });
+    const { notify, reconnect } = start(() => false, { gatewayUp: () => up });
     reconnect();
     up = false;
     await vi.waitFor(() => expect(notify).toHaveBeenCalledExactlyOnceWith(VOICE_LOST_WARNING));
@@ -1423,6 +1425,43 @@ describe("connecting again for a connection that brings no audio", () => {
     const { length } = removed.joins;
     await sleep(50);
     expect(removed.joins).toHaveLength(length);
+  });
+
+  it("asks once, and takes only the leave of a real removal for one", async () => {
+    const { joins, voiceState, onLost, reconnect } = start(() => true);
+    reconnect();
+    voiceState("channel-1");
+    await sleep(50);
+    expect(joins).toEqual(["channel-1"]);
+    expect(onLost).not.toHaveBeenCalled();
+    voiceState(null);
+    expect(onLost).toHaveBeenCalledExactlyOnceWith(REMOVED_REASON);
+  });
+
+  it("leaves a wait for people alone, and never ends it by looking", async () => {
+    const { connection, joins, awaitPeople, isRecording, onResumed, reconnect } = start(() => true);
+    awaitPeople();
+    expect(isRecording()).toBe(false);
+    expect(reconnect()).toBe(false);
+    await sleep(20);
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+    expect(joins).toEqual([]);
+    expect(onResumed).not.toHaveBeenCalled();
+  });
+
+  it("isn't done before she could record anyone", () => {
+    const { joins, isRecording, reconnect } = start(() => true, { onJoined: vi.fn() });
+    expect(isRecording()).toBe(false);
+    expect(reconnect()).toBe(false);
+    expect(joins).toEqual([]);
+  });
+
+  it("isn't done right after a new gateway session, when a drop would have to be checked", () => {
+    const { connection, isRecording, voiceReplaced, reconnect } = start(() => true);
+    voiceReplaced("channel-1");
+    expect(isRecording()).toBe(true);
+    expect(reconnect()).toBe(false);
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
   });
 
   it("does nothing once the session has ended, or without Discord", async () => {
