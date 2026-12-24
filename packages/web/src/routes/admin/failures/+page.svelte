@@ -20,6 +20,7 @@
     world: "World update failed",
     "world-stuck": "World update stuck",
     unused: "Unused clips",
+    undeleted: "Clip not deleted",
     "links-stopped": "Recap links stopped",
     "backfill-stopped": "Recap rewrite stopped",
   } as const;
@@ -83,12 +84,13 @@
 <div class="panel">
   <h1>Failures</h1>
   <p class="muted">
-    Sessions in every campaign that Libby couldn't finish, finished with gaps in the transcript, couldn't use every clip of,
-    couldn't rewrite after a change in Who's who, couldn't add to the world, stopped making progress on (no change for 2 hours, or a recording that
-    has sent no clip and no heartbeat for {data.recordingStallMinutes} minutes), or is holding until an AI setting is fixed or an AI service answers or has room again.
-    Mark one handled once you've dealt with it; it comes back if a later attempt fails too. A hold
-    clears itself once its setting is fixed, an outage once the service answers, a busy service
-    once it has room, and a slow service once it answers in time or its few resends are used up.
+    Everything in Libby's campaigns that needs a site admin's attention, such as sessions she couldn't
+    finish, gaps in a transcript, or a service or setting that holds her up. Each entry says what
+    happened and what to check.
+  </p>
+  <p class="muted">
+    Some entries clear themselves once the cause is gone. Mark the others handled once you've dealt
+    with them. They come back if something new goes wrong.
   </p>
 
   <nav class="views" aria-label="Filter failures">
@@ -386,7 +388,7 @@
     <p class="empty">
       {data.view === "handled"
         ? "Nothing has been marked handled yet."
-        : "Nothing needs a look. No session or world update has failed, lost audio or stalled."}
+        : "Nothing needs a look right now."}
     </p>
   {:else}
     <ul class="problems">
@@ -402,7 +404,7 @@
                   ? "Waiting since"
                   : problem.kind === "partial"
                     ? "Finished"
-                    : problem.kind === "unused"
+                    : problem.kind === "unused" || problem.kind === "undeleted"
                       ? "Found"
                       : "Failed"}
               <LocalTime value={problem.at} format={ago} /></span
@@ -424,6 +426,11 @@
               {#if problem.fix.href}<a href={problem.fix.href}>{problem.fix.label}</a>{/if}
             </p>
             {#each problem.fix.also?.split("\n\n") ?? [] as paragraph}<p class="fix">{paragraph}</p>{/each}
+            {#if problem.clipIds}
+              <ul class="clip-ids">
+                {#each problem.clipIds as id (id)}<li><code class="url">{id}</code></li>{/each}
+              </ul>
+            {/if}
           {/if}
           {#if problem.folder && !problem.handledAt}
             <p class="fix"><strong>Folder:</strong> <code class="url">{problem.folder}</code></p>
@@ -543,6 +550,7 @@
   }
   .problem.kind-names,
   .problem.kind-unused,
+  .problem.kind-undeleted,
   .problem.kind-partial {
     border-left-color: var(--warn);
   }
@@ -574,6 +582,11 @@
     font-family: var(--font-mono);
     font-size: 0.85rem;
     overflow-wrap: anywhere;
+  }
+  .clip-ids {
+    margin: 0.25rem 0 0;
+    padding: 0;
+    list-style: none;
   }
   .next-check {
     margin: 0.4rem 0 0;
@@ -630,6 +643,7 @@
   }
   .kind-names .kind,
   .kind-unused .kind,
+  .kind-undeleted .kind,
   .kind-partial .kind {
     color: var(--warn);
     background: var(--warn-soft);

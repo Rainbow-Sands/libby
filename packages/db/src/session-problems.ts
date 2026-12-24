@@ -44,6 +44,7 @@ import {
   recapLeftOutSql,
 } from "./speaker-naming.ts";
 import { heldForOutageSql, shownStorageOutageSql } from "./storage-outages.ts";
+import { openUndeletedClipsSql } from "./undeleted-clips.ts";
 import { laterSessionApplied, worldUpdateRetry } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
@@ -588,6 +589,7 @@ export function openSessionProblemsCountQuery(): SQL {
           where ${w.status} = 'failed' and not ${worldUpdateHandled}
             and ${worldUpdateRetry} <> 'notes-withheld')
       + (select count(*) from ${unusedClips} where ${unusedClips.clips} > 0 and ${unusedClips.handledAt} is null)
+      + (select count(*) from (${openUndeletedClipsSql()}) undeleted)
       + (select count(*) from storage_away)
       + (select count(*) from (${stoppedWorkQuery()}) stopped_work)
     )::int as count

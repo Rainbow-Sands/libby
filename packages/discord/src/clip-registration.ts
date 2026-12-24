@@ -2,10 +2,12 @@ import { SessionNotRecordingError } from "@rainbot/db";
 
 // What came of telling Postgres about a new clip.
 // - registered: it has a row, so its audio can be saved.
-// - refused: Postgres answered that the session no longer records.
+// - ended: Postgres answered that the session is there and its recording ended.
+// - refused: Postgres answered that it doesn't record this session, and doesn't
+//   say that it ended: it isn't in this database.
 // - unregistered: recording stopped before Postgres answered. The clip keeps
 //   its file and sidecar, and is registered at shutdown or by recovery.
-export type Registration = "registered" | "refused" | "unregistered";
+export type Registration = "registered" | "ended" | "refused" | "unregistered";
 
 // Waits between attempts; the last one repeats for as long as it takes.
 export const REGISTRATION_RETRY_DELAYS_MS: readonly number[] = [
@@ -44,7 +46,8 @@ export async function registerClip(
             if (refused || attempt === 0) {
               console.error(`[session] could not register segment ${segmentId}:`, error);
             }
-            return refused ? "refused" : null;
+            if (!refused) return null;
+            return error.ended ? "ended" : "refused";
           },
         ),
         givenUp,

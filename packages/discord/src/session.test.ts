@@ -43,7 +43,13 @@ const db = vi.hoisted(() => ({
   saveRecordingChannel: vi.fn(async () => {}),
   recordRecordingHeartbeat: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(async () => []),
-  SessionNotRecordingError: class SessionNotRecordingError extends Error {},
+  SessionNotRecordingError: class SessionNotRecordingError extends Error {
+    ended: boolean;
+    constructor(ended = true) {
+      super("no longer recording");
+      this.ended = ended;
+    }
+  },
 }));
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
@@ -607,6 +613,15 @@ describe("whether nobody spoke", () => {
     expect(heardAll()).toBe(false);
   });
 
+  it("is not when someone spoke after something else had ended the session", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new db.SessionNotRecordingError());
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("hello"));
+    await settle();
+    await session.end();
+    expect(heardAll()).toBe(false);
+  });
+
   it("is not when a clip could not be registered while it was recorded", async () => {
     const { receiver, session } = attach();
     worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
@@ -718,13 +733,89 @@ describe("an activation", () => {
     });
   });
 
-  it("ends the session when the database answers that it no longer records, keeping the clip", async () => {
+  it("ends the session when the database answers that it no longer records, and keeps nothing of clips begun since", async () => {
+    const bobs = deferred();
+    worker.registerAudioSegment.mockImplementation(async (_s, _r, { userId }) => {
+      // Bob's answer comes when the session is ending already.
+      if (userId === "bob") await bobs.promise;
+      throw new db.SessionNotRecordingError();
+    });
+    const { receiver } = attach();
+
+    receiver.speak("bob", packet("me too"));
+    receiver.speak("alice", packet("said after the end"));
+    await settle();
+    receiver.speak("alice", packet("too late"));
+    bobs.resolve();
+    await settle();
+
+    expect(events).toContain("left voice");
+    expect(events).toContain("saved leftover clips");
+    expect(voice.encoders).toHaveLength(2);
+    for (const { outputPath } of voice.encoders) expect(existsSync(outputPath)).toBe(false);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    "notes a clip begun after the end before deleting it, for as long as the disk refuses (%s)",
+    async (refuses) => {
+      worker.registerAudioSegment.mockRejectedValue(new db.SessionNotRecordingError());
+      const { receiver } = attach();
+      const notes: ReturnType<typeof readRemovedClips>[] = [];
+      const refuse = async () => {
+        notes.push(readRemovedClips(sessionDir));
+        return false;
+      };
+      if (refuses) {
+        clipFiles.removeClip.mockImplementation(refuse);
+        clipFiles.removeStrangersClips.mockResolvedValue(false);
+      } else clipFiles.removeClip.mockImplementationOnce(refuse);
+
+      receiver.speak("alice", packet("said after the end"));
+      await settle();
+
+      const { segmentId } = worker.registerAudioSegment.mock.calls[0][2];
+      expect(notes[0]).toEqual([segmentId]);
+      expect(clipFiles.saveUnsavedClips.mock.calls[0]![3].skip).toContain(segmentId);
+      expect(existsSync(voice.encoders[0].outputPath)).toBe(refuses);
+      expect(readRemovedClips(sessionDir)).toEqual(refuses ? [segmentId] : null);
+    },
+  );
+
+  it("deletes a clip begun after the end at once also when nothing is in it", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new db.SessionNotRecordingError());
+    clipFiles.checkClipAudio.mockReturnValue("empty");
+    // The database goes away before the session can be closed.
+    const database = deferred();
+    worker.beginSessionShutdown.mockImplementation(() => database.promise);
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("(cough)"));
+    await settle();
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(false);
+    database.resolve();
+    await session.end();
+  });
+
+  it("keeps a clip of a session that isn't in the database, and doesn't note it", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new db.SessionNotRecordingError(false));
+    const { receiver } = attach();
+    receiver.speak("alice", packet("said during the session"));
+    await settle();
+    expect(events).toContain("left voice");
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(true);
+    expect(readRemovedClips(sessionDir)).toBeNull();
+    expect(clipFiles.saveUnsavedClips.mock.calls[0]![3].skip.size).toBe(0);
+  });
+
+  it("keeps a clip refused after an outage, which may have begun before the end", async () => {
+    worker.registerAudioSegment.mockRejectedValueOnce(new Error("connection refused"));
     worker.registerAudioSegment.mockRejectedValue(new db.SessionNotRecordingError());
     const { receiver } = attach();
 
     receiver.speak("alice", packet("said before anyone knew"));
     await settle();
-    receiver.speak("alice", packet("too late"));
+    await vi.advanceTimersByTimeAsync(1_000);
     await settle();
 
     const [encoder] = voice.encoders;
@@ -739,8 +830,52 @@ describe("an activation", () => {
       expect.objectContaining({ userId: "alice", endedAt: expect.any(String) }),
     );
     expect(events.indexOf("saved leftover clips")).toBeGreaterThan(events.indexOf("left voice"));
+    expect(readRemovedClips(sessionDir)).toBeNull();
+    expect(clipFiles.saveUnsavedClips.mock.calls[0]![3].skip.size).toBe(0);
     expect(worker.completeAudioSegment).not.toHaveBeenCalled();
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("keeps nothing of a clip whose refusal comes after a beat found the session closed", async () => {
+    const answer = deferred();
+    const { receiver } = attach();
+    await settle();
+    db.recordRecordingHeartbeat.mockResolvedValue(false);
+    worker.registerAudioSegment.mockImplementation(async () => {
+      await answer.promise;
+      throw new db.SessionNotRecordingError();
+    });
+    await vi.advanceTimersByTimeAsync(59_900);
+    receiver.speak("alice", packet("said after the end"));
+    await vi.advanceTimersByTimeAsync(100);
+    await settle();
+    expect(events).toContain("left voice");
+
+    answer.resolve();
+    await settle();
+
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(false);
+  });
+
+  it("keeps a clip refused because this bot is ending the session itself", async () => {
+    const answer = deferred();
+    worker.registerAudioSegment.mockImplementation(async () => {
+      await answer.promise;
+      throw new db.SessionNotRecordingError();
+    });
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("the last words"));
+    await settle();
+
+    const ending = session.end();
+    answer.resolve();
+    await ending;
+
+    const [encoder] = voice.encoders;
+    expect(clipAudio(encoder)).toBe("the last words");
+    expect(readRemovedClips(sessionDir)).toBeNull();
+    expect(existsSync(encoder.outputPath)).toBe(true);
+    expect(clipFiles.saveUnsavedClips.mock.calls[0]![3].skip.size).toBe(0);
   });
 
   it("keeps recording while the database is down, and saves the clip once it is back", async () => {

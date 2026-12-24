@@ -23,6 +23,7 @@ import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 import { removeStopNotes } from "./stop-mark.ts";
+import { noteUndeletedClips } from "./undeleted-clips.ts";
 import { noteAllUnusedClips } from "./unused-clips.ts";
 
 export const RETRY_INTERVAL_MS = 5 * 60_000;
@@ -75,6 +76,7 @@ export async function retryUnsavedClips(root: string, signal?: AbortSignal): Pro
       console.error(`[clips] could not retry unsaved clips of session ${sessionId}:`, error);
     }
   }
+  await noteUndeletedClips(root);
   await settleLostClips(signal);
   await transcribeLateSessions(signal);
 }

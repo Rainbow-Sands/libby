@@ -12,16 +12,18 @@ import {
   listStorageOutages,
   listStoppedWork,
   listStuckWorldUpdates,
+  listUndeletedClips,
   listUnusedClips,
   markSessionProblemHandled,
-  recordingStallMs,
   markWorldHeadHandled,
   markWorldUpdateHandled,
+  markUndeletedClipsHandled,
   markUnusedClipsHandled,
   maxHoldText,
   reopenSessionProblem,
   reopenWorldHead,
   reopenWorldUpdate,
+  reopenUndeletedClips,
   reopenUnusedClips,
   restartStoppedWork,
   restartStuckRun,
@@ -68,6 +70,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     stoppedWork,
     stuckUploads,
     audioSettings,
+    undeletedClips,
   ] = await Promise.all([
     listSessionProblems(),
     listAiSettingsWaits(),
@@ -82,6 +85,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listStoppedWork(),
     listStuckUploads(now),
     audioWarnings(),
+    listUndeletedClips(),
   ]);
   const maxHold = maxHoldText();
   const problems = toFailureViews(
@@ -96,6 +100,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     maxHold,
     unusedClips,
     stoppedWork,
+    undeletedClips,
   );
   // Outages, busy providers and slow ones are listed apart from the
   // problems, each provider and job counted once, the way the header's badge counts them
@@ -160,25 +165,27 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     sharedBucket: view === "handled" ? null : sharedBucket,
     uploads: view === "handled" ? [] : uploads,
     uploadsError: view === "handled" ? null : uploadsError,
-    recordingStallMinutes: recordingStallMs() / 60_000,
   };
 };
 
 const CAMPAIGN_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const SESSION_ID = /^[\w-]{1,30}$/;
 
+const SESSION_KINDS = ["world", "world-stuck", "unused", "undeleted"] as const;
+
 type ProblemKey =
   | { kind: SessionProblemKind; runId: string }
   // A failed world update belongs to its session, not to a run, and so does a
   // world chain stopped at a session from before session notes, and clips the
-  // bot couldn't use.
-  | { kind: "world" | "world-stuck" | "unused"; sessionId: string };
+  // bot couldn't use or can't delete.
+  | { kind: (typeof SESSION_KINDS)[number]; sessionId: string };
 
 function problemKey(formData: FormData): ProblemKey | null {
   const kind = formData.get("kind");
-  if (kind === "world" || kind === "world-stuck" || kind === "unused") {
+  const sessionKind = SESSION_KINDS.find((one) => one === kind);
+  if (sessionKind) {
     const sessionId = String(formData.get("sessionId") ?? "");
-    return SESSION_ID.test(sessionId) ? { kind, sessionId } : null;
+    return SESSION_ID.test(sessionId) ? { kind: sessionKind, sessionId } : null;
   }
   const runId = String(formData.get("runId") ?? "");
   if (!/^[0-9a-f-]{36}$/i.test(runId)) return null;
@@ -311,6 +318,7 @@ export const actions: Actions = {
     if (!("sessionId" in key)) await markSessionProblemHandled(key.runId, key.kind, userId);
     else if (key.kind === "world") await markWorldUpdateHandled(key.sessionId, userId);
     else if (key.kind === "unused") await markUnusedClipsHandled(key.sessionId, userId);
+    else if (key.kind === "undeleted") await markUndeletedClipsHandled(key.sessionId, userId);
     else await markWorldHeadHandled(key.sessionId, userId);
     return { handled: keyOf(key) };
   },
@@ -321,6 +329,7 @@ export const actions: Actions = {
     if (!("sessionId" in key)) await reopenSessionProblem(key.runId, key.kind);
     else if (key.kind === "world") await reopenWorldUpdate(key.sessionId);
     else if (key.kind === "unused") await reopenUnusedClips(key.sessionId);
+    else if (key.kind === "undeleted") await reopenUndeletedClips(key.sessionId);
     else await reopenWorldHead(key.sessionId);
     return { reopened: keyOf(key) };
   },

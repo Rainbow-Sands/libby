@@ -465,11 +465,16 @@ describe("toProblemView", () => {
 
   it("says how long a stuck run has gone without progress and offers to restart it", () => {
     const stuck = toProblemView(
-      problem({ kind: "stuck", sessionStatus: "summarizing", error: null }),
+      problem({
+        kind: "stuck",
+        sessionStatus: "summarizing",
+        error: null,
+        at: new Date("2026-12-18T17:00:00Z"),
+      }),
       now,
     );
     expect(stuck.reason).toBe(
-      "Libby hasn't made progress on this session for 1 hour. The worker may have stopped or lost its job.",
+      "Libby hasn't made progress on this session for 3 hours. The worker may have stopped or lost its job. Libby lists a session here after 2 hours without progress.",
     );
     expect(stuck.retry).toMatchObject({
       action: "restartStuck",
@@ -477,7 +482,7 @@ describe("toProblemView", () => {
       label: "Restart this step",
       fields: {
         runId: "aaaaaaaa-0000-0000-0000-000000000001",
-        lastProgress: String(new Date("2026-12-18T19:00:00Z").getTime()),
+        lastProgress: String(new Date("2026-12-18T17:00:00Z").getTime()),
       },
     });
     expect(stuck.retry?.confirm).toContain("from writing the recap");
@@ -525,6 +530,19 @@ describe("toProblemView", () => {
     expect(waiting(0).retry).not.toHaveProperty("quiet");
   });
 
+  it("doesn't say when it lists a session whose tracks wait to be cut, which has another rule", () => {
+    const waiting = problem({
+      kind: "stuck",
+      sessionStatus: "transcribing",
+      error: null,
+      at: new Date("2026-12-17T20:00:00Z"),
+      unsplitTracks: 2,
+    });
+    expect(toProblemView(waiting, now).reason).toMatch(
+      /The worker may have stopped or lost its job\.$/,
+    );
+  });
+
   it("says a room recording's speaker detection has no job left, and offers to run it again", () => {
     const detecting = toProblemView(
       problem({
@@ -540,7 +558,7 @@ describe("toProblemView", () => {
     );
     expect(detecting.step).toBe("Finding who is speaking");
     expect(detecting.reason).toBe(
-      "Libby hasn't made progress finding who is speaking in this recording for 3 hours, and no job is working on it now. The worker may have stopped or lost its job.",
+      "Libby hasn't made progress finding who is speaking in this recording for 3 hours, and no job is working on it now. The worker may have stopped or lost its job. Libby lists a session here after 2 hours without progress.",
     );
     expect(detecting.retry).toMatchObject({
       action: "restartStuck",
@@ -567,13 +585,28 @@ describe("toProblemView", () => {
       now,
     );
     expect(recording.reason).toBe(
-      "Libby hasn't heard from this recording for 30 hours: no new clip and no heartbeat from the Discord bot. The bot may have crashed or lost it.",
+      "Libby hasn't heard from this recording for 30 hours: no new clip and no heartbeat from the Discord bot. The bot may have crashed or lost it. Libby lists a recording here after 30 minutes without a new clip or a heartbeat.",
     );
     expect(recording.retry).toMatchObject({
       action: "stopRecording",
       formAction: "?/stopRecording",
       label: "Stop and process what was saved",
     });
+  });
+
+  it("says when a session still closing is listed", () => {
+    const closing = toProblemView(
+      problem({
+        kind: "stuck",
+        sessionStatus: "closing",
+        step: "closing",
+        at: new Date("2026-12-17T14:00:00Z"),
+      }),
+      now,
+    );
+    expect(closing.reason).toBe(
+      "Libby has been closing this session for 30 hours. The Discord bot may have lost it. Libby lists a session here if it's still closing 12 hours after it started.",
+    );
   });
 });
 

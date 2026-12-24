@@ -1192,6 +1192,26 @@ export const unusedClips = pgTable(
   ],
 );
 
+// A clip of somebody who wasn't part of the session that the Discord bot can't
+// delete from its own disk (undeleted-clips.ts). The row goes once the file is gone.
+export const undeletedClips = pgTable(
+  "undeleted_clips",
+  {
+    sessionId: varchar("session_id", { length: 30 })
+      .references(() => sessions.id, { onDelete: "cascade" })
+      .notNull(),
+    // What its files' names start with.
+    segmentId: text("segment_id").notNull(),
+    // When the disk was first found to refuse it.
+    since: timestamp("since", { withTimezone: true }).defaultNow().notNull(),
+    handledAt: timestamp("handled_at", { withTimezone: true }),
+    handledByUserId: varchar("handled_by_user_id", { length: 20 }).references(() => users.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.segmentId] })],
+);
+
 // A session problem on the admin failures page that a site admin marked
 // handled. A problem is one run's failure, gaps or stall, so a later run that
 // fails again shows up as new.

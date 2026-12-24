@@ -53,7 +53,6 @@ function shown(
         uploads,
         uploadsError,
         audioWarnings: [],
-        recordingStallMinutes: 30,
       } as never,
     },
   });

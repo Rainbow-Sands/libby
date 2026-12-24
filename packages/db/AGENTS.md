@@ -57,7 +57,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   and is safe to repeat. `registerLateSegments` registers clips recorded while
   the database was down, once it is back: also for a session that is closing or
   closed. A clip that seems to begin after `ended_at` is kept: a bot process takes
-  none once it has ended a recording, so with one process a clock was set. Only `recording_stopped_at`
+  none once it has ended a recording, and drops one it began after something else ended it, so a clock was set. Only `recording_stopped_at`
   refuses later clips: an admin stopped a recording the bot lost, and the bot may
   have recorded on. A clip that began before it but ran past it is cut there before
   its upload (`completeAudioSegment` in `@rainbot/worker`), and its `ended_at`
@@ -346,6 +346,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby
   answers (`discord_ask_answers`), so the bot answers replies to them and
   nothing else of hers; pruned after 30 days whenever answers are recorded.
+- `undeleted-clips.ts` — strangers' clips the Discord bot can't delete from its disk
+  (`undeleted_clips`, one row per clip until its files are gone), for the failures
+  page alone, an hour after the first refusal. An entry is handled once all its
+  listed clips are, so a clip not listed before opens it again.
 - `unused-clips.ts` — how many clips of a session the Discord bot couldn't put
   in it and keeps on its own disk (`unused_clips`, one row per session that ever had
   any; `saveUnusedClips`), for the failures page (`listUnusedClips`) and the

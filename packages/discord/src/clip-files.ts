@@ -351,6 +351,10 @@ export async function removeStrangersClips(
   return gone.every(Boolean);
 }
 
+// The directories of the sessions whose strangers' clips the disk wouldn't let go
+// of, the last time that was tried (undeleted-clips.ts).
+export const refusedRemovals = new Set<string>();
+
 // Finishes a removal that a crash or the disk cut short (noteRemovedClips).
 // A file the disk still won't delete keeps the note, so that nothing registers
 // it, and is tried again later. Returns whether clips were taken out only because
@@ -360,8 +364,9 @@ export async function finishRemovingClips(sessionId: string, sessionDir: string)
   if (!segmentIds) return false;
   if (segmentIds === "damaged") return setDoubtfulClipsAside(sessionId, sessionDir);
   if (await removeStrangersClips(sessionId, sessionDir, segmentIds)) {
+    refusedRemovals.delete(sessionDir);
     forgetRemovedClips(sessionDir);
-  }
+  } else refusedRemovals.add(sessionDir);
   return false;
 }
 

@@ -611,7 +611,13 @@ sidecar (`registerLateSegments`, one statement for all of them, or one each
 when Postgres rejects one's details), then saves them like the rest. One
 refused because its session was deleted, or because an admin stopped the session
 before the clip began, is deleted. One that seems to begin after the bot itself ended the
-recording is saved: one process takes no clip after that, so its clock was set. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
+recording is saved: it takes no clip after that, so its clock was set. A clip that Postgres
+refuses within a second of its start, because another bot or the failures page closed the
+session, began after that end: the bot notes it like a stranger's (`noteRemovedClips`) and
+deletes it (`begunTooLate` in `session.ts`), unless it is ending the session itself. One that may hold speech from the
+session is never noted and is left to `registerLateSegments`: one refused later, after an outage, may have begun
+before the end, and a session that isn't in the database at all (`SessionNotRecordingError.ended` is false) may
+only be missing from the wrong one. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
 leave the session open and try again: closing it would make the transcript
 without them. A clip nothing identifies
 (no segment and no readable sidecar), or that Postgres rejects, moves to
@@ -622,6 +628,9 @@ Which clips are there is saved for the failures page and the session page
 read, or a missing session directory, leaves the last count as it is. So does an
 empty one while the session's disk is missing (`findRecordingsDisk`); clips found then
 are added to the count.
+Strangers' clips the disk refuses to delete (`refusedRemovals`) are saved for the failures
+page after every pass (`undeleted-clips.ts`), until nothing of them is left. An entry
+stays as it is while the session's disk is missing or can't be read.
 A file that can't be read, moved or deleted is logged and never stops the
 other clips or the session, except while clips are being removed: if the disk
 can't read that list (`removed-clips.json`) nothing is saved or closed, and with

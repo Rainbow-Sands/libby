@@ -30,6 +30,9 @@ const db = vi.hoisted(() => ({
   listStoppedWork: vi.fn(),
   listStuckWorldUpdates: vi.fn(),
   listUnusedClips: vi.fn(),
+  listUndeletedClips: vi.fn(),
+  markUndeletedClipsHandled: vi.fn(),
+  reopenUndeletedClips: vi.fn(),
   markUnusedClipsHandled: vi.fn(),
   reopenUnusedClips: vi.fn(),
   listStorageOutages: vi.fn(),
@@ -39,6 +42,8 @@ const db = vi.hoisted(() => ({
   restartStuckWorldUpdate: vi.fn(),
   stopLostRecording: vi.fn(),
   recordingStallMs: vi.fn(() => 30 * 60_000),
+  STUCK_PROCESSING_MS: 2 * 60 * 60_000,
+  STUCK_RECORDING_MS: 12 * 60 * 60_000,
 }));
 const storage = vi.hoisted(() => ({
   sharedBucketName: vi.fn((): string | null => null),
@@ -95,6 +100,7 @@ beforeEach(() => {
   db.listStoppedWork.mockResolvedValue([]);
   db.listStuckWorldUpdates.mockResolvedValue([]);
   db.listUnusedClips.mockResolvedValue([]);
+  db.listUndeletedClips.mockResolvedValue([]);
   db.listStorageOutages.mockResolvedValue([]);
 });
 
@@ -1044,6 +1050,9 @@ describe("stuck world updates", () => {
       retry: { formAction: "?/restartStuckWorld", fields: form, label: "Restart this step" },
     });
     expect(view!.reason).toMatch(/^Libby hasn't made progress adding this session to the world/);
+    expect(view!.reason).toContain(
+      "Libby lists a world update here after 2 hours without progress.",
+    );
     expect(view!.reason).not.toMatch(/admin|Libby team|notified/i);
     expect(data.outages.busyHeld).toEqual([]);
     expect(data.counts.open).toBe(1);
@@ -1275,4 +1284,71 @@ it("says when storage won't list the uploads, unless it is known to be away", as
       counts: { open: shown ? 2 : 1 },
     });
   }
+});
+
+describe("clips Libby can't delete", () => {
+  const undeleted = {
+    sessionId: "s1",
+    segmentIds: ["id-1", "id-2", "id-3"],
+    sessionTitle: "The Long Road",
+    sessionNumber: 1,
+    sessionStartedAt: new Date("2026-01-01T00:00:00Z"),
+    sessionDir: "/recordings/guild/s1",
+    campaignId: "c1",
+    campaignName: "C",
+    since: new Date("2026-01-01T05:00:00Z"),
+    handledAt: null as Date | null,
+    handledBy: null as string | null,
+  };
+  type Listed = { problems: Record<string, unknown>[]; counts: unknown };
+  const view = async (over: Partial<typeof undeleted> = {}) => {
+    db.listUndeletedClips.mockResolvedValue([{ ...undeleted, ...over }]);
+    return ((await load(event(ADMIN))) as Listed).problems[0]!;
+  };
+  const CHECK =
+    "Check that the disk on the computer Libby's Discord bot runs on isn't damaged or read-only, and that the bot is allowed to delete files in the folder below. If the bot runs in Docker, the folder is inside its container.";
+
+  it("lists them with the folder and their ids", async () => {
+    expect(await view()).toMatchObject({
+      key: "undeleted:s1",
+      kind: "undeleted",
+      label: "Clips not deleted",
+      at: undeleted.since,
+      retry: null,
+      folder: "/recordings/guild/s1",
+      clipIds: ["id-1", "id-2", "id-3"],
+      reason:
+        "Libby can't delete 3 clips from this session. They may hold the voice of someone who wasn't part of the session, so she left them out, but the files are still on her disk.",
+      fix: {
+        text: CHECK,
+        also: "Libby keeps trying, and this entry goes away once the files are gone. If they still won't go, delete the files yourself. Their names start with:",
+      },
+    });
+  });
+
+  it("words one clip, with its kind's own label", async () => {
+    const one = await view({ segmentIds: ["id-1"] });
+    expect(one.label).toBeUndefined();
+    expect(one).toMatchObject({
+      clipIds: ["id-1"],
+      reason:
+        "Libby can't delete 1 clip from this session. It may hold the voice of someone who wasn't part of the session, so she left it out, but the file is still on her disk.",
+      fix: {
+        text: CHECK,
+        also: "Libby keeps trying, and this entry goes away once the file is gone. If it still won't go, delete the file yourself. Its name starts with:",
+      },
+    });
+  });
+
+  it("is marked handled and opened again by its session, for admins only", async () => {
+    const form = { kind: "undeleted", sessionId: "s1" };
+    expect((await outcome(() => actions.handle(event(DM, form)))).status).toBe(403);
+    expect((await outcome(() => actions.reopen(event(DM, form)))).status).toBe(403);
+    expect(db.markUndeletedClipsHandled).not.toHaveBeenCalled();
+    expect(db.reopenUndeletedClips).not.toHaveBeenCalled();
+    await actions.handle(event(ADMIN, form));
+    expect(db.markUndeletedClipsHandled).toHaveBeenCalledExactlyOnceWith("s1", ADMIN);
+    await actions.reopen(event(ADMIN, form));
+    expect(db.reopenUndeletedClips).toHaveBeenCalledExactlyOnceWith("s1");
+  });
 });

@@ -261,6 +261,9 @@ for workspace-wide conventions.
   voice. The entry goes once the bot finds the folder empty; "Mark handled"
   works without the bot. The session page says it to everyone who can open it,
   as a count only (`missingAudioNote`), never why or where.
+  Clips that may be of somebody from outside the session and that the bot can't
+  delete (`listUndeletedClips`) are "Clip not deleted" (kind `undeleted`), with the
+  folder and the clips' ids. The session page doesn't say it: nothing of the session is missing.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
   `loginHref(url)` (`$lib/login`), which is Libby's login page
