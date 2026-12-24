@@ -3,7 +3,7 @@
 // of unsaved-clips.ts, around a local gateway and a small database. The voice
 // server is not real: a test says when the voice connection is up.
 import { EventEmitter } from "node:events";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1006,13 +1006,32 @@ describe("the gateway and the database gone together, voice back first", () => {
       expect(spoken("ready")).toEqual([ALICE, MALLORY, ALICE]);
     });
 
-    it("keeps them too when a clip on disk doesn't say when it began", async () => {
+    it("keeps them too when it can't be told which clip began later", async () => {
       await hearMallory();
       await stored(2);
       const note = readStrangerNote(sessionDir);
       const people = new Set([ALICE]);
       const list = () => listStrangersClips(SESSION, sessionDir, note, people);
       expect(await list()).toEqual(note.removable);
+      const theirs = database.rows.get(note.removable[0]!)!;
+      const later = { ...theirs, segmentId: "later", userId: ALICE };
+      // In the same millisecond, too.
+      database.rows.set("later", later);
+      expect(await list()).toEqual([]);
+      database.rows.delete("later");
+      // One that reaches the database, and leaves the disk, while this looks.
+      const sidecar = path.join(sessionDir, "clips", "later.json");
+      await writeFile(sidecar, JSON.stringify({ ...later, runId: RUN }));
+      expect(await list()).toEqual([]);
+      const read = vi.spyOn(database.rows, "values").mockImplementationOnce(() => {
+        const before = [...database.rows].map(([, row]) => row);
+        database.rows.set("later", later);
+        rmSync(sidecar);
+        return before.values();
+      });
+      expect(await list()).toEqual([]);
+      expect(read).toHaveBeenCalledOnce();
+      database.rows.delete("later");
       const damaged = path.join(sessionDir, "clips", "damaged.json");
       await writeFile(damaged, "{");
       expect(await list()).toEqual([]);
