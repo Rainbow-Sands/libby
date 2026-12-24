@@ -16,6 +16,7 @@ import {
   isRecordedElsewhere,
   recordRecordingHeartbeat,
   type RecoverableSession,
+  storedErrorMessage,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import { attachRecordingSession } from "./session.ts";
@@ -721,16 +722,12 @@ async function listLeftSessions(guildId: string): Promise<RecoverableSession[]> 
 async function failUnrecovered(session: RecoverableSession, error: unknown): Promise<void> {
   await failProcessingRun(
     session.runId,
-    `Session could not be recovered after a restart: ${errorMessage(error)}`,
+    `Session could not be recovered after a restart: ${storedErrorMessage(error)}`,
   );
   console.error(
     `[recovery] gave up on session ${session.id} (run ${session.runId}) and marked it failed; ` +
       `any clips not yet uploaded remain in ${session.sessionDir}`,
   );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function logFailure(session: RecoverableSession, guildId: string, error: unknown) {

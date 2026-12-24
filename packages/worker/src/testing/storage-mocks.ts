@@ -17,6 +17,7 @@ export const storageDbMock = {
   getKeptAnswer: async () => null,
   keepAnswer: async () => undefined,
   ...(await import("../../../db/src/connection-errors.ts")),
+  ...(await import("../../../db/src/stored-error.ts")),
   pingDatabase: async () => undefined,
   renewJobClaims: async () => undefined,
   putBackLapsedJob: async () => false,

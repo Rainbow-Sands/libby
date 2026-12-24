@@ -786,6 +786,22 @@ describe("describeSessionFailure", () => {
     }
   });
 
+  it("doesn't take what the database said for trouble with an AI server", () => {
+    const database = "Database error: connect ECONNREFUSED 10.0.0.2:5432 (ECONNREFUSED)";
+    const canceled = "Database error: canceling statement due to statement timeout (57014)";
+    for (const said of [database, canceled]) {
+      expect(describeSessionFailure(said)).toEqual(describeSessionFailure("TypeError: x"));
+      for (const before of [
+        "Processing exhausted its retry limit",
+        "Session could not be recovered after a restart",
+      ]) {
+        expect(describeSessionFailure(`${before}: ${said}`)).toEqual(
+          describeSessionFailure(before),
+        );
+      }
+    }
+  });
+
   it("explains an exhausted retry limit with no recorded cause", () => {
     expect(describeSessionFailure("Processing exhausted its retry limit").reason).toBe(
       "Libby ran into errors and gave up after several tries.",

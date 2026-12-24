@@ -5,6 +5,7 @@ import {
   JOB_QUEUES,
   SPLIT_TRACK_RETRIES,
   claimAggregationIfReady,
+  describeDatabaseError,
   enqueueCampaignBackfill,
   enqueueRecapLinkNotice,
   enqueueRecapLinks,
@@ -180,7 +181,7 @@ function errorMessage(error: Error): string {
   if (error instanceof ContextOverflowError || error instanceof ClipAudioNotFoundError) {
     return error.message;
   }
-  return error.stack || error.message;
+  return describeDatabaseError(error) ?? (error.stack || error.message);
 }
 
 async function noCleanup(): Promise<void> {}

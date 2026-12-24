@@ -41,7 +41,10 @@ const audio = vi.hoisted(() => ({
   truncateClip: vi.fn(),
 }));
 
-vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("../../db/src/stored-error.ts")),
+  ...db,
+}));
 vi.mock("./clip-cut.ts", () => audio);
 vi.mock("@rainbot/storage", () => ({
   audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
@@ -323,6 +326,23 @@ describe("completeAudioSegment", () => {
     expect(db.markSegmentAudioFailed.mock.calls[0]![4]).toBe("2026-01-01T00:00:12.000Z");
     expect(db.markSegmentReady).not.toHaveBeenCalled();
     expect(existsSync(clipPath)).toBe(true);
+  });
+
+  it("stores what the database said about a clip it couldn't mark ready", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    db.markSegmentReady.mockRejectedValue(
+      new Error("Failed query: … params: a secret", {
+        cause: Object.assign(new Error("permission denied for table job"), {
+          code: "42501",
+          severity: "ERROR",
+        }),
+      }),
+    );
+
+    await complete();
+    expect(db.markSegmentAudioFailed.mock.calls[0]![3]).toBe(
+      "Database error: permission denied for table job (42501)",
+    );
   });
 
   it("writes nothing when a clip already on record as failed fails again", async () => {

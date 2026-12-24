@@ -10,6 +10,7 @@ import {
   getRecordingStoppedAt,
   EMPTY_CLIP_MESSAGE,
   countFailedTranscriptions,
+  describeDatabaseError,
   hasUnpublishedText,
   listOrphanedAudioObject,
   listUnsplitTracks,
@@ -218,7 +219,9 @@ export async function completeAudioSegment(
   } catch (error) {
     // The local file is kept: it is the only copy until an upload succeeds.
     if (alreadyFailed) throw error;
-    const message = error instanceof Error ? error.stack || error.message : String(error);
+    const message =
+      describeDatabaseError(error) ??
+      (error instanceof Error ? error.stack || error.message : String(error));
     await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message, endedAt).catch(
       (markError: unknown) => {
         console.error(`[pipeline] could not mark segment ${ref.segmentId} failed:`, markError);

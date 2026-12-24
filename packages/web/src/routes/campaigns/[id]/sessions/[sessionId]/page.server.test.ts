@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  DATABASE_ERROR: "Database error: ",
   countFailedTranscriptions: vi.fn(),
   getClipFailures: vi.fn(),
   getFailedSessionClips: vi.fn(),

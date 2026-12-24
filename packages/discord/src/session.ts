@@ -12,6 +12,7 @@ import {
   isRecordingOpen,
   recordRecordingHeartbeat,
   saveRecordingChannel,
+  storedErrorMessage,
 } from "@rainbot/db";
 import prism from "prism-media";
 import { rm } from "node:fs/promises";
@@ -762,10 +763,7 @@ export function attachRecordingSession(
     } catch (error) {
       if (!giveUp(error)) throw error;
       const cause = error instanceof SessionShutdownIncompleteError ? error.cause : error;
-      await failProcessingRun(
-        runId,
-        `Session could not be closed: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
+      await failProcessingRun(runId, `Session could not be closed: ${storedErrorMessage(cause)}`);
       console.error(
         `[session] gave up on closing ${guildId}:${sessionId} and marked it failed; ` +
           `any clips not yet saved remain in ${sessionDir}`,
