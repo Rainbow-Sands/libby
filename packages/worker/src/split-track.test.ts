@@ -115,13 +115,15 @@ describe("splitTrack", () => {
   });
 
   it("cuts a quiet track at a lower level, the same one at every try", async () => {
-    // Every sample at 30 of 32768, about -61 dB, but for gaps that keep it from being hiss.
+    // A buzz at 160 Hz of about -45 dB, with gaps that keep it from being hiss.
     audio.sound = Buffer.alloc(16_000);
-    for (let at = 0; at < 9_600; at += 2) audio.sound.writeInt16LE(30, at);
+    for (let at = 0; at < 9_600; at += 2) {
+      audio.sound.writeInt16LE(at % 200 < 100 ? 180 : -180, at);
+    }
     await splitTrack(JOB);
     await splitTrack(JOB);
     const filters = audio.ffmpeg.mock.calls.map((call) => (call as unknown[][])[0]![3]);
-    expect(filters[0]).toMatch(/^silencedetect=noise=-70dB:/);
+    expect(filters[0]).toMatch(/^silencedetect=noise=-6[45].*dB:/);
     expect(filters[1]).toBe(filters[0]);
   });
 

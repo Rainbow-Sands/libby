@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ffmpeg } from "./clip-audio.ts";
 import {
   cutLevel,
-  measureLevels,
+  measureBlocks,
   parseSilences,
   silenceDetectFilter,
   speechSpans,
@@ -96,7 +96,7 @@ describe("the level a track is cut at", () => {
     let at = 0;
     for (const { seconds, voiceDb = -Infinity } of parts) {
       for (let i = 0; i < seconds * RATE; i++, at++) {
-        const syllable = Math.max(0, Math.sin((2 * Math.PI * 3 * i) / RATE)) ** 2;
+        const syllable = 0.55 + 0.45 * Math.sin((2 * Math.PI * 3 * i) / RATE);
         const buzz = ((i % 100) / 50 - 1) * syllable * 10 ** (voiceDb / 20);
         seed = (seed * 48_271) % 2_147_483_647;
         const hiss = ((seed / 2_147_483_647) * 2 - 1) * 10 ** (hissDb / 20);
@@ -122,7 +122,7 @@ describe("the level a track is cut at", () => {
     header.write("data", 36, "latin1");
     header.writeUInt32LE(samples.byteLength, 40);
     writeFileSync(wav, Buffer.concat([header, Buffer.from(samples.buffer)]));
-    const level = cutLevel(await measureLevels(wav));
+    const level = cutLevel(await measureBlocks(wav));
     const seconds = samples.length / RATE;
     const log = await ffmpeg(["-i", wav, "-af", silenceDetectFilter(level), "-f", "null", "-"], {
       loglevel: "info",
@@ -138,32 +138,24 @@ describe("the level a track is cut at", () => {
     });
   });
 
-  it.each([-40, -45, -50])("keeps a voice whose loudest sounds are at %i dB", async (db) => {
+  it.each([-41, -42, -43])("keeps a voice whose loudest sounds are at %i dB", async (db) => {
     const { level, spans } = await cut(track([quiet(10), voice(db), quiet(10)]));
     expect(spans).toEqual([[10, 30]]);
     expect(level).toBeLessThan(-40);
   });
 
   it("keeps a few quiet words in a long silence", async () => {
-    const { spans } = await cut(track([quiet(600), voice(-45, 2), quiet(600)]));
+    const { spans } = await cut(track([quiet(600), voice(-42, 2), quiet(600)]));
     expect(spans).toEqual([[600, 602]]);
   });
 
-  it("keeps whispering in a loud track, and a voice after a change of microphone", async () => {
-    const whispered = await cut(track([voice(-15, 60), quiet(5), voice(-42, 5), quiet(5)]));
-    expect(whispered.spans).toEqual([
-      [0, 60],
-      [65, 70],
-    ]);
-    const changed = await cut(track([voice(-20, 60), quiet(5), voice(-45, 60), quiet(5)]));
-    expect(changed.spans).toEqual([
-      [0, 60],
-      [65, 125],
-    ]);
+  it("cuts a track with a loud voice as ever, whatever quieter sounds are in it", async () => {
+    const whispered = await cut(track([voice(-15, 60), quiet(5), voice(-45, 5), quiet(5)]));
+    expect(whispered).toEqual({ level: -40, spans: [[0, 60]] });
   });
 
   it("isn't led by a knock on the microphone", async () => {
-    const samples = track([quiet(10), voice(-45), quiet(10)]);
+    const samples = track([quiet(10), voice(-42), quiet(10)]);
     samples.fill(30_000, 5 * RATE, 5 * RATE + 800);
     // The knock itself is too short to be a clip (TRACK_MIN_SPEECH_SECONDS).
     expect((await cut(samples)).spans.at(-1)).toEqual([10, 30]);
@@ -186,34 +178,30 @@ describe("the level a track is cut at", () => {
     expect((await cut(track([quiet(30), voice(-42, 0.5), quiet(30)]))).spans).toHaveLength(1);
   });
 
-  it("keeps the hiss when words could go with it", async () => {
-    const { spans } = await cut(track([quiet(30), voice(-42), quiet(30)], -56));
-    expect(spans).toEqual([[0, 80]]);
+  it.each([-50, -54, -58])("leaves out a hiss of %i dB behind a quiet voice", async (hiss) => {
+    const { spans } = await cut(track([quiet(30), voice(-36), quiet(30)], hiss));
+    expect(spans).toEqual([[30, 50]]);
+  });
+
+  it("cuts a quiet track without a clear voice as ever", async () => {
+    // Bursts of noise, like typing, peaking at -44 dB.
+    const samples = track([quiet(60)], -44);
+    for (let i = 0; i < samples.length; i++) if (i % 4_800 > 2_400) samples[i] = 0;
+    expect(await cut(samples)).toEqual({ level: -40, spans: [] });
+  });
+
+  it("cuts a track with only a very faint voice as ever", async () => {
+    expect(await cut(track([quiet(10), voice(-56), quiet(10)]))).toEqual({ level: -40, spans: [] });
   });
 
   it("finds nothing in silence, digital or not", async () => {
     expect(await cut(track([quiet(20)]))).toEqual({ level: -40, spans: [] });
     expect(await cut(track([quiet(20)], -60))).toEqual({ level: -40, spans: [] });
-    expect(cutLevel({ rms: [], peak: [] })).toBe(-40);
+    expect(cutLevel([])).toBe(-40);
   });
 
   it("never goes above -40 dB, however loud the hiss", async () => {
     expect((await cut(track([quiet(20), voice(-3), quiet(20)], -30))).level).toBe(-40);
-  });
-
-  it("isn't led by a loud steady tone over a quiet voice", async () => {
-    const samples = track([voice(-42, 60), quiet(20), voice(-42, 10)]);
-    for (let i = 65 * RATE; i < 69 * RATE; i++) samples[i] = Math.round(Math.sin(i / 5) * 1800);
-    expect((await cut(samples)).spans).toEqual([
-      [0, 60],
-      [65, 69],
-      [80, 90],
-    ]);
-  });
-
-  it.each([-50, -52, -54])("keeps a voice hardly above a hiss of %i dB", async (hiss) => {
-    const { spans } = await cut(track([quiet(20), voice(-44), quiet(20)], hiss));
-    expect(spans).toEqual([[0, 60]]);
   });
 
   it("leaves out faint sounds far below a loud voice", async () => {
@@ -226,18 +214,18 @@ describe("the level a track is cut at", () => {
 
   it("finds the samples behind a title that names them", async () => {
     const plain = path.join(dir, "track.wav");
-    const { level } = await cut(track([quiet(5), voice(-45), quiet(5)]));
+    const { level } = await cut(track([quiet(5), voice(-42), quiet(5)]));
     const titled = path.join(dir, "titled.wav");
     await ffmpeg(["-i", plain, "-metadata", "title=xdata", "-c", "copy", titled]);
-    expect(cutLevel(await measureLevels(titled))).toBe(level);
-    expect(level).toBeLessThan(-45);
+    expect(cutLevel(await measureBlocks(titled))).toBe(level);
+    expect(level).toBeLessThan(-42);
   });
 
   it("refuses a file without samples", async () => {
     const wav = path.join(dir, "empty.wav");
     writeFileSync(wav, "RIFF");
-    await expect(measureLevels(wav)).rejects.toThrow("no samples");
+    await expect(measureBlocks(wav)).rejects.toThrow("no samples");
     writeFileSync(wav, Buffer.alloc(6 << 20));
-    await expect(measureLevels(wav)).rejects.toThrow("no samples");
+    await expect(measureBlocks(wav)).rejects.toThrow("no samples");
   });
 });

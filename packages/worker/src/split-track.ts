@@ -23,7 +23,7 @@ import { useStorage } from "./storage-outage.ts";
 import {
   SILENCE_NOISE_DB,
   cutLevel,
-  measureLevels,
+  measureBlocks,
   parseSilences,
   silenceDetectFilter,
   speechSpans,
@@ -69,7 +69,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     // Tried twice, so that one bad read doesn't cost a quiet voice its words. What still
     // can't be measured is cut at the usual level. When the job is being stopped, the
     // next ffmpeg says so.
-    const measure = async () => cutLevel(await measureLevels(wav, signal));
+    const measure = async () => cutLevel(await measureBlocks(wav, signal));
     const level = await measure()
       .catch(measure)
       .catch((error: unknown) => {
