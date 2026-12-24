@@ -1,4 +1,4 @@
-import { limitQueries } from "@rainbot/db";
+import { announceAudioLimit, limitQueries } from "@rainbot/db";
 import { warnAboutSharedBucket } from "@rainbot/storage";
 import { runSessionWorker } from "./session-worker.ts";
 
@@ -33,6 +33,7 @@ process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
 
 warnAboutSharedBucket();
+void announceAudioLimit("worker");
 await runSessionWorker(controller.signal);
 // Released handlers may still be waiting on a model; their jobs are back in
 // the queue, so nothing is lost by not waiting for them.

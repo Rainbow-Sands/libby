@@ -34,7 +34,7 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
     lostClips: 0,
     unsplitTracks: 0,
     failedClips: 0,
-    notFoundClips: 0,
+    audioKept: null,
     audioBucket: null,
     transcribedClips: 3,
     gaps: { lost: 0, failed: 0, seconds: 0 },
@@ -50,6 +50,8 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
       storageClips: 0,
       storageHeldFor: null,
       lostClips: overrides.lostClips ?? 0,
+      notFoundClips: 0,
+      expiredClips: 0,
       goneTracks: [],
       ...clipFailures,
     },
@@ -101,7 +103,7 @@ describe("toProblemView", () => {
           kind: "partial",
           sessionStatus: "done",
           failedClips: 2,
-          notFoundClips,
+          clipFailures: { notFoundClips },
           audioBucket: "libby-audio",
           gaps: { lost: 0, failed: 2, seconds: 0 },
         }),
@@ -131,6 +133,10 @@ describe("toProblemView", () => {
     );
     expect(lostOnly.reason).toBe(
       "Libby finished this session with 2 gaps in the transcript, about 6 minutes: 2 clips never saved.",
+    );
+    const short = problem({ kind: "partial", gaps: { lost: 2, failed: 0, seconds: 6 } });
+    expect(toProblemView(short, now).reason).toBe(
+      "Libby finished this session with 2 gaps in the transcript, under a minute in all: 2 clips never saved.",
     );
     expect(lostOnly.retry).toBeNull();
     expect(lostOnly.fix).toBeNull();

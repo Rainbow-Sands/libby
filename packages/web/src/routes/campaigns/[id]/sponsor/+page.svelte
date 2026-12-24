@@ -71,7 +71,9 @@
   <p>
     {#if !data.canRun}
       <strong>New recaps are waiting for this campaign.</strong> Libby still records every session, and any
-      months you sponsor set her writing again, oldest session first.
+      months you sponsor set her writing again, oldest session first{data.audioKeepDays === null
+        ? ""
+        : ", for the sessions she still has the audio of"}.
     {:else if data.coveredUntil}
       Their table is covered until <strong>{formatDay(data.coveredUntil)}</strong>; your months go on
       after that.

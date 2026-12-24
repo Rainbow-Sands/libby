@@ -58,6 +58,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
 vi.mock("@rainbot/worker", () => ({
   requestInferenceRegeneration: vi.fn(async () => {}),
   requestTranscriptRegeneration: vi.fn(async () => {}),
+  findMissedAudio: vi.fn(async () => null),
   requestFailedTranscriptionRetry: vi.fn(async () => {}),
   requestWorldUpdateRetry: vi.fn(async () => ({ kind: "queued", campaignId: "campaign" })),
 }));
@@ -129,6 +130,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     stalled: false,
     worldStalled: false,
     recordingDoubt: null,
+    audioKept: null,
     regeneration: null,
     recapNamesBehind: false,
     recapLeftOut: 0,

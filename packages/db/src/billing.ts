@@ -2,7 +2,7 @@ import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { billingChanged } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import type { SubscriptionStatus } from "./domain.ts";
-import { billingEvents, campaignMembers, users } from "./schema.ts";
+import { billingEvents, campaignMembers, sessions, users, worldPages } from "./schema.ts";
 import {
   dmAccessEndedSql,
   dmBillingEnabled,
@@ -31,6 +31,21 @@ export interface DmAccount {
   // Free access or credit a site admin ended, for why their sessions wait.
   accessEnded: DmAccessEnded | null;
   trial: TrialState;
+}
+
+// Whether the campaigns someone runs have both a recap and a world page, for
+// what the web app says is still there once their access ended.
+export async function hasRecapsAndWorld(userId: string): Promise<boolean> {
+  const runs = sql`select ${campaignMembers.campaignId} from ${campaignMembers}
+    where ${campaignMembers.userId} = ${userId} and ${campaignMembers.role} = 'dm'`;
+  const result = await db.execute<{ both: boolean }>(sql`
+    select exists (
+      select 1 from ${sessions} where ${sessions.campaignId} in (${runs})
+        and (${sessions.recap} is not null or ${sessions.recapSections} is not null)
+    ) and exists (
+      select 1 from ${worldPages} where ${worldPages.campaignId} in (${runs})
+    ) as both`);
+  return result[0]!.both;
 }
 
 // The session trial: `limit` 0 means there is none.

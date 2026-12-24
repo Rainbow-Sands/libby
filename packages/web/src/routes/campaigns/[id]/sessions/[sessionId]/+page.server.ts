@@ -10,6 +10,7 @@ import {
   countKeptTexts,
   countUnsplitTracks,
   countSessionWorldChanges,
+  getAudioKept,
   getCampaignAccess,
   getCampaignDmState,
   getCampaignMeta,
@@ -34,6 +35,7 @@ import {
   type SessionDetail,
 } from "@rainbot/db";
 import {
+  findMissedAudio,
   requestFailedTranscriptionRetry,
   requestInferenceRegeneration,
   requestTranscriptRegeneration,
@@ -45,6 +47,7 @@ import {
   describeSessionFailure,
   AUDIO_MISSING_REFUSAL,
   transcriptLostRefusal,
+  audioStillGoneRefusal,
   roomRecordingRefusal,
   type SessionFailureContext,
 } from "$lib/server/session-failure";
@@ -148,6 +151,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         stalled: false,
         worldStalled: false,
         recordingDoubt: session.recordingDoubt,
+        audioKept: null,
         regeneration: null,
         recapNamesBehind: false,
         recapLeftOut: 0,
@@ -217,6 +221,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     unsplitTracks,
     failedRegeneration,
     runError,
+    audioKept,
     transcriptGaps,
     unusedClips,
     ledger,
@@ -246,6 +251,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // A failed regeneration leaves the session done with its old results.
     access.isAdmin && session.status === "done" ? getFailedRegeneration(session.id) : null,
     failed ? getLatestRunError(session.id) : null,
+    // For what admins read about running it again.
+    canRegenerate && failed ? getAudioKept(session.id) : null,
     // A re-transcription moves the clips onto its own run until it publishes,
     // so the old transcript's gaps can't be counted meanwhile.
     session.status === "done" && session.regeneration?.kind !== "retranscription"
@@ -295,7 +302,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   // Why a failed session failed, in plain words for everyone who can view
   // it; what to fix and the raw error only for admins.
   const failure = failed
-    ? sessionFailure(runError, { ...clipFailures, ...kept }, canRegenerate)
+    ? sessionFailure(runError, { ...clipFailures, ...kept, audioKept }, canRegenerate)
     : null;
 
   return {
@@ -425,6 +432,8 @@ export const actions: Actions = {
         ? roomRecordingRefusal(await getLatestRunError(session.id))
         : null;
     if (refusal) return fail(409, { message: refusal });
+    const gone = session.status === "failed" && (await findMissedAudio(session.id));
+    if (gone) return fail(409, { message: audioStillGoneRefusal(gone) });
 
     try {
       const started = await requestTranscriptRegeneration(session.id, session.transcriptArtifact);
@@ -497,6 +506,9 @@ export const actions: Actions = {
     if (session.regeneration || (session.status !== "failed" && session.status !== "done")) {
       return fail(409, { message: "This session is still being processed." });
     }
+
+    const gone = await findMissedAudio(session.id);
+    if (gone) return fail(409, { message: audioStillGoneRefusal(gone) });
 
     try {
       await requestFailedTranscriptionRetry(session.id);

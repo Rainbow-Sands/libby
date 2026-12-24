@@ -15,6 +15,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import { audioLimit, clipStoredSql, hasExpired, keepDaysText } from "./audio-limit.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { STORAGE_GAVE_UP_PREFIX, type HoldReason } from "./domain.ts";
@@ -28,7 +29,7 @@ import {
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { laterRunSession } from "./run-session-status.ts";
-import { failRun } from "./run-failure.ts";
+import { SESSION_AUDIO_EXPIRED, failRun } from "./run-failure.ts";
 import {
   processingRuns,
   sessionArtifacts,
@@ -213,10 +214,14 @@ function runHeardWords(sessionId: string): SQL<boolean> {
 }
 
 // The error of a finished clip that another run takes over. That run clears the
-// job ids runHeardWords reads, so what it says is kept in the error.
+// job ids runHeardWords reads, so what it says is kept in the error. A clip whose
+// text older code cleared has no time either: it is undecided too, so that it
+// keeps its published line (undecidedWithoutText).
 function errorTakenOver(sessionId: string): SQL {
-  return sql`case when ${sessionSegments.error} = ${HEARD_NOTHING_MESSAGE} and ${runHeardWords(sessionId)}
-    then ${HEARD_NOTHING_BEFORE_MESSAGE} else ${sessionSegments.error} end`;
+  const { error, transcript, transcribedAt } = sessionSegments;
+  return sql`case when ${error} = ${HEARD_NOTHING_MESSAGE} and ${runHeardWords(sessionId)}
+      or ${error} is null and ${transcript} is null and ${transcribedAt} is null
+    then ${HEARD_NOTHING_BEFORE_MESSAGE} else ${error} end`;
 }
 
 // transcribed_at for a clip that is transcribed again: the mark
@@ -330,9 +335,50 @@ export function clipAudioNotFound(bucket: string): string {
   return `${CLIP_AUDIO_NOT_FOUND}: it isn't in the bucket "${bucket}"`;
 }
 
-// Whether the clip in scope has that error, and the bucket it names.
+// The same once the clip is older than AUDIO_KEEP_DAYS: a rule on the bucket
+// deleted it, as expected. It isn't final either, since the bucket may keep
+// deleted files for a while, or be the wrong one.
+const CLIP_AUDIO_EXPIRED = "Libby no longer has this clip's audio";
+const expired = (what: string, bucket: string, days: number) =>
+  `${what}: it was older than ${keepDaysText(days)} and isn't in the bucket "${bucket}"`;
+
+export function clipAudioExpired(bucket: string, days: number): string {
+  return expired(CLIP_AUDIO_EXPIRED, bucket, days);
+}
+
+// The error of a run all of whose audio has expired. The web app's
+// session-failure.ts reads it.
+export function sessionAudioExpired(bucket: string, days: number): string {
+  return expired(SESSION_AUDIO_EXPIRED, bucket, days);
+}
+
+// Which of the two a clip gets when storage says it doesn't have its audio.
+export async function describeMissingClipAudio(
+  sessionId: string,
+  segmentId: string,
+  bucket: string,
+): Promise<string> {
+  const { days } = audioLimit();
+  if (days === null) return clipAudioNotFound(bucket);
+  const [clip] = await db
+    .select({ storedAt: clipStoredSql() })
+    .from(sessionSegments)
+    .innerJoin(sessions, eq(sessions.id, sessionSegments.sessionId))
+    .where(and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)));
+  return clip && hasExpired(clip.storedAt, days)
+    ? clipAudioExpired(bucket, days)
+    : clipAudioNotFound(bucket);
+}
+
+// Whether the clip in scope has either error, whether it is the second, and the
+// bucket it names.
 export function clipAudioNotFoundSql(): SQL<boolean> {
-  return sql<boolean>`coalesce(starts_with(${sessionSegments.error}, ${CLIP_AUDIO_NOT_FOUND}), false)`;
+  return sql<boolean>`(coalesce(starts_with(${sessionSegments.error}, ${CLIP_AUDIO_NOT_FOUND}), false)
+    or ${clipAudioExpiredSql()})`;
+}
+
+export function clipAudioExpiredSql(): SQL<boolean> {
+  return sql<boolean>`coalesce(starts_with(${sessionSegments.error}, ${CLIP_AUDIO_EXPIRED}), false)`;
 }
 
 export function audioBucketSql(): SQL<string | null> {
@@ -343,11 +389,16 @@ export function audioBucketSql(): SQL<string | null> {
 // one it couldn't transcribe, or anything else. The web app's
 // session-failure.ts knows both.
 function noClipMessage(errors: (string | null)[]): string {
-  const [first] = errors.map((error) => error?.replace(NO_LINE_TO_KEEP, ""));
-  if (!first || !errors.every((error) => error?.startsWith(CLIP_AUDIO_NOT_FOUND))) {
+  const own = errors.map((error) => error?.replace(NO_LINE_TO_KEEP, ""));
+  const unexplained = own.find((error) => error?.startsWith(CLIP_AUDIO_NOT_FOUND));
+  const rest = own.filter((error) => !error?.startsWith(CLIP_AUDIO_NOT_FOUND));
+  if (own.length === 0 || !rest.every((error) => error?.startsWith(CLIP_AUDIO_EXPIRED))) {
     return NO_CLIP_MESSAGE;
   }
-  return first.replace(CLIP_AUDIO_NOT_FOUND, "Libby couldn't find this session's audio");
+  // One clip that shouldn't be missing yet is worth an admin's look.
+  return unexplained
+    ? unexplained.replace(CLIP_AUDIO_NOT_FOUND, "Libby couldn't find this session's audio")
+    : own[0]!.replace(CLIP_AUDIO_EXPIRED, SESSION_AUDIO_EXPIRED);
 }
 
 // Ends the error of a clip without text in a run that puts together a transcript
@@ -469,7 +520,8 @@ export async function advanceTranscriptionBarrier(
   if (
     barrier === "ready" &&
     (await hasFinished(tx, run.sessionId)) &&
-    ((await gotNothingNew(tx, run.sessionId, clips)) || (await tracksStillGone(tx, runId, clips)))
+    ((await gotNothingNew(tx, run.sessionId, clips)) ||
+      (await tracksGaveNothing(tx, run.sessionId, runId, clips)))
   ) {
     barrier = "failed";
   }
@@ -562,19 +614,29 @@ async function gotNothingNew(
 }
 
 // The same for a run that was started only to cut players' tracks again, when
-// storage still has none of them.
-async function tracksStillGone(
+// storage still has none of them or they can't be read. A clip may have text that
+// an earlier run got and then failed to publish: that is worth writing.
+async function tracksGaveNothing(
   tx: DatabaseTransaction,
+  sessionId: string,
   runId: string,
   clips: TerminalClip[],
 ): Promise<boolean> {
   if (clips.some((clip) => clip.ownJob)) return false;
-  const [gone] = await tx
+  const ofSession = eq(sessionSegments.sessionId, sessionId);
+  const [track] = await tx
     .select({ segmentId: sessionSegments.segmentId })
     .from(sessionSegments)
-    .where(and(eq(sessionSegments.transcriptionRunId, runId), goneTrackSql()))
+    .where(
+      and(
+        ofSession,
+        eq(sessionSegments.transcriptionRunId, runId),
+        eq(sessionSegments.audioStatus, "failed"),
+      ),
+    )
     .limit(1);
-  return gone !== undefined;
+  if (!track) return false;
+  return !(await hasUnpublishedText(sessionId, tx));
 }
 
 // Whether a run of the session ever finished, so failRun leaves it done.
@@ -869,6 +931,37 @@ export function publishedGapSql(): SQL<boolean> {
     ))`;
 }
 
+// Whether the clip in scope has text newer than the published transcript in scope
+// as session_artifacts: a run got it, but failed before it was published.
+// Text that a clip kept because its last transcription gave none may be too:
+// nothing says when it was got.
+export function unpublishedTextSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  return sql<boolean>`coalesce(${seg.audioStatus} = 'ready' and ${seg.transcript} is not null
+    and ${seg.transcribedAt} > ${sessionArtifacts.createdAt}, false)`;
+}
+
+// Whether any clip has: then another run is worth it, whatever audio is gone.
+export async function hasUnpublishedText(
+  sessionId: string,
+  tx: DatabaseTransaction | typeof db = db,
+): Promise<boolean> {
+  const [unpublished] = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .innerJoin(
+      sessionArtifacts,
+      and(
+        eq(sessionArtifacts.sessionId, sessionSegments.sessionId),
+        eq(sessionArtifacts.kind, "transcript"),
+        eq(sessionArtifacts.isCurrent, true),
+      ),
+    )
+    .where(and(eq(sessionSegments.sessionId, sessionId), unpublishedTextSql()))
+    .limit(1);
+  return unpublished !== undefined;
+}
+
 export interface SessionGapSummary extends TranscriptGapSummary {
   // The players' tracks that are gone from storage, which the clips and seconds
   // leave out.
@@ -896,6 +989,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       player: sql<string>`case when ${goneTrackSql()} then ${playerTrackSql()} end`,
       hasMore: sql<boolean>`(${goneTrackSql()} and ${playerHasMoreSql()})`,
       notFound: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioNotFoundSql()}`,
+      expired: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioExpiredSql()}`,
     })
     .from(sessionSegments)
     .leftJoin(
@@ -912,6 +1006,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
   return {
     ...summarizeTranscriptGaps(clips),
     notFound: clips.filter(({ notFound }) => notFound).length,
+    expired: clips.filter((clip) => clip.expired).length,
     goneTracks: rows
       .filter(({ gone }) => gone)
       .map(({ username, player, hasMore }) => ({ username, player, hasMore })),
@@ -930,7 +1025,8 @@ function playerHasMoreSql(): SQL<boolean> {
       and "other"."audio_status" is distinct from 'discarded'
       and ("other"."transcript" is not null
         or not (coalesce("other"."error" = ${TRACK_RECORDING_GONE}, false)
-          or coalesce(starts_with("other"."error", ${CLIP_AUDIO_NOT_FOUND}), false))))`;
+          or coalesce(starts_with("other"."error", ${CLIP_AUDIO_NOT_FOUND}), false)
+          or coalesce(starts_with("other"."error", ${CLIP_AUDIO_EXPIRED}), false))))`;
 }
 
 export interface ClipFailures {
@@ -942,6 +1038,10 @@ export interface ClipFailures {
   storageHeldFor: string | null;
   // Clips and tracks that can't be had any more, apart from goneTracks.
   lostClips: number;
+  // Those of retryableClips whose audio storage didn't have, and how many of
+  // these were older than AUDIO_KEEP_DAYS.
+  notFoundClips: number;
+  expiredClips: number;
   goneTracks: GoneTrack[];
 }
 
@@ -950,15 +1050,18 @@ export function clipFailuresSql(): SQL<ClipFailures> {
   const seg = sessionSegments;
   const storage = sql`${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'
     and starts_with(${seg.error}, ${STORAGE_GAVE_UP_PREFIX})`;
+  const retryable = sql`${seg.audioStatus} = 'ready'
+    and ${seg.transcriptionStatus} is distinct from 'completed'`;
   return sql<ClipFailures>`jsonb_build_object(
-    'retryableClips', count(*) filter (where ${seg.audioStatus} = 'ready'
-      and ${seg.transcriptionStatus} is distinct from 'completed'),
+    'retryableClips', count(*) filter (where ${retryable}),
     'storageClips', count(*) filter (where ${storage}),
     'storageHeldFor', max(split_part(
       substr(${seg.error}, ${STORAGE_GAVE_UP_PREFIX.length + 1}::int), ',', 1
     )) filter (where ${storage}),
     'lostClips', count(*) filter (where ${seg.audioStatus} = 'failed'
       and not ${goneTrackSql()} and not ${unsplitTrackSql()}),
+    'notFoundClips', count(*) filter (where ${retryable} and ${clipAudioNotFoundSql()}),
+    'expiredClips', count(*) filter (where ${retryable} and ${clipAudioExpiredSql()}),
     'goneTracks', coalesce(jsonb_agg(
       jsonb_build_object('username', ${seg.username}, 'player', ${playerTrackSql()},
         'hasMore', ${playerHasMoreSql()}) order by ${seg.segmentId})
@@ -1517,10 +1620,21 @@ export async function waitsForMissingClips(sessionId: string): Promise<boolean> 
   return Boolean(row);
 }
 
-// failedForMissingClips, and the clips have come in since.
+// The other failure that a late clip undoes: all of the session's audio had
+// expired (sessionAudioExpired), so nothing was left to transcribe.
+function failedForExpiredAudio(): SQL {
+  const run = processingRuns;
+  return sql`(${sessions.status} = 'failed' and ${sessions.activeRunId} is null
+    and starts_with((
+      select ${run.error} from ${run} where ${run.sessionId} = ${sessions.id}
+        order by ${run.createdAt} desc limit 1
+    ), ${SESSION_AUDIO_EXPIRED}))`;
+}
+
+// Either of the two, and the clips have come in since.
 function onlyMissedLateClips(): SQL {
   const seg = sessionSegments;
-  return sql`(${failedForMissingClips()}
+  return sql`((${failedForMissingClips()} or ${failedForExpiredAudio()})
     and exists (
       select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
         and ${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE}

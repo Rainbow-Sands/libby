@@ -38,9 +38,9 @@ function plain(html: string): string {
     .trim();
 }
 
-function banner(viewer: "dm" | "player", refusal: CampaignRefusal) {
+function banner(viewer: "dm" | "player", refusal: CampaignRefusal, keepDays?: number) {
   const { body } = render(CampaignStanding, {
-    props: { campaignId: "c-1", standing: standingFor(viewer, refusal) },
+    props: { campaignId: "c-1", keepDays, standing: standingFor(viewer, refusal) },
   });
   return {
     text: plain(body),
@@ -50,6 +50,15 @@ function banner(viewer: "dm" | "player", refusal: CampaignRefusal) {
     ]),
   };
 }
+
+it("promises no more than the limit on audio", () => {
+  for (const viewer of ["dm", "player"] as const) {
+    const { text } = banner(viewer, { reason: "subscription_ended", action: "renew" }, 30);
+    expect(text).toContain("keeps the audio for 30 days.");
+    expect(text).toContain("the waiting sessions she still has the audio of, oldest first.");
+    expect(text).not.toMatch(/safe|every session that's waiting/);
+  }
+});
 
 it.each([
   ["subscription_ended", "renew", "Your subscription has ended.", "renew your subscription"],

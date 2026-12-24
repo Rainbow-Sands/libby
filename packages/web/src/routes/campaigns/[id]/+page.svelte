@@ -76,7 +76,7 @@
     <p>{data.campaign.description}</p>
   {/if}
 
-  {#if data.standing}<CampaignStanding standing={data.standing} campaignId={data.campaign.id} />{/if}
+  {#if data.standing}<CampaignStanding standing={data.standing} campaignId={data.campaign.id} keepDays={data.audioKeepDays} />{/if}
 
   {#if data.botInviteUrl}
     <section class="get-started" aria-labelledby="get-started-heading">
@@ -157,7 +157,7 @@
                     <span class="on-hold">{WORLD_STALLED_SUMMARY}</span>
                   {:else if session.waitingFor && (state.phase === "on_hold" || state.phase === "waiting" || state.holdNotice)}
                     <!-- On hold or waiting for a subscription, like the session page says. -->
-                    <span class="on-hold" class:waiting={isBillingWait(session.waitingFor)}>{sessionWaitSummary(session.waitingFor, session.status)}</span>
+                    <span class="on-hold" class:waiting={isBillingWait(session.waitingFor)}>{sessionWaitSummary(session.waitingFor, session.status, session.audioKept)}</span>
                   {/if}
                 </span>
                 <span class="session-meta">

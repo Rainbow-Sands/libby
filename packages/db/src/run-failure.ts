@@ -19,6 +19,10 @@ export function newestRunFailed() {
   ) is not distinct from 'failed'`;
 }
 
+// How the error of a run begins whose audio was all older than AUDIO_KEEP_DAYS
+// (sessionAudioExpired).
+export const SESSION_AUDIO_EXPIRED = "Libby no longer has this session's audio";
+
 // Marks a run failed and, when /start asked for a notification, queues one job
 // that tells the channel the recap could not be made. The update only matches
 // a run that has not finished, so a retried or redelivered failure changes
@@ -36,6 +40,9 @@ export function newestRunFailed() {
 // transcription or retry leaves the session done: it stays in the next
 // session's previous notes, the world chain and the backfill. The failed run
 // keeps its status and error.
+//
+// Audio that expired gives no notice: Libby isn't looking into that. The channel
+// had a reminder before, unless it couldn't be sent, and the page says it.
 export async function failRun(
   tx: DatabaseTransaction,
   runId: string,
@@ -55,7 +62,8 @@ export async function failRun(
       billingWaitingSince: null,
       updatedAt: new Date(),
       finishedAt: new Date(),
-      notificationStatus: sql`case when ${processingRuns.kind} = 'recording' or (
+      notificationStatus: sql`case when ${message.startsWith(SESSION_AUDIO_EXPIRED)} then null
+        when ${processingRuns.kind} = 'recording' or (
         exists (
           select 1 from processing_runs first
           where first.session_id = ${processingRuns.sessionId} and first.kind = 'recording'

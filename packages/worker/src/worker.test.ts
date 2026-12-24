@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as string[]);
 const worker = vi.hoisted(() => ({ done: Promise.resolve() }));
-vi.mock("@rainbot/db", () => ({ limitQueries: () => void calls.push("limitQueries") }));
+vi.mock("@rainbot/db", () => ({
+  limitQueries: () => void calls.push("limitQueries"),
+  announceAudioLimit: async () => void calls.push("announceAudioLimit"),
+}));
 vi.mock("./session-worker.ts", () => ({
   runSessionWorker: async () => {
     calls.push("runSessionWorker");
@@ -25,7 +28,7 @@ afterEach(() => {
 
 it("limits its queries before the first one", async () => {
   await import("./worker.ts");
-  expect(calls).toEqual(["limitQueries", "runSessionWorker"]);
+  expect(calls).toEqual(["limitQueries", "announceAudioLimit", "runSessionWorker"]);
   await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
 });
 

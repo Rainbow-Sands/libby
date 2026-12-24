@@ -89,6 +89,8 @@ const { forgetRemovedClips, noteRemovedClips, readRemovedClips } =
 const { createSaveLimit } = await import("./save-limit.ts");
 const { openRestartNote } = await import("./restart-note.ts");
 
+const LOST = "Libby lost this clip's audio before it was saved";
+
 let sessionDir: string;
 
 async function writeClip(segmentId: string, bytes = 2048): Promise<string> {
@@ -161,8 +163,45 @@ describe("saveUnsavedClips", () => {
       }),
       { alreadyFailed: true },
     );
-    // A failed clip with no file stays failed rather than being discarded.
+    // A failed clip with no file stays a gap rather than being discarded, and is
+    // known to be lost from now on.
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledExactlyOnceWith(
+      "session-1",
+      "run-1",
+      "failed-without-file",
+      LOST,
+    );
+  });
+
+  it.each(["run-1", null])(
+    "says that a clip is lost when nothing of it is left after a failed upload (run %s)",
+    async (runId) => {
+      await writeClip("short", 10);
+      const failed = [segment("gone", "failed"), segment("short", "failed")];
+      db.getAudioSegmentsForRecovery.mockResolvedValue(failed);
+      await saveUnsavedClips("session-1", runId, sessionDir);
+      expect(db.markSegmentAudioFailed.mock.calls).toEqual([
+        ["session-1", "run-1", "gone", LOST],
+        ["session-1", "run-1", "short", LOST],
+      ]);
+      expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+
+      // Said once.
+      db.getAudioSegmentsForRecovery.mockResolvedValue(
+        failed.map((clip) => ({ ...clip, error: LOST })),
+      );
+      await saveUnsavedClips("session-1", runId, sessionDir);
+      expect(db.markSegmentAudioFailed).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("doesn't call a failed clip lost while its disk is missing", async () => {
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      { ...segment("gone", "failed"), recordingsDisk: "another-disk" },
+    ]);
+    await saveUnsavedClips("session-1", null, sessionDir);
+    expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
   });
 
   it("leaves alone a clip that begins while it runs", async () => {

@@ -363,6 +363,7 @@ describe("campaign home: Get started", () => {
         stalled: false,
         worldStalled: false,
         recordingDoubt: null,
+        audioKept: null,
       })),
     });
     const result = await call(home.load, DM);

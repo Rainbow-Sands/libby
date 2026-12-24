@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepsFor } from "$lib/audio-kept";
   import { enhance } from "$app/forms";
   import AdminTabs from "$lib/components/AdminTabs.svelte";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
@@ -112,7 +113,9 @@
     {#if data.billingEnabled}
       Anyone can create a campaign, record and upload. Recaps, the world and Ask Libby take a
       subscription, credit, free access or admin{#if data.trialLimit > 0}, or one of the {data.trialLimit} free trial
-        sessions{/if}. Without one, sessions are saved and wait. Players join through invites free. Months you give stack on top of what a DM
+        sessions{/if}. {data.audioKeepDays === null
+        ? "Without one, sessions are saved and wait."
+        : `Without one, sessions are recorded and wait, but Libby keeps their audio for only ${keepsFor(data.audioKeepDays)}.`} Players join through invites free. Months you give stack on top of what a DM
       has paid for, and Libby moves their next charge to match.
     {:else}
       Billing is off, so only admins and members you give free access can open campaigns, and no

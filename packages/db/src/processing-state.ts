@@ -57,6 +57,8 @@ export interface TranscriptGapSummary {
   unknownLength: number;
   // Clips whose audio storage didn't have when Libby looked for it.
   notFound?: number;
+  // How many of those were older than AUDIO_KEEP_DAYS.
+  expired?: number;
 }
 
 export function summarizeTranscriptGaps(clips: TranscriptGapClip[]): TranscriptGapSummary {

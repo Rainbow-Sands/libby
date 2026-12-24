@@ -463,6 +463,13 @@
       "when": 1798073615229,
       "tag": "0065_one_recording_per_guild",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798080056517,
+      "tag": "0066_audio_keep_days",
+      "breakpoints": true
     }
   ]
 }

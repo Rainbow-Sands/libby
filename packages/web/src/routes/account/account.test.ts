@@ -18,6 +18,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   listDmSponsorships: vi.fn(async () => []),
 }));
 
+const { audioLimit } = await import("@rainbot/db");
 const accountPage = await import("./+page.server.ts");
 const { default: AccountPage } = await import("./+page.svelte");
 
@@ -31,6 +32,7 @@ const CREDIT_OUT = { dmCreditUntil: PAST };
 const EARLIER = new Date("2025-11-15T12:00:00Z");
 
 beforeEach(() => {
+  vi.unstubAllEnvs();
   state.account = {
     userId: DM,
     isAdmin: false,
@@ -53,7 +55,8 @@ async function page(account: Partial<DmAccount>) {
   const data = await accountPage.load(
     routeEvent(accountPage.load, { user: DM, url: "http://localhost/account" }) as never,
   );
-  const { body } = render(AccountPage, { props: { data: data as never } });
+  const props = { data: { ...(data as object), audioKeepDays: audioLimit().days } as never };
+  const { body } = render(AccountPage, { props });
   const summary = /<p class="summary[^>]*>(.*?)<\/p>/s.exec(body)![1]!;
   return {
     summary: summary
@@ -133,6 +136,27 @@ it.each([
   "%s",
   async (_case, account, summary, button) => {
     expect(await page(account)).toEqual({ summary, button });
+  },
+);
+
+it.each([
+  [
+    { ...ENDED, trial: USED },
+    "Your subscription ended on January 15, 2026. Your campaigns are all still on the shelf, and Libby still records new sessions and keeps the audio for 30 days. Subscribe again within 30 days of a session and she'll write its recap too.",
+  ],
+  [
+    { ...CREDIT_OUT, trial: USED },
+    "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf, and Libby still records new sessions and keeps the audio for 30 days. Subscribe within 30 days of a session and she'll write its recap too.",
+  ],
+  [
+    { trial: USED },
+    "You've used your 3 free sessions. Libby still records new sessions and keeps the audio for 30 days; subscribe and she'll write up the waiting ones she still has the audio of.",
+  ],
+] as [Partial<DmAccount>, string][])(
+  "says how long audio is kept when there is a limit: %#",
+  async (account, summary) => {
+    vi.stubEnv("AUDIO_KEEP_DAYS", "30");
+    expect((await page(account)).summary).toBe(summary);
   },
 );
 

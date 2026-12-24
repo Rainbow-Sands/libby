@@ -6,8 +6,11 @@ import {
   createRecordingSession,
   finishClosingSession,
   getAudioSegmentRefs,
+  getMissedAudio,
   getRecordingStoppedAt,
   LOST_CLIP_MESSAGE,
+  countFailedTranscriptions,
+  hasUnpublishedText,
   listOrphanedAudioObject,
   listUnsplitTracks,
   markSegmentAudioFailed,
@@ -24,6 +27,7 @@ import {
   startTranscriptRebuild,
   startTranscriptRegeneration,
   type CreateRecordingSessionInput,
+  type MissedAudio,
   type RetryWorldUpdateResult,
   type SessionArtifactRef,
   type SegmentReadyResult,
@@ -304,6 +308,17 @@ async function missingAudio(sessionId: string, objectKeys: string[]): Promise<st
   }
 }
 
+// Whether running a session again would find nothing: storage had none of the
+// audio it needs, and still has none ("session": all there was of it, "clips":
+// all that a finished one misses). Null when a run may help.
+export async function findMissedAudio(sessionId: string): Promise<MissedAudio["what"] | null> {
+  const missed = await getMissedAudio(sessionId);
+  if (!missed) return null;
+  const { what, audioObjectKeys } = missed;
+  const missing = await missingAudio(sessionId, audioObjectKeys);
+  return missing.length === audioObjectKeys.length ? what : null;
+}
+
 // Whether a transcript's stored file is known to be damaged or gone. It may be
 // in another bucket than new ones are saved in, so that is the one asked about.
 async function isTranscriptLost(transcript: SessionArtifactRef): Promise<boolean> {
@@ -334,7 +349,9 @@ async function hasTracksToCut(sessionId: string, finished: boolean): Promise<boo
 // `transcript` is the one people read now. While some of the audio is missing,
 // it isn't replaced by one that is part old and part new: "audio-missing", and
 // nothing starts. If its own file is lost, it is put together again from the
-// text the clips have, unless some of that is lost too: "transcript-lost".
+// text the clips have, unless some of that is lost too: "transcript-lost". Text that
+// an earlier run got and never published is worth a new one: then only the clips
+// without text are transcribed again.
 export async function requestTranscriptRegeneration(
   sessionId: string,
   transcript: SessionArtifactRef | null = null,
@@ -350,9 +367,17 @@ export async function requestTranscriptRegeneration(
     const keys = refs.map((ref) => ref.audioObjectKey);
     const missing = await missingAudio(sessionId, keys);
     if (missing.length > 0) {
-      if (!(await isTranscriptLost(transcript))) return "audio-missing";
+      const lost = await isTranscriptLost(transcript);
+      if (!lost) {
+        if (!(await hasUnpublishedText(sessionId))) return "audio-missing";
+        if ((await countFailedTranscriptions(sessionId)) > 0) {
+          await startFailedTranscriptionRetry(sessionId);
+          return "started";
+        }
+      }
       const rebuild = await startTranscriptRebuild(sessionId, missing);
       if (rebuild.kind === "started") return "started";
+      if (!lost) return "audio-missing";
       if (rebuild.kind === "text-lost") return "transcript-lost";
     }
   }

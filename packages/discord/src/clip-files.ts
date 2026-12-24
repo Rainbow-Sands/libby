@@ -513,14 +513,14 @@ export function uploadsLeft(sessionId: string): Promise<void> | null {
 // Saves every clip of the run that is not stored yet: one interrupted by a
 // crash, one whose upload failed, or one left `recording` because the database
 // was unreachable when it finished. A clip whose file is too short to hold audio
-// is discarded unless its upload already failed, which keeps that failure on
-// record. One whose file is gone had one, and becomes a gap, or is left as it is
-// while the disk it was recorded on is missing. Should the file turn up, it is
-// still saved. runId null saves every run's clips, for a session that has closed
+// is discarded, unless its upload already failed: then it is lost, and stays a gap.
+// So is one whose file is gone, also after a failed upload, but it is left as it is
+// while the disk it was recorded on is missing. Nothing waits for a lost clip
+// (LOST_CLIP_MESSAGE). Should the file turn up, it is still saved. runId null saves every run's clips, for a session that has closed
 // (markSegmentReady still saves a late clip, or refuses it for good and the
-// upload and file are deleted); it discards no clip, but a clip left
-// `recording` with no usable audio becomes a gap, and files too short to
-// hold audio are deleted. A clip the disk can't read now is left as it is, to
+// upload and file are deleted); it discards no clip, but one with no usable audio
+// becomes a gap, since a clip left `recording` would hold up a later run forever,
+// and files too short to hold audio are deleted. A clip the disk can't read now is left as it is, to
 // be tried again by the next call. Clips the database never heard of are
 // registered first (registerUnregisteredClips). Rejects when the database
 // can't be reached; a clip that only storage refuses keeps its file for the
@@ -568,9 +568,12 @@ export async function saveUnsavedClips(
       if (audio === "missing" && isRecordingsDiskMissing(sessionDir, segment.recordingsDisk)) {
         continue;
       }
-      if (segment.audioStatus === "recording" && audio === "missing") {
+      const known = segment.audioStatus === "failed" && segment.error === LOST_CLIP_MESSAGE;
+      const discard = segment.audioStatus === "recording" && audio !== "missing" && runId !== null;
+      if (!known && !discard) {
         await markSegmentAudioFailed(sessionId, segmentRunId, segment.segmentId, LOST_CLIP_MESSAGE);
-      } else if (segment.audioStatus === "recording" && runId !== null) {
+      }
+      if (discard) {
         await discardAudioSegment(
           sessionId,
           segmentRunId,
@@ -578,18 +581,7 @@ export async function saveUnsavedClips(
           "Recording was interrupted before a usable clip was written",
         );
       } else if (runId === null) {
-        // A closed session's clip still `recording` (left by a run that
-        // failed) with no usable audio would hold a later run's barrier
-        // forever: it becomes a gap. Its file, too short to hold audio,
-        // would only keep the directory forever.
-        if (segment.audioStatus === "recording") {
-          await markSegmentAudioFailed(
-            sessionId,
-            segmentRunId,
-            segment.segmentId,
-            LOST_CLIP_MESSAGE,
-          );
-        }
+        // Too short to hold audio, it would only keep the directory forever.
         await rm(audioPath, { force: true });
       }
     } catch (error) {

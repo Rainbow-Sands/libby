@@ -11,7 +11,7 @@ import {
   planClips,
   speakerLabel,
   speakerTimeline,
-  ROOM_RECORDING_GONE,
+  describeMissingRecording,
   ROOM_RECORDING_UNREADABLE,
   type DetectSpeakersJob,
   type DetectedClip,
@@ -130,7 +130,8 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
       storage.downloadFile(target.recordingObjectKey, original),
     ).catch(async (error: unknown) => {
       if (!(await storage.isMissing(error))) throw error;
-      throw new RoomRecordingError(ROOM_RECORDING_GONE, error);
+      const message = await describeMissingRecording(target.sessionId, storage.bucket);
+      throw new RoomRecordingError(message, error);
     });
     // The model can take hours, which don't count as waiting for the storage.
     if (!kept) await endStorageHold(target.runId);

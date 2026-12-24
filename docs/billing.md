@@ -33,8 +33,9 @@ then they **wait**:
   to subscribe, renew or sponsor. Site admins also read why it waits, and that
   credit or free access from the Members page ends the wait. Libby's Discord message says so when the
   recording starts and again when it stops.
-- Waiting is not a failure. It never expires, isn't listed on the failures page
-  or its badge, and uses no trial session or credit.
+- Waiting is not a failure and has no end of its own, but the audio may: see
+  `AUDIO_KEEP_DAYS` in [deployment.md](deployment.md#storage). It isn't
+  listed on the failures page or its badge, and uses no trial session or credit.
 - When billing becomes active, by any of the ways above, Libby starts on the
   waiting sessions by herself: in each campaign the oldest first, one at a
   time, since every recap and world page builds on the sessions before it. The
@@ -61,7 +62,8 @@ then they **wait**:
 Ask Libby is closed for the campaign meanwhile, except to site admins on the
 web. Everything already written stays readable.
 
-Libby never deletes a waiting session's audio by herself. The DM or an admin can
+Libby never deletes a waiting session's audio by herself. A rule on the audio
+bucket may, and then she can't write up what's missing. The DM or an admin can
 delete the session, as any other. There is no limit on how much a DM
 who never pays can store.
 
@@ -87,6 +89,17 @@ Migration `0051_dm_subscriptions` gave every DM who existed before billing
 the audit trail as grandfathered. Free access includes opening campaigns, so
 an existing DM who wasn't set to active can now open more, even with billing
 off.
+
+## Before turning billing on
+
+Do these two first, or players are promised a recap whose audio may be gone by the
+time someone pays:
+
+1. Deploy a version in which `/start` and `/stop` name the days that audio is kept.
+2. Set `AUDIO_KEEP_DAYS=30`, matching the rule on the audio bucket, for the bot,
+   the worker and the web app. See
+   [deployment.md](deployment.md#storage) and step 1 of
+   [Setting up Paddle](#setting-up-paddle).
 
 ## How Paddle billing works
 
@@ -115,9 +128,11 @@ Set it up in the Paddle **sandbox** first
 needed), then repeat in the live account with `PADDLE_ENVIRONMENT=production`.
 Libby refuses to start if the key or token doesn't match the environment.
 
-1. **Audio bucket.** Before turning billing on, check that the audio bucket has
-   no lifecycle expiration rule, and remove it if it does. Sessions can wait
-   for a subscription for months, and an expired recording is gone for good.
+1. **Audio bucket.** Before turning billing on, check whether the audio bucket has
+   a lifecycle expiration rule. Sessions can wait for a subscription for months,
+   and an expired recording is gone for good. Either remove the rule, or keep one
+   of 30 days or more and set `AUDIO_KEEP_DAYS` to the same number, so that Libby
+   says how long she keeps the audio and reminds the channel a week before.
 2. **Product and prices.** In **Catalog › Products**, create a product "Libby
    DM" with the standard digital goods tax category, and add two prices
    (exclusive of tax):

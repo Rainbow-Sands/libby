@@ -33,6 +33,7 @@ import {
 import { audioBucketName, sharedBucketName } from "@rainbot/storage";
 import { requestWorldUpdateRetry } from "@rainbot/worker";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
+import { audioWarnings } from "$lib/server/audio-warnings";
 import { describeAiBusy, describeAiOutages, describeAiSlow } from "$lib/server/ai-outages";
 import {
   NO_OUTAGES,
@@ -66,6 +67,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     storageOutages,
     stoppedWork,
     stuckUploads,
+    audioSettings,
   ] = await Promise.all([
     listSessionProblems(),
     listAiSettingsWaits(),
@@ -79,6 +81,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listStorageOutages(),
     listStoppedWork(),
     listStuckUploads(now),
+    audioWarnings(),
   ]);
   const maxHold = maxHoldText();
   const problems = toFailureViews(
@@ -136,10 +139,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     (storage ? 1 : 0) +
     uploads.length +
     (uploadsError ? 1 : 0);
-  // Audio and artifacts in one bucket: a warning until the setting is changed,
-  // so it is never handled either. The badge counts it too.
+  // Audio and artifacts in one bucket, or an AUDIO_KEEP_DAYS that needs a look:
+  // warnings until the setting is changed, so they are never handled either.
+  // The badge counts them too.
   const sharedBucket = sharedBucketName();
-  const standing = services + (sharedBucket ? 1 : 0);
+  const standing = services + audioSettings.length + (sharedBucket ? 1 : 0);
   const open = problems.filter((problem) => !problem.handledAt);
   const handled = problems.filter((problem) => problem.handledAt);
   return {
@@ -152,6 +156,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     problems: view === "open" ? open : view === "handled" ? handled : problems,
     outages: view === "handled" ? NO_OUTAGES : outages,
     storage: view === "handled" ? null : storage,
+    audioWarnings: view === "handled" ? [] : audioSettings,
     sharedBucket: view === "handled" ? null : sharedBucket,
     uploads: view === "handled" ? [] : uploads,
     uploadsError: view === "handled" ? null : uploadsError,

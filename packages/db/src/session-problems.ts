@@ -1,6 +1,7 @@
 import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
+import { audioKept, audioKeptFromSql, retryNeedsAudioSql, type AudioKept } from "./audio-limit.ts";
 import { holdsUpWorldSql, worldParkedSql } from "./billing-wait-sql.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
 import { liveWorldJobSql } from "./jobs.ts";
@@ -97,8 +98,10 @@ export interface SessionProblem {
   unsplitTracks: number;
   // Saved clips without a transcript: a failed-clip retry can fill them.
   failedClips: number;
-  // Those of them whose audio storage didn't have, and the bucket it looked in.
-  notFoundClips: number;
+  // How long the audio a retry would transcribe is kept, of a failed session or
+  // one with gaps.
+  audioKept: AudioKept | null;
+  // The bucket that didn't have the audio of clipFailures.notFoundClips.
   audioBucket: string | null;
   // Clips transcribed: with lost audio and nothing to retry, a failed session
   // can still be finished from these, its lost clips left as gaps.
@@ -142,7 +145,7 @@ interface ProblemRow extends Record<string, unknown> {
   unsplit_tracks: number;
   failed_clips: number;
   transcribed_clips: number;
-  not_found_clips: number;
+  audio_from_ms: number | null;
   audio_bucket: string | null;
   gaps_lost: number;
   gaps_failed: number;
@@ -263,7 +266,8 @@ function problemsQuery(options: { openOnly: boolean }) {
       ) as has_transcript,
       (${s.recap} is not null or ${s.recapSections} is not null) as has_recap,
       clips.lost_clips, clips.unsplit_tracks, clips.failed_clips, clips.transcribed_clips,
-      clips.not_found_clips, clips.audio_bucket,
+      clips.audio_bucket,
+      case when p.kind in ('failed', 'partial') then ${epochMs(audioKeptFromSql(retryNeedsAudioSql()))} end as audio_from_ms,
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
       clips.clip_failures,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
@@ -296,9 +300,6 @@ function problemsQuery(options: { openOnly: boolean }) {
           and ${seg.transcriptionStatus} is distinct from 'completed'))::int as failed_clips,
         (count(*) filter (where ${seg.audioStatus} = 'ready'
           and ${seg.transcriptionStatus} = 'completed'))::int as transcribed_clips,
-        (count(*) filter (where ${seg.audioStatus} = 'ready'
-          and ${seg.transcriptionStatus} is distinct from 'completed'
-          and ${clipAudioNotFoundSql()}))::int as not_found_clips,
         (array_agg(${audioBucketSql()} order by ${seg.updatedAt} desc)
           filter (where ${seg.audioStatus} = 'ready'
             and ${seg.transcriptionStatus} is distinct from 'completed'
@@ -356,7 +357,7 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     unsplitTracks: row.unsplit_tracks,
     failedClips: row.failed_clips,
     transcribedClips: row.transcribed_clips,
-    notFoundClips: row.not_found_clips,
+    audioKept: audioKept(row.audio_from_ms === null ? null : new Date(row.audio_from_ms)),
     audioBucket: row.audio_bucket,
     gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
     clipFailures: row.clip_failures,

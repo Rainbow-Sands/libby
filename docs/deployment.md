@@ -96,13 +96,28 @@ service's log until it's fixed. To move to two buckets:
 Move the audio, not the rest: Libby looks for voice samples only in the bucket
 `S3_BUCKET_ARTIFACT` names.
 
-**Don't put a lifecycle expiration rule on the audio bucket.** Libby may still
-need a session's audio long after it was recorded: sessions wait for a DM's
-billing, for missing AI settings or through a provider's outage, and failed
-clips wait for a retry. Storage that deletes by age would lose those
-recordings for good. Libby removes a session's audio only when the session is
-deleted (and an uploaded per-player file once it is cut into clips, which hold
-all of its speech).
+**A lifecycle expiration rule** is allowed on the audio bucket only, never on the
+artifact bucket, which holds the transcripts. Give it 30 days or more, and set
+`AUDIO_KEEP_DAYS` to the same number for the bot, the worker and the web app.
+Libby deletes nothing by that setting. It is how she knows what the rule does: her
+pages and messages say how long audio is kept, she reminds the channel of a session
+waiting for billing 7 days before its audio may go, and she tells audio that expired
+from audio that shouldn't be missing. `/admin/failures` warns when the value can't be
+read, leaves no room for the reminder (7 days or fewer), or differs between the
+services.
+
+What a rule loses for good:
+
+- sessions that waited longer than that for a DM's billing. One whose audio is all
+  gone ends as failed, and uses no trial session. One with some of it left is
+  written from that, and its page says what is missing;
+- failed clips that nobody ran again in time;
+- transcribing an old session again. Its transcript, recap and world pages stay.
+
+Without a rule, leave `AUDIO_KEEP_DAYS` unset. With a rule and no setting, Libby
+promises to keep audio that will be deleted. Libby herself removes a session's
+audio only when the session is deleted (and an uploaded per-player file once it is
+cut into clips, which hold all of its speech).
 
 The worker and the web app must be allowed to list the audio bucket. The worker
 looks there for uploads the web app stored while the database was away, and makes
@@ -221,15 +236,16 @@ All optional; see [DM access and billing](billing.md).
 
 ### Storage
 
-| Variable               | Used by              | Description                                                       |
-| ---------------------- | -------------------- | ----------------------------------------------------------------- |
-| `S3_BUCKET_AUDIO`      | discord, worker, web | Private bucket for clips and uploads, not the artifact bucket     |
-| `S3_BUCKET_ARTIFACT`   | discord, worker, web | Private bucket for transcripts and session ledgers                |
-| `S3_REGION`            | discord, worker, web | Storage region                                                    |
-| `S3_ENDPOINT`          | discord, worker, web | Endpoint for non-AWS storage (SeaweedFS, MinIO, R2); omit for AWS |
-| `S3_FORCE_PATH_STYLE`  | discord, worker, web | `true` when the provider needs path-style requests                |
-| `S3_ACCESS_KEY_ID`     | discord, worker, web | Static access key; omit both keys to use the AWS provider chain   |
-| `S3_SECRET_ACCESS_KEY` | discord, worker, web | Static secret; set with the access key                            |
+| Variable               | Used by              | Description                                                                          |
+| ---------------------- | -------------------- | ------------------------------------------------------------------------------------ |
+| `S3_BUCKET_AUDIO`      | discord, worker, web | Private bucket for clips and uploads, not the artifact bucket                        |
+| `AUDIO_KEEP_DAYS`      | discord, worker, web | Days after which a rule on the audio bucket deletes files; unset means there is none |
+| `S3_BUCKET_ARTIFACT`   | discord, worker, web | Private bucket for transcripts and session ledgers                                   |
+| `S3_REGION`            | discord, worker, web | Storage region                                                                       |
+| `S3_ENDPOINT`          | discord, worker, web | Endpoint for non-AWS storage (SeaweedFS, MinIO, R2); omit for AWS                    |
+| `S3_FORCE_PATH_STYLE`  | discord, worker, web | `true` when the provider needs path-style requests                                   |
+| `S3_ACCESS_KEY_ID`     | discord, worker, web | Static access key; omit both keys to use the AWS provider chain                      |
+| `S3_SECRET_ACCESS_KEY` | discord, worker, web | Static secret; set with the access key                                               |
 
 ### Recording and processing
 

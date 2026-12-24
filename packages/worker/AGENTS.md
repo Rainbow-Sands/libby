@@ -80,7 +80,8 @@ conventions.
   and starts nothing (`"audio-missing"`) while any is missing, unless the
   published transcript's own file is damaged or gone: then it is put together
   from the clips' text, or refused as `"transcript-lost"` when some of that is
-  lost too. When storage can't say, it goes ahead. A player's track that storage
+  lost too. Text that an earlier run never published gets a new transcript also
+  while audio is missing, from the clips there are. When storage can't say, it goes ahead. A player's track that storage
   didn't have is looked for first, and cut if it is back.
 - `tasks.ts` — whisper and inference calls.
 - `notify.ts` / `notification-messages.ts` — the Discord message posted to the
@@ -687,3 +688,10 @@ takes a campaign's next session once the one before it is done. The worker
 needs `PADDLE_PRICE_ID` and `DM_TRIAL_SESSIONS`: without the first it
 processes everything. It logs which it is, and the trial limit, when it starts
 (`billingStartupLine`).
+
+With `AUDIO_KEEP_DAYS` set, `sweepAudioWaits` (`audio-sweep.ts`) runs once an hour. It
+posts one reminder per channel a week before the audio of sessions waiting for billing
+may go (`audio-reminder.ts`, which looks for an earlier one first), and ends a waiting
+session once storage says that all of its audio is gone. It asks about each at most
+once a day, and storage that can't answer ends nothing. Such a session posts no
+failure notice in Discord.

@@ -30,6 +30,14 @@ export function missingAudioNote(
   return notes.filter(Boolean).join(" ") || null;
 }
 
+// Why Libby has no text of a session's missing clips, when one reason holds for
+// all of them. Those that expired are among the ones not found.
+function clipsGone(gaps: TranscriptGapSummary): string {
+  if (gaps.expired === gaps.clips) return "Libby no longer has the audio of";
+  if (gaps.notFound === gaps.clips) return "Libby couldn't find the audio of";
+  return "Libby couldn't transcribe";
+}
+
 function clipsNote(
   gaps: TranscriptGapSummary | null,
   unusedClips: number | null,
@@ -40,9 +48,7 @@ function clipsNote(
   const clips = `${unusedClips} ${unusedClips === 1 ? "clip" : "clips"}`;
   const missing = !gaps?.clips
     ? `Libby couldn't use ${clips} from this session`
-    : (gaps.notFound === gaps.clips
-        ? `Libby couldn't find the audio of ${describeGaps(gaps)}`
-        : `Libby couldn't transcribe ${describeGaps(gaps)}`) +
+    : `${clipsGone(gaps)} ${describeGaps(gaps)}` +
       (unusedClips ? ` and couldn't use ${others}` : "");
   if (kept.hasTranscript) {
     return `${missing}, so ${whatIsKept(kept)} may miss what was said then.`;

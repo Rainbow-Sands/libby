@@ -49,6 +49,8 @@ import {
   failSegmentTranscription,
   getAudioSegmentRefs,
   getPublishedLinesToKeep,
+  hasUnpublishedText,
+  keepPublishedLines,
   getTranscriptGaps,
   getTranscriptGapSummary,
   getTranscriptSegments,
@@ -94,6 +96,8 @@ async function failedSession() {
 async function keyOf(sessionId: string, segmentId: string) {
   return (await segment(sessionId, segmentId))!.audioObjectKey;
 }
+
+const notFound = (notFoundClips: number) => expect.objectContaining({ notFoundClips });
 
 describe("transcribing a clip", () => {
   it("claims it once per job, and not for a stale job", async () => {
@@ -700,6 +704,60 @@ describe("the text a clip has while it is transcribed again", () => {
     expect(await countKeptTexts(sessionId)).toEqual({ failed: 3, silent: 0 });
   });
 
+  // It came back after the transcript was published, and the recap failed. Then
+  // the transcription service was broken when all was transcribed again.
+  it.each([null, "HTTP 500"])("still gets published once the audio is gone (%s)", async (error) => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    for (const [minute, id] of CLIPS.entries()) await recordClip(recording, id, minute);
+    await closeSession(recording);
+    await failClip(sessionId, "clip-1", "NoSuchKey");
+    await complete(sessionId, "clip-2", OLD[1]!);
+    await complete(sessionId, "clip-3", OLD[2]!);
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await finish(sessionId, runId);
+    const back = await startFailedTranscriptionRetry(sessionId);
+    await complete(sessionId, "clip-1", OLD[0]!);
+    await failProcessingRun(back, "The model said no");
+    const broken = await again(sessionId);
+    for (const id of CLIPS) {
+      await (error ? failClip(sessionId, id, error) : complete(sessionId, id, null));
+    }
+    expect((await run(broken)).status).toBe("failed");
+
+    // What Regenerate transcript goes by, and then does.
+    expect(await hasUnpublishedText(sessionId)).toBe(true);
+    expect(await countFailedTranscriptions(sessionId)).toBe(0);
+    const missing = (await getAudioSegmentRefs(sessionId)).map((ref) => ref.audioObjectKey);
+    expect((await startTranscriptRebuild(sessionId, missing)).kind).toBe("started");
+    const rebuilt = (await session(sessionId)).activeRunId!;
+    expect((await run(rebuilt)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(rebuilt)).map(({ text }) => text)).toEqual(OLD);
+  });
+
+  // Rows like these are left from before clips kept their text.
+  it("isn't lost from the transcript when only the published one still has it", async () => {
+    const { sessionId } = await published();
+    const clip = (id: string) =>
+      and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, id));
+    await db
+      .update(sessionSegments)
+      .set({ transcript: null, transcribedAt: null })
+      .where(clip("clip-1"));
+    await db
+      .update(sessionSegments)
+      .set({ transcript: null, transcriptionStatus: "failed", error: "413" })
+      .where(clip("clip-2"));
+    const retry = await startFailedTranscriptionRetry(sessionId);
+    await complete(sessionId, "clip-2", "new");
+    expect((await run(retry)).status).toBe("aggregating");
+    expect((await getPublishedLinesToKeep(retry))?.segmentIds).toEqual(["clip-1"]);
+    // Without a line there it is silent, not a gap.
+    expect(await getTranscriptGaps(sessionId, retry)).toEqual([]);
+    await keepPublishedLines(retry, [transcriptOf(clipRef("clip-1"), OLD[0]!)]);
+    expect(await texts(sessionId)).toEqual([OLD[0], "new", OLD[2]]);
+  });
+
   it("is mixed once with the new text when half the audio is gone", async () => {
     const { sessionId } = await neverPublished();
     const runId = await again(sessionId);
@@ -951,7 +1009,7 @@ describe("the text a clip has while it is transcribed again", () => {
         error: "Libby couldn't find this session's audio: it isn't in the bucket \"wrong\"",
       });
       expect(await listed(sessionId)).toEqual([
-        expect.objectContaining({ kind: "failed", failedClips: 3, notFoundClips: 3 }),
+        expect.objectContaining({ kind: "failed", failedClips: 3, clipFailures: notFound(3) }),
       ]);
 
       const next = await startFailedTranscriptionRetry(sessionId);
@@ -985,7 +1043,7 @@ describe("the text a clip has while it is transcribed again", () => {
         expect.objectContaining({
           kind: "partial",
           failedClips: 2,
-          notFoundClips: 2,
+          clipFailures: notFound(2),
           audioBucket: "wrong",
         }),
       ]);
@@ -1056,7 +1114,11 @@ describe("the text a clip has while it is transcribed again", () => {
       await finish(sessionId, rebuilt);
       expect(await getTranscriptGapSummary(sessionId)).toMatchObject({ clips: 1, notFound: 1 });
       expect(await listed(sessionId)).toEqual([
-        expect.objectContaining({ failedClips: 1, notFoundClips: 1, audioBucket: "wrong" }),
+        expect.objectContaining({
+          failedClips: 1,
+          clipFailures: notFound(1),
+          audioBucket: "wrong",
+        }),
       ]);
     });
 

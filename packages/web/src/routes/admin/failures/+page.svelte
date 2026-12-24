@@ -126,6 +126,13 @@
     </section>
   {/if}
 
+  {#each data.audioWarnings as warning (warning.key)}
+    <section class="outages problem kind-outage" aria-labelledby="audio-{warning.key}-heading">
+      <h2 id="audio-{warning.key}-heading">{warning.title}</h2>
+      <p class="reason">{warning.text}</p>
+    </section>
+  {/each}
+
   {#if data.storage}
     <section class="outages" aria-labelledby="storage-heading">
       <h2 id="storage-heading">Storage out of reach</h2>
@@ -373,8 +380,8 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.uploads.length > 0 || data.uploadsError || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
-    <!-- The warning, the storage, the uploads, or the outage, busy or slow service above, is everything that needs a look. -->
+  {#if data.problems.length === 0 && (data.sharedBucket || data.audioWarnings.length > 0 || data.storage || data.uploads.length > 0 || data.uploadsError || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+    <!-- The warnings, the storage, the uploads, or the outage, busy or slow service above, is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">
       {data.view === "handled"
@@ -409,6 +416,7 @@
             {#if problem.step}· <span class="step">Step: {problem.step}</span>{/if}
           </p>
           <p class="reason">{problem.reason}</p>
+          {#if problem.audio && !problem.handledAt}<p class="muted audio">{problem.audio}</p>{/if}
           {#if problem.fix && !problem.handledAt}
             <p class="fix">
               <strong>{problem.kind === "unused" ? "What you can do:" : "To fix:"}</strong>

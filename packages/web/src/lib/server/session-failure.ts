@@ -13,7 +13,14 @@
 // service, so users don't know who runs it: never "ask your admin" or "the
 // Libby team", and never a claim that anyone was notified.
 
-import type { ClipFailures, KeptResults } from "@rainbot/db";
+import {
+  audioLimit,
+  type AudioKept,
+  type ClipFailures,
+  type KeptResults,
+  type MissedAudio,
+} from "@rainbot/db";
+import { keepsFor, keptUntil } from "$lib/audio-kept";
 import { goneTracksNote, nothingLeftReason } from "$lib/transcript-gaps";
 
 export interface SessionFailureReason {
@@ -68,20 +75,40 @@ export function clipFailureFix({
   retryableClips = 0,
   storageClips: count = 0,
   storageHeldFor,
+  notFoundClips = 0,
+  goneTracks = [],
+  audioKept,
 }: SessionFailureContext): FailureFix {
-  if (!count) return CLIP_TRANSCRIPTION_FIX;
+  const allThere = notFoundClips === 0 && goneTracks.length === 0;
+  const inTime =
+    allThere && audioKept?.until && !audioKept.passed
+      ? ` Run it again by ${keptUntil(audioKept.until)}, while all of its audio is there.`
+      : "";
+  const provider = { ...CLIP_TRANSCRIPTION_FIX, text: `${CLIP_TRANSCRIPTION_FIX.text}${inTime}` };
+  if (!count) return provider;
   const [what, them] = count === 1 ? ["1 clip", "it"] : [`${count} clips`, "them"];
   const storage = `The object storage kept failing on ${what} for ${storageHeldFor}, so Libby left ${them} out. Check the storage's own logs, ${RUN_AFTER}`;
-  if (count >= retryableClips) return noLink(storage);
-  return { ...CLIP_TRANSCRIPTION_FIX, also: storage };
+  if (count >= retryableClips) return noLink(`${storage}${inTime}`);
+  return { ...provider, also: storage };
 }
 
 // Clips, or a whole session's audio, that weren't in the bucket. Libby doesn't
-// know why, and looks again at each run.
-export function audioNotFoundFix(bucket: string | null): FailureFix {
-  const where = bucket ? `the bucket "${bucket}"` : "the audio bucket";
+// know why, and looks again at each run. By the time someone reads it the audio
+// may have expired anyway (`audioKept`), and then that is what a run would say. Not
+// when `expiredClips` of them had: the others were missing too early, which only
+// this fix says.
+export function audioNotFoundFix(
+  bucket: string | null,
+  audioKept: AudioKept | null = null,
+  expiredClips = 0,
+): FailureFix {
+  const { days } = audioLimit();
+  if (days !== null && audioKept?.passed && expiredClips === 0) return audioExpiredFix(days);
+  const missing = `The storage answered, but the audio isn't in ${bucket ? `the bucket "${bucket}"` : "the audio bucket"}`;
   return noLink(
-    `The storage answered, but the audio isn't in ${where}. Check that S3_BUCKET_AUDIO names the right bucket. If it does, a rule there may have deleted the audio because of its age, and then it can't be brought back. If the name was wrong, correct it and run this again.`,
+    days === null
+      ? `${missing}. Check that S3_BUCKET_AUDIO names the right bucket. If a rule there deletes old files, set AUDIO_KEEP_DAYS to its number of days. Then run it again.`
+      : `${missing}, and it shouldn't have expired yet. Check that S3_BUCKET_AUDIO names the right bucket and that no rule there deletes files earlier than AUDIO_KEEP_DAYS says. Then run it again.`,
   );
 }
 
@@ -89,10 +116,30 @@ export function audioNotFoundFix(bucket: string | null): FailureFix {
 export function alsoFindTracks(
   fix: FailureFix,
   goneTracks: ClipFailures["goneTracks"],
+  audioKept: AudioKept | null = null,
 ): FailureFix {
-  const find = audioNotFoundFix(null);
-  if (goneTracks.length === 0 || fix.text.startsWith("The storage answered")) return fix;
+  const find = audioNotFoundFix(null, audioKept);
+  // One that already says where to look for audio.
+  if (goneTracks.length === 0 || /^The (storage answered|audio was older)/.test(fix.text)) {
+    return fix;
+  }
   return { ...fix, also: [fix.also, find.text].filter(Boolean).join(" ") };
+}
+
+// The same once it was older than AUDIO_KEEP_DAYS, as expected.
+export function audioExpiredFix(days: number): FailureFix {
+  return noLink(
+    `The audio was older than ${keepsFor(days)} and isn't in the bucket any more. If the bucket keeps deleted files for a while, restore them there, then run it again.`,
+  );
+}
+
+const SESSION_EXPIRED =
+  /no longer has this session's audio: it was older than (\d+) days? and isn't in the bucket "(.*)"$/;
+
+// Whether that is why a session failed: nothing of it is left to run again,
+// unless the audio comes back.
+export function isSessionExpired(error: string | null): boolean {
+  return error !== null && SESSION_EXPIRED.test(error);
 }
 
 interface KnownFailure {
@@ -152,12 +199,23 @@ const GONE_NEXT = "If you still have the file, upload it as a new session.";
 // underlying cause is tested before the generic retry-limit entry.
 const KNOWN_FAILURES: KnownFailure[] = [
   {
+    // db/src/transcription.ts sessionAudioExpired: a rule on the bucket deleted
+    // all of it, at the age AUDIO_KEEP_DAYS says. Tested first, like the next.
+    pattern: SESSION_EXPIRED,
+    reason: ([, days]) =>
+      `Libby no longer has this session's audio. She keeps it for ${keepsFor(Number(days))}.`,
+    summary: () => "Libby no longer has this session's audio",
+    next: "She can't write a transcript or recap for it any more.",
+    fix: ([, days]) => audioExpiredFix(Number(days)),
+  },
+  {
     // db/src/transcription.ts noClipMessage: no clip's audio was in the bucket.
     // Tested first, since the bucket's name can be anything.
     pattern: /couldn't find this session's audio: it isn't in the bucket "(.*)"$/,
     reason: () => "Libby couldn't find this session's audio.",
     summary: () => "Libby couldn't find this session's audio",
-    fix: ([, bucket]) => audioNotFoundFix(bucket!),
+    fix: ([, bucket], { audioKept, expiredClips }) =>
+      audioNotFoundFix(bucket!, audioKept, expiredClips),
   },
   // worker/src/storage-outage.ts storageGaveUpMessage: work held for the object
   // storage for as long as a hold may last fails with this. It carries the
@@ -279,7 +337,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     reason: () => "Libby no longer has the recording uploaded for this session.",
     summary: () => "Libby no longer has the uploaded recording",
     next: GONE_NEXT,
-    fix: () => audioNotFoundFix(null),
+    fix: (_match, { audioKept }) => audioNotFoundFix(null, audioKept),
   },
   {
     // db/src/transcription.ts: every clip is a gap.
@@ -361,6 +419,14 @@ export function transcriptLostRefusal(hasRecap: boolean): string {
   return `This session's transcript file is damaged or missing. For some clips Libby has neither the audio nor the text any more, so she can't put it together again.${hasRecap ? " The recap stays as it is." : ""}`;
 }
 
+// The answer to Run again when storage was asked once more and still has none of
+// the audio it needs (findMissedAudio).
+export function audioStillGoneRefusal(what: MissedAudio["what"]): string {
+  return what === "session"
+    ? "Libby looked again, and this session's audio still isn't in the bucket."
+    : "Libby no longer has the audio of these clips.";
+}
+
 // Every failure says this: only a site admin can retry a failed session, and
 // the admin failures page lists them all.
 export const FAILURE_NEXT = "Libby is aware of this and looking into it.";
@@ -383,20 +449,25 @@ const NO_AUDIO_SAVED: SessionFailureReason = {
 };
 
 // The same, but some of it was saved and is gone since.
-function tracksGone(goneTracks: ClipFailures["goneTracks"]): SessionFailureReason {
+function tracksGone(
+  goneTracks: ClipFailures["goneTracks"],
+  audioKept: AudioKept | null,
+): SessionFailureReason {
   const several = goneTracks.length > 1;
   return {
     reason: nothingLeftReason(goneTracks),
     next: several ? "If you still have the files, upload them as a new session." : GONE_NEXT,
     summary: "Libby couldn't transcribe any of the audio",
-    fix: audioNotFoundFix(null),
+    fix: audioNotFoundFix(null, audioKept),
     recoverable: true,
   };
 }
 
 // What became of the session's clips, and what the session has, as far as
 // known.
-export type SessionFailureContext = Partial<ClipFailures & KeptResults>;
+export type SessionFailureContext = Partial<
+  ClipFailures & KeptResults & { audioKept: AudioKept | null }
+>;
 
 // Whether the reason depends on SessionFailureContext: when no clip was
 // transcribed, it tells "couldn't transcribe" from "no audio".
@@ -408,9 +479,9 @@ export function describeSessionFailure(
   error: string | null,
   context: SessionFailureContext = {},
 ): SessionFailureReason {
-  const { goneTracks = [], hasTranscript = false, hasRecap = false } = context;
+  const { goneTracks = [], hasTranscript = false, hasRecap = false, audioKept = null } = context;
   if (failureNeedsClips(error) && context.retryableClips === 0 && goneTracks.length > 0) {
-    return tracksGone(goneTracks);
+    return tracksGone(goneTracks, audioKept);
   }
   const failure = describeError(error, context);
   const gone = goneTracksNote(goneTracks, { hasTranscript, hasRecap });
@@ -418,7 +489,7 @@ export function describeSessionFailure(
   return {
     ...failure,
     reason: `${failure.reason} ${gone}`,
-    fix: alsoFindTracks(failure.fix, goneTracks),
+    fix: alsoFindTracks(failure.fix, goneTracks, audioKept),
   };
 }
 

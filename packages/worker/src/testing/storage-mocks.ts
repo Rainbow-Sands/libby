@@ -5,7 +5,8 @@ export const storageDbMock = {
   ...(await import("../../../db/src/hold-limit.ts")),
   STORAGE_GAVE_UP_PREFIX,
   STORAGE_WAIT_REASON,
-  clipAudioNotFound: (bucket: string) => `not in ${bucket}`,
+  describeMissingClipAudio: async (_session: string, _clip: string, bucket: string) =>
+    `not in ${bucket}`,
   getStorageOutage: async () => null,
   recordStorageOutage: async () => "began",
   listStorageOutagesToCheck: async () => [],

@@ -24,6 +24,7 @@ import {
   AI_PROVIDER_KINDS,
   AI_REASONING_EFFORTS,
   HOLD_REASONS,
+  LIBBY_SERVICES,
   STORAGE_OPERATIONS,
   AUDIO_STATUSES,
   BILLING_BASES,
@@ -51,6 +52,7 @@ import {
   type AiProviderKind,
   type AiReasoningEffort,
   type HoldReason,
+  type LibbyService,
   type StorageOperation,
   type AudioStatus,
   type BillingBasis,
@@ -347,6 +349,9 @@ export const sessions = pgTable(
     // voice connection and is trying to rejoin. Null while it records. Only
     // means something while the session is recording.
     voiceLostAt: timestamp("voice_lost_at", { withTimezone: true }),
+    // When the channel was told that this session's audio won't be kept much
+    // longer while it waits for billing (audio-reminders.ts).
+    audioRemindedAt: timestamp("audio_reminded_at", { withTimezone: true }),
   },
   (t) => [
     index("sessions_guild_status_idx").on(t.guildId, t.status),
@@ -1046,6 +1051,18 @@ export const storageOutages = pgTable(
     primaryKey({ columns: [t.bucket, t.operation] }),
     check("storage_outages_operation_check", oneOf(t.operation, STORAGE_OPERATIONS)),
   ],
+);
+
+// What each service was started with, where they must agree (audio-limit.ts).
+// Null: no limit, or a value Libby can't read.
+export const serviceSettings = pgTable(
+  "service_settings",
+  {
+    service: varchar("service", { length: 20 }).$type<LibbyService>().primaryKey(),
+    audioKeepDays: integer("audio_keep_days"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [check("service_settings_service_check", oneOf(t.service, LIBBY_SERVICES))],
 );
 
 // A provider that answered 429 Too Many Requests to one job's requests, such
