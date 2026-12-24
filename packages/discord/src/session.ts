@@ -37,6 +37,7 @@ import {
 } from "./commands/recording-control.ts";
 import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
 import { ClipRestarts } from "./clip-restarts.ts";
+import { endStarts } from "./start-attempt.ts";
 import { createStreamErrorLog } from "./stream-error-log.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder, type ClipEncoder } from "./clip-encoder.ts";
@@ -1144,6 +1145,9 @@ export function attachRecordingSession(
     },
     onLost: (reason) => {
       if (reason === STRANGERS_REASON) startRemoving();
+      // A /start that still waits hasn't noticed this recording yet, and would
+      // begin another one.
+      if (reason === REMOVED_REASON) endStarts(guildId, "removed");
       // Noted on disk before anyone is told.
       endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
       void postUntilSent(

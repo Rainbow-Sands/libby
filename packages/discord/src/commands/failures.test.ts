@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { MessageFlags } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,6 +21,9 @@ const db = vi.hoisted(() => ({
   getUnlinkedCampaignsForDm: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(async () => []),
   RecordingAlreadyOpenError: class extends Error {},
+  RecordingIdUsedError: class extends Error {},
+  isRecordingOpen: vi.fn(async () => false),
+  isDatabaseUnreachable: () => false,
   linkCampaignToGuild: vi.fn(),
   setCampaignReminderChannel: vi.fn(),
   skipCampaignRecapper: vi.fn(),
@@ -67,17 +71,21 @@ function fakeInteraction(commandName: string, userId = "dm-1") {
     player: "<@222>",
     character: "Ireena",
   };
+  const guild = {
+    id: "guild-1",
+    name: "The Table",
+    voiceStates: { cache: new Map([[userId, { channelId: "voice-1" }]]) },
+    channels: { cache: new Map<string, unknown>() },
+  };
+  const members = new Map([[userId, { user: { bot: false } }]]);
+  guild.channels.cache.set("voice-1", { id: "voice-1", name: "Tavern", guild, members });
   const interaction = {
     commandName,
     guildId: "guild-1",
-    guild: {
-      name: "The Table",
-      voiceStates: { cache: new Map([[userId, { channelId: "voice-1" }]]) },
-      channels: { cache: new Map([["voice-1", { id: "voice-1", name: "Tavern" }]]) },
-    },
+    guild,
     channelId: "channel-1",
     channel: { name: "game" },
-    client: {},
+    client: new EventEmitter(),
     user: { id: userId },
     deferred: false,
     replied: false,
@@ -242,9 +250,11 @@ describe("/start validation", () => {
 
     await start.handler(interaction as never);
 
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "A recording has already started in this server. To record something else, use `/stop` first.",
-    );
+    expect(interaction.editReply).toHaveBeenCalledWith({
+      content:
+        "A recording has already started in this server. To record something else, use `/stop` first.",
+      allowedMentions: { parse: [] },
+    });
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
     setActiveSession("guild-1", null);
   });
@@ -255,9 +265,10 @@ describe("/start validation", () => {
 
     await start.handler(interaction as never);
 
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "You must be in a voice channel to use this command.",
-    );
+    expect(interaction.reply).toHaveBeenCalledExactlyOnceWith({
+      content: "You must be in a voice channel to use this command.",
+      flags: MessageFlags.Ephemeral,
+    });
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
 
@@ -267,9 +278,10 @@ describe("/start validation", () => {
 
     await start.handler(interaction as never);
 
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "Libby couldn't find your voice channel. Rejoin it and try `/start` again.",
-    );
+    expect(interaction.reply).toHaveBeenCalledExactlyOnceWith({
+      content: "Libby couldn't find your voice channel. Rejoin it and try `/start` again.",
+      flags: MessageFlags.Ephemeral,
+    });
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
 });

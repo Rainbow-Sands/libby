@@ -17,6 +17,7 @@ const db = vi.hoisted(() => ({
   getRecoverableSessionsForGuild: vi.fn(),
   getSessionPeople: vi.fn(),
   isRecordedElsewhere: vi.fn(),
+  isRecordingOpen: vi.fn(async () => false),
   recordRecordingHeartbeat: vi.fn(),
   audioLimit: () => ({ days: null, problem: null }),
   getStoppedSessionWait: vi.fn(),
@@ -39,9 +40,19 @@ const clipFiles = vi.hoisted(() => ({
 }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
-  const { canManageCampaign, isDatabaseUnreachable, RecordingAlreadyOpenError } =
-    await importOriginal<typeof import("@rainbot/db")>();
-  return { ...db, canManageCampaign, isDatabaseUnreachable, RecordingAlreadyOpenError };
+  const {
+    canManageCampaign,
+    isDatabaseUnreachable,
+    RecordingAlreadyOpenError,
+    RecordingIdUsedError,
+  } = await importOriginal<typeof import("@rainbot/db")>();
+  return {
+    ...db,
+    canManageCampaign,
+    isDatabaseUnreachable,
+    RecordingAlreadyOpenError,
+    RecordingIdUsedError,
+  };
 });
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("./session.ts", () => session);
@@ -103,6 +114,7 @@ const {
   setTakenOver,
   wasRecordedHere,
 } = await import("./recording.ts");
+const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { trackUpload } = await import("./clip-files.ts");
 const { stoppedWaitNote } = await import("./commands/dm-access.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
@@ -1572,6 +1584,35 @@ describe("a guild whose sessions can't be listed at startup", () => {
       await expect(recoverAfter(client, steps)).resolves.toBe("resumed");
     });
 
+    it("ends a /start that waits only when someone removed her", async () => {
+      const client = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+      const guild = client.guilds.cache.get("guild-1")!;
+      const channel = Object.assign(voiceChannel("channel-s1"), { guild });
+      db.getRecoverableSessionsForGuild.mockRejectedValue(dropped());
+      const { retries } = await recoverSessions(client, { retryDelaysMs: [0] });
+      const removeHer = () =>
+        emit(client, "voiceStateUpdate", { channelId: "channel-s1" }, left("libby"));
+      const attempt = new StartAttempt(client, channel as never, async () => {});
+      try {
+        // Discord's word that she left when an earlier recording ended.
+        recordHere("earlier");
+        setActiveSession("guild-1", null);
+        removeHer();
+        expect(() => attempt.check()).not.toThrow();
+        await vi.advanceTimersByTimeAsync(60_000);
+        // She wasn't in voice, so nobody disconnected her.
+        leave(client);
+        expect(() => attempt.check()).not.toThrow();
+        removeHer();
+        expect(() => attempt.check()).toThrow(StartEndedError);
+      } finally {
+        attempt.close();
+      }
+      db.getRecoverableSessionsForGuild.mockResolvedValue([]);
+      await vi.advanceTimersByTimeAsync(300_000);
+      await retries;
+    });
+
     it("grants no second minute for having been muted", async () => {
       const client = bot();
       showInVoice(client);
@@ -1932,13 +1973,15 @@ describe("a session that a /start took over from", () => {
     let answer!: () => void;
     worker.startRecordingSession.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
     const bot = fakeBot(["guild-1"], [voiceChannel("channel-s4")]);
+    const channel = { id: "channel-s4", guild: bot.guilds.cache.get("guild-1") };
+    const attempt = new StartAttempt(bot, channel as never, async () => {});
     const input = { id: "newer", runId: "run-newer", guildId: "guild-1", channelId: "channel-s4" };
     const starting = openRecording(
       bot,
       { ...input, campaignId: "campaign-1", sessionDir: "/media/newer" },
       // The new recording may be over again before recovery looks.
       () => noteReplaced("s4"),
-    );
+    ).finally(() => attempt.close());
     setTakenOver("s4", "done");
     const recovering = recoverSessions(bot);
     await vi.waitFor(() => expect(worker.finishSessionShutdown).toHaveBeenCalledOnce());

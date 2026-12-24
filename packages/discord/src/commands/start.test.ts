@@ -1,10 +1,15 @@
 import { EventEmitter } from "node:events";
 import { MessageFlags, type Client } from "discord.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { StartEnd } from "../start-attempt.ts";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
-  getRecoverableSessionsForGuild: vi.fn(async () => []),
+  getRecoverableSessionsForGuild: vi.fn(async (): Promise<unknown[]> => []),
+  isRecordedElsewhere: vi.fn(async () => false),
   RecordingAlreadyOpenError: class extends Error {},
+  RecordingIdUsedError: class extends Error {},
+  isRecordingOpen: vi.fn(async () => false),
+  isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
   getCampaignsForGuild: vi.fn(),
   getCampaignMeta: vi.fn(),
   getCampaignRoleHolders: vi.fn(),
@@ -38,7 +43,9 @@ const report = vi.hoisted(() => ({ reportOutcome: vi.fn(async () => {}) }));
 vi.mock("../stop-report.ts", () => report);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
-const { start } = await import("./start.ts");
+const { ENDED_REPLIES, start, WAITING_REPLY } = await import("./start.ts");
+const { endStarts, SLOW_ANSWER_MS, START_WAIT_MS, startsUnderWay } =
+  await import("../start-attempt.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying } =
   await import("../pending-recovery.ts");
 const { setActiveSession, wasStartedHere } = await import("../recording.ts");
@@ -47,17 +54,21 @@ const { setActiveSession, wasStartedHere } = await import("../recording.ts");
 const calls: string[] = [];
 
 function fakeInteraction() {
-  const voiceChannel = { id: "voice-1", name: "Tavern" };
+  const channels = { cache: new Map<string, unknown>() };
+  const guild = {
+    id: "guild-1",
+    voiceStates: { cache: new Map([["user-1", { channelId: "voice-1" }]]) },
+    channels,
+  };
+  const members = new Map([["user-1", { user: { bot: false } }]]);
+  channels.cache.set("voice-1", { id: "voice-1", name: "Tavern", guild, members });
   return {
     guildId: "guild-1",
     channelId: "text-1",
-    client: {},
+    client: new EventEmitter(),
     user: { id: "user-1" },
     options: { getString: () => "campaign-1" },
-    guild: {
-      voiceStates: { cache: new Map([["user-1", { channelId: "voice-1" }]]) },
-      channels: { cache: new Map([["voice-1", voiceChannel]]) },
-    },
+    guild,
     commandName: "start",
     deferReply: vi.fn(async () => {
       calls.push("deferReply");
@@ -235,9 +246,10 @@ describe("/start", () => {
 
     expect(calls[0]).toBe("deferReply");
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "Libby only lets the DM of **The Sunken Library** start recording.",
-    );
+    expect(interaction.editReply).toHaveBeenCalledWith({
+      content: "Libby only lets the DM of **The Sunken Library** start recording.",
+      allowedMentions: { parse: [] },
+    });
     expect(interaction.followUp).not.toHaveBeenCalled();
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
@@ -248,9 +260,10 @@ describe("/start", () => {
 
     await start.handler(interaction as unknown as StartInteraction);
 
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "Libby only lets the DM and players of **The Sunken Library** start recording.",
-    );
+    expect(interaction.editReply).toHaveBeenCalledWith({
+      content: "Libby only lets the DM and players of **The Sunken Library** start recording.",
+      allowedMentions: { parse: [] },
+    });
     expect(interaction.followUp).not.toHaveBeenCalled();
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
@@ -295,7 +308,7 @@ describe("/start", () => {
     interaction.editReply.mockRejectedValue(new Error("Discord is down"));
     const send = vi.fn(async (_: unknown) => ({ id: "notice-2" }));
     const fetch = vi.fn(async (_: string) => ({ isSendable: () => true, send }));
-    interaction.client = { channels: { fetch } };
+    interaction.client = Object.assign(new EventEmitter(), { channels: { fetch } });
 
     try {
       await start.handler(interaction as unknown as StartInteraction);
@@ -463,5 +476,308 @@ describe("/start", () => {
         ],
       }),
     );
+  });
+});
+
+const emit = (interaction: ReturnType<typeof fakeInteraction>, event: string, ...args: unknown[]) =>
+  (interaction.client as EventEmitter).emit(event, ...args);
+const members = (interaction: ReturnType<typeof fakeInteraction>) =>
+  (interaction.guild.channels.cache.get("voice-1") as { members: Map<string, unknown> }).members;
+
+describe("/start while the database is away", () => {
+  const away = () => {
+    db.getCampaignsForGuild.mockRejectedValue(
+      Object.assign(new Error("connect"), { code: "ECONNREFUSED" }),
+    );
+  };
+  const back = () =>
+    db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-1", name: "Mirrorways" }]);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    away();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    // Nothing is left that could still end or begin a recording.
+    expect(endStarts("guild-1", "stopped")).toBe(false);
+  });
+
+  async function wait() {
+    const interaction = fakeInteraction();
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(WAITING_REPLY);
+    return { interaction, running };
+  }
+
+  it("says that nothing is recorded yet, and records once it is back", async () => {
+    const { interaction, running } = await wait();
+    back();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await running;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(worker.startRecordingSession).toHaveBeenCalledOnce();
+    // The public notice, and nothing that says it failed.
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ embeds: expect.any(Array) }),
+    );
+  });
+
+  it("gives up after two minutes, and says again that nothing was recorded", async () => {
+    const { interaction, running } = await wait();
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS - 5_001);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({
+      content: ENDED_REPLIES.away,
+      flags: MessageFlags.Ephemeral,
+    });
+    back();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(startsUnderWay("guild-1")).toEqual([]);
+  });
+
+  it.each<[StartEnd, string, (interaction: ReturnType<typeof fakeInteraction>) => void]>([
+    ["stopped", "someone uses /stop", () => endStarts("guild-1", "stopped")],
+    [
+      "empty",
+      "the voice channel empties, though people come back",
+      (interaction) => {
+        members(interaction).clear();
+        emit(interaction, "voiceStateUpdate", {}, { guild: { id: "guild-1" } });
+        members(interaction).set("user-2", { user: { bot: false } });
+      },
+    ],
+    ["removed", "someone disconnects Libby", () => endStarts("guild-1", "removed")],
+    [
+      "gone",
+      "Libby is removed from the server",
+      (interaction) => emit(interaction, "guildDelete", { id: "guild-1" }),
+    ],
+  ])("ends as %s when %s", async (reason, _how, end) => {
+    const { interaction, running } = await wait();
+    back();
+    end(interaction);
+    // At once, not at the next try.
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({
+      content: ENDED_REPLIES[reason],
+      flags: MessageFlags.Ephemeral,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("doesn't count bots as people in the voice channel", async () => {
+    const { interaction, running } = await wait();
+    members(interaction).set("music", { user: { bot: true } });
+    members(interaction).delete("user-1");
+    emit(interaction, "voiceStateUpdate", {}, { guild: { id: "guild-1" } });
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: ENDED_REPLIES.empty }),
+    );
+  });
+
+  it("listens to Discord once, however many wait", async () => {
+    const shared = fakeInteraction();
+    const all = Array.from({ length: 12 }, () => {
+      const interaction = Object.assign(fakeInteraction(), {
+        client: shared.client,
+        guild: shared.guild,
+      });
+      return start.handler(interaction as unknown as StartInteraction);
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(startsUnderWay("guild-1")).toHaveLength(12);
+    expect(shared.client.listenerCount("voiceStateUpdate")).toBe(1);
+    expect(shared.client.listenerCount("guildDelete")).toBe(1);
+    members(shared).clear();
+    emit(shared, "voiceStateUpdate", {}, { guild: { id: "guild-1" } });
+    await Promise.all(all);
+  });
+
+  it("says that it ended only after the message about waiting, which it then removes", async () => {
+    const { promise: posted, resolve: post } = Promise.withResolvers<void>();
+    const interaction = fakeInteraction();
+    interaction.editReply.mockReturnValue(posted);
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(0);
+    endStarts("guild-1", "stopped");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    post();
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledOnce();
+    expect(interaction.deleteReply).toHaveBeenCalledOnce();
+    expect(calls.slice(-2)).toEqual([`followUp:${ENDED_REPLIES.stopped}`, "deleteReply"]);
+  });
+
+  it.each([
+    ["nothing", false],
+    ["a session whose answer was lost", true],
+  ])("closes %s when another process records there", async (_what, lost) => {
+    back();
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { id: "1", runId: "run-1", status: "recording" },
+    ]);
+    db.isRecordedElsewhere.mockResolvedValue(true);
+    onTestFinished(() => {
+      db.getRecoverableSessionsForGuild.mockResolvedValue([]);
+      db.isRecordedElsewhere.mockResolvedValue(false);
+    });
+    const { RecordingAlreadyOpenError } = await import("@rainbot/db");
+    worker.startRecordingSession.mockRejectedValue(new RecordingAlreadyOpenError("guild-1"));
+    if (lost) {
+      worker.startRecordingSession.mockRejectedValueOnce(
+        Object.assign(new Error("connect"), { code: "ECONNREFUSED" }),
+      );
+    }
+    const interaction = fakeInteraction();
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await running;
+    expect(JSON.stringify(interaction.editReply.mock.lastCall)).toContain(
+      "A recording has already started",
+    );
+    expect(failedStart.closeFailedStart).toHaveBeenCalledTimes(lost ? 1 : 0);
+    expect(failedStart.forgetFailedStart).toHaveBeenCalledTimes(lost ? 0 : 1);
+  });
+
+  const stopBy = (userId: string) => startsUnderWay("guild-1")[0]!.stop(userId);
+
+  it("ends by anyone's /stop, as nobody can be checked, also one from before it waited", async () => {
+    const interaction = fakeInteraction();
+    const running = start.handler(interaction as unknown as StartInteraction);
+    // Before anything was waited for.
+    const stopped = stopBy("a-stranger");
+    await vi.advanceTimersByTimeAsync(0);
+    await running;
+    await expect(stopped).resolves.toBe("stopped");
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES.stopped);
+
+    const { running: next } = await wait();
+    await expect(stopBy("a-stranger")).resolves.toBe("stopped");
+    await next;
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("goes by who may stop it once that was read, though the database is away again", async () => {
+    back();
+    const lost = Object.assign(new Error("connect"), { code: "ECONNREFUSED" });
+    worker.startRecordingSession.mockRejectedValue(lost);
+    const { running } = await wait();
+    const refused = stopBy("a-stranger");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(startsUnderWay("guild-1")).toHaveLength(1);
+    await expect(stopBy("player-1")).resolves.toBe("stopped");
+    await running;
+    await expect(refused).resolves.toBe("stopped");
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("carries on when only some leave, or something happens in another server", async () => {
+    const { interaction, running } = await wait();
+    members(interaction).set("user-2", { user: { bot: false } });
+    members(interaction).delete("user-1");
+    emit(interaction, "voiceStateUpdate", {}, { guild: { id: "guild-1" } });
+    emit(interaction, "guildDelete", { id: "guild-2" });
+    endStarts("guild-2", "stopped");
+    back();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await running;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("counts the two minutes from the command when the database never answers", async () => {
+    db.getCampaignsForGuild.mockReturnValue(new Promise(() => {}));
+    const interaction = fakeInteraction();
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(SLOW_ANSWER_MS - 1);
+    expect(interaction.editReply).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(WAITING_REPLY);
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS - SLOW_ANSWER_MS);
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: ENDED_REPLIES.away }),
+    );
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("goes by time passed, not the clock, for the two minutes", async () => {
+    const { interaction, running } = await wait();
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    const tries = db.getCampaignsForGuild.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Nor does she hurry.
+    expect(db.getCampaignsForGuild.mock.calls.length - tries).toBeLessThan(3);
+    back();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await running;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("tells a second /start the same while the first one waits, and starts one", async () => {
+    const first = await wait();
+    const second = await wait();
+    const running = { sessionId: "1", lastedMs: () => 0 } as never;
+    session.attachRecordingSession.mockImplementation(() => setActiveSession("guild-1", running));
+    back();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await Promise.all([first.running, second.running]);
+    setActiveSession("guild-1", null);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    const alreadyRecording = [first, second].filter(({ interaction }) =>
+      interaction.editReply.mock.calls.some(([reply]) =>
+        JSON.stringify(reply).includes("A recording has already started"),
+      ),
+    );
+    expect(alreadyRecording).toHaveLength(1);
+  });
+
+  it("tries once more to say that nothing was recorded, then logs it", async () => {
+    const { interaction, running } = await wait();
+    interaction.followUp.mockRejectedValue(new Error("Discord is away"));
+    endStarts("guild-1", "stopped");
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledTimes(2);
+    expect(console.error).toHaveBeenLastCalledWith(
+      "[start] could not say that nothing was recorded:",
+      expect.any(Error),
+    );
+    // Better than nothing at all.
+    expect(interaction.deleteReply).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last message when the one about waiting couldn't be posted", async () => {
+    const interaction = fakeInteraction();
+    interaction.editReply.mockRejectedValue(new Error("Discord is away"));
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS);
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledOnce();
+    // Discord made the follow-up the answer to the command.
+    expect(interaction.deleteReply).not.toHaveBeenCalled();
+  });
+
+  it("never records when it is stopped while the session is being saved", async () => {
+    back();
+    worker.startRecordingSession.mockImplementation(async () => {
+      endStarts("guild-1", "stopped");
+      return "run-1";
+    });
+    const interaction = fakeInteraction();
+    await start.handler(interaction as unknown as StartInteraction);
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(failedStart.closeFailedStart).toHaveBeenCalledOnce();
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES.stopped);
+    expect(interaction.followUp).not.toHaveBeenCalled();
   });
 });

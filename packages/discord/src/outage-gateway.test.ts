@@ -76,7 +76,7 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
 const { stop } = await import("./commands/stop.ts");
 const { watchGatewayGone } = await import("./gateway.ts");
 const { createProcessShutdown } = await import("./session-shutdown.ts");
-const { endRecovery } = await import("./pending-recovery.ts");
+const { beginRecovery, endRecovery } = await import("./pending-recovery.ts");
 const { loadRecordingControl } = await import("./commands/recording-control.ts");
 const { attachRecordingSession } = await import("./session.ts");
 const { busyClips } = await import("./clip-files.ts");
@@ -85,6 +85,7 @@ const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { restartedMessage, STRANGERS_REASON, voiceLostNotice } =
   await import("./voice-connection.ts");
+const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const {
   closedSessions,
@@ -255,6 +256,46 @@ async function wait() {
 }
 
 const clearedAway = async () => (await readdir(path.join(root, GUILD))).length === 0;
+
+describe("a /start that still waits when someone disconnects Libby from another one's recording", () => {
+  // discord.js tells the voice adapter first, which ends the recording, and only
+  // then everyone else.
+  it.each([
+    ["with nothing to recover", false],
+    ["while recovery still has something to do", true],
+  ])("ends too, %s, and a later one doesn't", async (_when, recovering) => {
+    gateway.move(BOT, VOICE, "a-voice-session");
+    await until(() => isInVoice(BOT));
+    if (recovering) beginRecovery(client);
+    const channel = client.guilds.cache.get(GUILD)!.channels.cache.get(VOICE) as VoiceBasedChannel;
+    const waiting = new StartAttempt(client, channel, async () => {});
+    try {
+      expect(() => waiting.check()).not.toThrow();
+      gateway.move(BOT, null, "a-voice-session");
+      await until(() => !isInVoice(BOT));
+      expect(getActiveSession(GUILD)).toBeNull();
+      expect(() => waiting.check()).toThrow(new StartEndedError("removed"));
+      const later = new StartAttempt(client, channel, async () => {});
+      expect(() => later.check()).not.toThrow();
+      later.close();
+    } finally {
+      waiting.close();
+      endRecovery(GUILD);
+    }
+  });
+});
+
+it("lets a /start that waits go on when the recording of another ends without a removal", async () => {
+  const channel = client.guilds.cache.get(GUILD)!.channels.cache.get(VOICE) as VoiceBasedChannel;
+  const waiting = new StartAttempt(client, channel, async () => {});
+  try {
+    connection()!.destroy();
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(() => waiting.check()).not.toThrow();
+  } finally {
+    waiting.close();
+  }
+});
 
 describe("a recording that ended while the database was down, and a restart before it is back", () => {
   // Every try to close the session fails, and then the process dies.

@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +15,7 @@ const database = vi.hoisted(() => ({
   settling: Promise.resolve(),
 }));
 const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
+const RecordingIdUsedError = vi.hoisted(() => class extends Error {});
 const reach = vi.hoisted(() => () => {
   if (database.down) throw new Error("database down");
 });
@@ -26,9 +28,15 @@ const open = vi.hoisted(
 
 vi.mock("@rainbot/db", () => ({
   RecordingAlreadyOpenError,
+  RecordingIdUsedError,
   getProcessingRun: async (runId: string) => {
     reach();
     return database.rows.get(runId) ?? null;
+  },
+  isRecordingOpen: async (id: string, runId: string) => {
+    reach();
+    const row = database.rows.get(runId);
+    return row?.sessionId === id && row.status === "recording";
   },
   isDatabaseUnreachable: (error: Error) => /down|closed/.test(error.message),
   failProcessingRun: async (runId: string) => {
@@ -61,6 +69,7 @@ const worker = vi.hoisted(() => {
     startRecordingSession: vi.fn(
       async ({ id, runId, guildId }: { id: string; runId: string; guildId: string }) => {
         reach();
+        if (database.rows.has(runId)) throw new RecordingIdUsedError();
         if (open(guildId)) throw new RecordingAlreadyOpenError();
         database.rows.set(runId, { sessionId: id, guildId, status: "recording" });
         if (database.loseAnswer) throw new Error("connection closed");
@@ -76,6 +85,7 @@ const discordVoice = vi.hoisted(() => ({ getVoiceConnection: vi.fn() }));
 vi.mock("@discordjs/voice", () => discordVoice);
 vi.mock("./env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 vi.mock("./commands/recording-control.ts", () => ({
+  allows: () => true,
   checkRecordingControl: async () => ({
     allowed: true,
     record: { campaignName: "The Sunken Library" },
@@ -86,8 +96,10 @@ vi.mock("./commands/dm-access.ts", () => ({
   RECAP_ON_ITS_WAY: {},
 }));
 
-const { start } = await import("./commands/start.ts");
-const { stop } = await import("./commands/stop.ts");
+const { ENDED_REPLIES, start } = await import("./commands/start.ts");
+const { START_WAIT_MS } = await import("./start-attempt.ts");
+const { TURN_LIMIT_MS } = await import("./open-recording.ts");
+const { ENDED_START_REPLY, stop } = await import("./commands/stop.ts");
 const {
   closeFailedStart,
   forgetFailedStart,
@@ -114,17 +126,21 @@ const ALREADY =
   "A recording has already started in this server. To record something else, use `/stop` first.";
 
 function interaction(commandName: string) {
+  const guild = {
+    id: GUILD,
+    voiceStates: { cache: new Map([["user-1", { channelId: "voice-1" }]]) },
+    channels: { cache: new Map<string, unknown>() },
+  };
+  const members = new Map([["user-1", { user: { bot: false } }]]);
+  guild.channels.cache.set("voice-1", { id: "voice-1", guild, members });
   return {
     commandName,
     guildId: GUILD,
     channelId: "text-1",
-    client: {},
+    client: new EventEmitter(),
     user: { id: "user-1" },
     options: { getString: () => "campaign-1" },
-    guild: {
-      voiceStates: { cache: new Map([["user-1", { channelId: "voice-1" }]]) },
-      channels: { cache: new Map([["voice-1", { id: "voice-1" }]]) },
-    },
+    guild,
     reply: vi.fn(async (_: unknown) => {}),
     deferReply: vi.fn(async () => {}),
     editReply: vi.fn(async (_: unknown) => {}),
@@ -136,6 +152,16 @@ async function runStart() {
   const command = interaction("start");
   await start.handler(command as never);
   return command;
+}
+// The database stays away until /start has given up.
+async function giveUpStart() {
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  const running = runStart();
+  await vi.advanceTimersByTimeAsync(START_WAIT_MS);
+  const command = await running;
+  expect(command.followUp).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ content: ENDED_REPLIES.away }),
+  );
 }
 async function runStop(): Promise<unknown> {
   const command = interaction("stop");
@@ -197,19 +223,116 @@ afterEach(async () => {
 });
 
 describe("a /start whose answer from the database is lost", () => {
-  it("leaves nothing recording, and the next /start works", async () => {
+  it("records once the database answers again, in the same session", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
     database.loseAnswer = true;
-    await expect(runStart()).rejects.toThrow("connection closed");
-    expect(await runStop()).toBe(NOTHING);
+    const running = runStart();
+    await vi.advanceTimersByTimeAsync(0);
+    database.loseAnswer = false;
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await running;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(statuses()).toEqual(["recording"]);
+    expect(getUnfinishedShutdowns()).toEqual([]);
+  });
+
+  it("can't be resumed after a restart until Libby records", async () => {
+    const noted: boolean[] = [];
+    const isNoted = (id: string, runId: string) => startFailed(path.join(root, GUILD, id), runId);
+    const save = worker.startRecordingSession.getMockImplementation()!;
+    worker.startRecordingSession.mockImplementationOnce(async (input) => {
+      noted.push(isNoted(input.id, input.runId));
+      return save(input);
+    });
+    session.attachRecordingSession.mockImplementationOnce((...args: unknown[]) => {
+      noted.push(isNoted(args[4] as string, args[5] as string));
+    });
+    await runStart();
+    expect(noted).toEqual([true, false]);
+  });
+
+  it("never records when the insert is answered after the 2 minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    const save = worker.startRecordingSession.getMockImplementation()!;
+    const { promise: held, resolve: answer } = Promise.withResolvers<void>();
+    worker.startRecordingSession.mockImplementationOnce(async (input) => {
+      await held;
+      return save(input);
+    });
+    const running = runStart();
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS);
+    const command = await running;
+    expect(command.followUp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: ENDED_REPLIES.away }),
+    );
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    await pass();
+    expect(statuses()).toEqual(["transcribing"]);
+  });
+
+  it("lets the next /start record meanwhile, and then says that one has", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    const { promise: held, resolve: answer } = Promise.withResolvers<void>();
+    worker.startRecordingSession.mockImplementationOnce(async () => {
+      await held;
+      throw new RecordingAlreadyOpenError();
+    });
+    session.attachRecordingSession.mockImplementationOnce((...args: unknown[]) => {
+      live(args[4] as string);
+    });
+    const first = runStart();
+    await vi.advanceTimersByTimeAsync(0);
+    const second = runStart();
+    await vi.advanceTimersByTimeAsync(TURN_LIMIT_MS);
+    await second;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    answer();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(JSON.stringify((await first).editReply.mock.calls)).toContain(ALREADY);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(statuses()).toEqual(["recording"]);
+  });
+
+  it("goes on when another /start took over its session, which then records", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    session.attachRecordingSession.mockImplementation((...args: unknown[]) => {
+      live(args[4] as string);
+    });
+    database.loseAnswer = true;
+    const first = runStart();
+    await vi.advanceTimersByTimeAsync(500);
+    // It takes over the first one's session, and loses an answer too.
+    const second = runStart();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses()).toEqual(["closing", "recording"]);
+    database.loseAnswer = false;
+    // The first one is back before the second.
+    await vi.advanceTimersByTimeAsync(500);
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await second;
+    expect(JSON.stringify((await first).editReply.mock.calls)).toContain(ALREADY);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    await pass();
+    expect(statuses()).toEqual(["transcribing", "recording"]);
+  });
+
+  it("leaves nothing recording when the /start is stopped meanwhile", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    database.loseAnswer = true;
+    const running = runStart();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await runStop()).toBe(ENDED_START_REPLY);
+    await running;
+    await pass();
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
     expect(statuses()).toEqual(["transcribing"]);
     // The channel isn't told that nobody spoke.
     expect(database.settled).toHaveLength(1);
     expect(getUnfinishedShutdowns()).toEqual([]);
-
-    database.loseAnswer = false;
-    await runStart();
-    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
-    expect(statuses()).toEqual(["transcribing", "recording"]);
   });
 
   it("is closed once the database is back, by the next /start at the latest", async () => {
@@ -219,11 +342,11 @@ describe("a /start whose answer from the database is lost", () => {
       database.down = true;
       throw new Error("connection closed");
     });
-    await expect(runStart()).rejects.toThrow("connection closed");
+    await giveUpStart();
     await pass();
     expect(statuses()).toEqual(["recording"]);
     expect(await runStop()).toBe(UNSURE);
-    await expect(runStart()).rejects.toThrow("database down");
+    await giveUpStart();
     const [[runId, row]] = [...database.rows];
     const dir = path.join(root, GUILD, row.sessionId);
     // For a restart meanwhile.
@@ -239,9 +362,8 @@ describe("a /start whose answer from the database is lost", () => {
   });
 
   it("is still closed when the database saves it late", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
     goDownWhileSaving();
-    await expect(runStart()).rejects.toThrow("connection closed");
+    await giveUpStart();
     const { id, runId } = worker.startRecordingSession.mock.calls[0][0];
     database.down = false;
     await pass();
@@ -254,9 +376,8 @@ describe("a /start whose answer from the database is lost", () => {
   });
 
   it("isn't forgotten early with the clock set forward", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "performance"] });
     goDownWhileSaving();
-    await expect(runStart()).rejects.toThrow("connection closed");
+    await giveUpStart();
     database.down = false;
     vi.setSystemTime(Date.now() + LATE_COMMIT_MS);
     await pass();
@@ -264,9 +385,8 @@ describe("a /start whose answer from the database is lost", () => {
   });
 
   it("is forgotten when it never turns up, but not while the database is down", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "performance"] });
     goDownWhileSaving();
-    await expect(runStart()).rejects.toThrow("connection closed");
+    await giveUpStart();
     vi.advanceTimersByTime(LATE_COMMIT_MS);
     await pass();
     expect(getUnfinishedShutdowns()).toHaveLength(1);
@@ -342,7 +462,10 @@ describe("two /starts at the same moment", () => {
     const answers = await Promise.all([runStart(), runStart()]);
 
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
-    expect(answers[1].editReply).toHaveBeenCalledExactlyOnceWith(ALREADY);
+    expect(answers[1].editReply).toHaveBeenCalledExactlyOnceWith({
+      content: ALREADY,
+      allowedMentions: { parse: [] },
+    });
     expect(worker.startRecordingSession).toHaveBeenCalledOnce();
     expect(getUnfinishedShutdowns()).toEqual([]);
     expect(statuses()).toEqual(["recording"]);

@@ -40,7 +40,7 @@ const {
   stopWasAsked,
 } = await import("../pending-recovery.ts");
 
-const { StartUnderWay } = await import("../start-under-way.ts");
+const { StartAttempt } = await import("../start-attempt.ts");
 
 type StopInteraction = Parameters<typeof stop.handler>[0];
 
@@ -73,6 +73,13 @@ function recoveringBot(): Client {
   const guilds = { cache: new Map([["guild-1", { id: "guild-1" }]]) };
   return Object.assign(new EventEmitter(), { guilds, user: null }) as unknown as Client;
 }
+
+// Where someone waits for a /start.
+const voiceChannel = {
+  id: "voice-1",
+  guild: { id: "guild-1", channels: { cache: new Map([["voice-1", {}]]) } },
+  members: new Map([["player-1", { user: { bot: false } }]]),
+};
 
 // The channel as an ordinary bot sees it, without the interaction.
 const channel = { isTextBased: () => true, messages: { edit: vi.fn(async () => {}) } };
@@ -959,7 +966,10 @@ describe("/stop", () => {
       ["unless it is about a /start", "start", false],
     ])("takes on telling everyone what recovery closes, %s", async (_when, other, tells) => {
       beginRecovery(recoveringBot());
-      const start = other === "start" ? new StartUnderWay("guild-1") : null;
+      const start =
+        other === "start"
+          ? new StartAttempt(recoveringBot(), voiceChannel as never, async () => {})
+          : null;
       if (other === "shutdown") {
         recording.getUnfinishedShutdown.mockReturnValue(shutdownOf(async () => "recap"));
       }
@@ -968,7 +978,7 @@ describe("/stop", () => {
         const handled = stop.handler(fakeInteraction() as unknown as StopInteraction);
         await vi.advanceTimersByTimeAsync(0);
         expect(noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" })).toBe(tells);
-        start?.close(null);
+        start?.close();
         await vi.advanceTimersByTimeAsync(30_000);
         await handled;
       } finally {

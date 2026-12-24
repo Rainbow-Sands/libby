@@ -35,6 +35,7 @@ const world = vi.hoisted(() => ({
 
 vi.mock("@rainbot/db", async () => {
   class RecordingAlreadyOpenError extends Error {}
+  class RecordingIdUsedError extends Error {}
   class SessionNotRecordingError extends Error {}
   const reach = async () => {
     if (world.answerMs) await new Promise((resolve) => setTimeout(resolve, world.answerMs));
@@ -44,6 +45,7 @@ vi.mock("@rainbot/db", async () => {
   const clipsOf = (id: string) => [...world.clips.values()].filter((clip) => clip.session === id);
   return {
     RecordingAlreadyOpenError,
+    RecordingIdUsedError,
     SessionNotRecordingError,
     reach,
     isDataError: () => false,
@@ -528,7 +530,6 @@ describe("/start while the previous recording is still being closed", () => {
       await answered();
       expect(getActiveSession("guild-1")).toBeNull();
       expect(world.connections).toEqual([]);
-      expect(world.sessions.size).toBe(sessions);
       expect(started.editReply).toHaveBeenLastCalledWith(
         "Someone used `/stop`, so Libby didn't start recording. Nothing was recorded.",
       );
@@ -537,6 +538,7 @@ describe("/start while the previous recording is still being closed", () => {
         "Libby wasn't recording yet, and now she won't start. Nothing was recorded.",
       );
       await finish();
+      expect(world.sessions.size).toBe(sessions);
       expect(statuses()).not.toContain("recording");
     });
 
@@ -622,7 +624,7 @@ describe("/start while the previous recording is still being closed", () => {
       expect(statuses()).toEqual(left);
       expect(getActiveSession("guild-1")).toBe(userId === "dm" ? null : now);
       expect(second.editReply).toHaveBeenCalledExactlyOnceWith(
-        userId === "dm" ? PREVENTED : ALREADY,
+        userId === "dm" ? PREVENTED : { content: ALREADY, allowedMentions: { parse: [] } },
       );
       world.answerMs = 0;
       if (userId !== "dm") await runUntilSettled(now.end());
@@ -633,7 +635,10 @@ describe("/start while the previous recording is still being closed", () => {
     await runStart();
     const now = live();
     const answer = await runStart();
-    expect(answer.editReply).toHaveBeenCalledExactlyOnceWith(ALREADY);
+    expect(answer.editReply).toHaveBeenCalledExactlyOnceWith({
+      content: ALREADY,
+      allowedMentions: { parse: [] },
+    });
     expect(live()).toBe(now);
     expect(statuses()).toEqual(["recording"]);
     await runUntilSettled(now.end());

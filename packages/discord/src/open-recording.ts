@@ -1,17 +1,21 @@
 import type { Client } from "discord.js";
 import {
+  isDatabaseUnreachable,
+  isRecordingOpen,
   getRecoverableSessionsForGuild,
   isRecordedElsewhere,
   RecordingAlreadyOpenError,
+  RecordingIdUsedError,
   type CreateRecordingSessionInput,
 } from "@rainbot/db";
 import { beginSessionShutdown, startRecordingSession } from "@rainbot/worker";
 import { tryRecoveryNow } from "./pending-recovery.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
 import { getActiveSession, noteReplaced, setTakenOver, wasRecordedHere } from "./recording.ts";
+import { OvertakenError } from "./start-attempt.ts";
 import { SAVING_NOTE } from "./stop-outcome.ts";
 
-type NewRecording = CreateRecordingSessionInput & { guildId: string };
+type NewRecording = CreateRecordingSessionInput & { guildId: string; runId: string };
 
 // A /start whose database connection went silent may keep the next one in its
 // server waiting for this long: nothing more may ever be heard of it.
@@ -88,17 +92,11 @@ async function finishedWithin(turn: Turn, ms: number): Promise<boolean> {
   return finished;
 }
 
-// Once no /start is being tried in the server, or none that gets an answer.
-export async function startsSettled(guildId: string): Promise<void> {
-  const turn = turns.get(guildId);
-  if (turn) await finishedOrSilent(guildId, turn);
-}
-
 // Opens a session in the database, then calls attach at once, which starts the
 // recording. Returns false, having written nothing, when Libby is recording in
 // the server already. Any other session still open there is only waiting to be
 // saved, and goes on with that by itself. When it rejects, the session may have
-// been opened all the same.
+// been opened all the same. Safe to repeat with the same ids.
 export async function openRecording(
   client: Client,
   input: NewRecording,
@@ -121,30 +119,41 @@ async function open(
   turn: Turn,
 ): Promise<boolean> {
   const { guildId } = input;
-  const taken: string[] = [];
   for (let attempt = 0; ; attempt++) {
     try {
       await startRecordingSession(input);
       break;
     } catch (error) {
+      if (isDatabaseUnreachable(error)) throw error;
+      // An earlier try got through, and only its answer was lost.
+      if (await isRecordingOpen(input.id, input.runId)) break;
+      // Meanwhile another /start took over the session of that try.
+      if (error instanceof RecordingIdUsedError) {
+        throw new OvertakenError("another /start took over", { cause: error });
+      }
       if (!(error instanceof RecordingAlreadyOpenError)) throw error;
       checkTurn(turn);
       // Recovery may have got back to the earlier recording meanwhile.
       if (getActiveSession(guildId) || attempt === MAX_TAKEOVERS) return false;
-      if (!(await takeOver(client, guildId, turn, taken))) return false;
+      if (!(await takeOver(client, guildId, turn))) return false;
     }
   }
   // Nothing may come between this and attach.
   checkTurn(turn);
-  if (getActiveSession(guildId)) throw new Error("another recording began meanwhile");
+  if (getActiveSession(guildId)) throw new OvertakenError("another recording began meanwhile");
   attach();
-  for (const id of taken) noteReplaced(id);
+  for (const id of takenIn.get(guildId) ?? []) noteReplaced(id);
+  takenIn.delete(guildId);
   return true;
 }
 
 function checkTurn(turn: Turn): void {
-  if (turn.over) throw new Error("the next /start went ahead");
+  if (turn.over) throw new OvertakenError("the next /start went ahead");
 }
+
+// The sessions taken over in a server since it was last recorded: the /start that
+// did it may need more than one try, or fail and leave it to the next.
+const takenIn = new Map<string, Set<string>>();
 
 // A session cut off by a lost connection can still turn up in the database.
 const MAX_TAKEOVERS = 3;
@@ -153,12 +162,7 @@ const MAX_TAKEOVERS = 3;
 // session whose stop didn't reach the database yet, one whose /start failed, or
 // one recovery can't get back to. Whoever is closing it carries on. Returns
 // false when Libby records one of them after all, here or in another process.
-async function takeOver(
-  client: Client,
-  guildId: string,
-  turn: Turn,
-  taken: string[],
-): Promise<boolean> {
+async function takeOver(client: Client, guildId: string, turn: Turn): Promise<boolean> {
   const sessions = (await getRecoverableSessionsForGuild(guildId)).filter(
     ({ status }) => status === "recording",
   );
@@ -167,6 +171,8 @@ async function takeOver(
     console.error(`[start] ${guildId}:${id} is being recorded by another process`);
     return false;
   }
+  const waiting = takenIn.get(guildId) ?? new Set();
+  takenIn.set(guildId, waiting);
   const corrected: Promise<unknown>[] = [];
   for (const { id, runId } of sessions) {
     // Nothing may come between these and noting it.
@@ -181,7 +187,7 @@ async function takeOver(
       setTakenOver(id, null);
       throw error;
     }
-    taken.push(id);
+    waiting.add(id);
     console.log(`[start] ${guildId}:${id} no longer records, saving it in the background`);
     // Its notice must not go on saying that Libby records, beside the new one.
     // Whoever closes it corrects that too, once it gets to it.

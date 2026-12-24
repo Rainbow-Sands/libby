@@ -16,6 +16,7 @@ import {
   isRecordingOpen,
   isRecordedElsewhere,
   RecordingAlreadyOpenError,
+  RecordingIdUsedError,
   saveRecordingChannel,
   markSegmentAudioFailed,
   markSegmentDiscarded,
@@ -108,7 +109,17 @@ describe("starting a recording", () => {
     const campaignId = await createCampaign();
     await createRecordingSession(input("a", campaignId));
     const again = createRecordingSession(input("a", campaignId, "guild-2"));
-    await expect(again).rejects.not.toBeInstanceOf(RecordingAlreadyOpenError);
+    await expect(again).rejects.toBeInstanceOf(RecordingIdUsedError);
+  });
+
+  it("says that a session exists already though the server records another one", async () => {
+    const campaignId = await createCampaign();
+    const runId = await createRecordingSession(input("a", campaignId));
+    await beginClosingSession("a", runId);
+    await createRecordingSession(input("b", campaignId));
+    await expect(createRecordingSession(input("a", campaignId))).rejects.toBeInstanceOf(
+      RecordingIdUsedError,
+    );
   });
 
   it("closes only the session of the run it is asked to close", async () => {
