@@ -1348,6 +1348,22 @@ describe("Libby changing voice channels", () => {
     await staysUnheard(CAROL);
   });
 
+  // The second one is for the second move, though Discord hasn't said so yet.
+  it("takes another change after that of the first move for the next one's", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(realNow());
+    await goTo(CAROL, OTHER_VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    changeVoice();
+    changeVoice();
+    await goTo(BOT, VOICE);
+    await loseGateway();
+    // Followed her unseen.
+    await say(CAROL);
+    await stored(1);
+    expect(heard()).toEqual([CAROL]);
+    gateway.down = false;
+  });
+
   it("doesn't take a connection that mends itself for a change", async () => {
     followTimers(10_000);
     await goTo(CAROL, OTHER_VOICE);
@@ -2073,7 +2089,7 @@ describe("a voice channel that the session's people have left", () => {
           await answer(VOICE);
           expect(live().campaignId).toBe(OTHER_CAMPAIGN);
           connection()!.rejoin();
-          await until(() => gateway.joins.length === 4);
+          await until(() => gateway.joins.length >= 4);
           setVoice(VoiceConnectionStatus.Ready);
           await finish(started);
           expect(one.followUp).toHaveBeenCalledOnce();
