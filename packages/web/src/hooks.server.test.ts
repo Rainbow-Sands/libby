@@ -64,8 +64,12 @@ it("logs an error that no page caught, and only the address of a page that isn't
   const print = vi.spyOn(console, "error").mockImplementation(() => {});
   const event = { request: { method: "GET" }, url: new URL("http://x/campaigns/1?q=secret") };
   const error = new Error("query failed");
-  handleError({ event, error, status: 500, message: "Internal Error" } as never);
-  handleError({ event, error, status: 404, message: "Not Found" } as never);
+  const answers = [
+    handleError({ event, error, status: 500, message: "Internal Error" } as never),
+    handleError({ event, error, status: 404, message: "Not Found" } as never),
+  ];
+  // What it returned would be shown to the visitor.
+  expect(answers).toEqual([undefined, undefined]);
   expect(print.mock.calls).toEqual([
     ["[%d] %s %s:", 500, "GET", "/campaigns/1", error],
     ["[%d] %s %s", 404, "GET", "/campaigns/1"],

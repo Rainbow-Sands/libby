@@ -49,8 +49,11 @@ export function errorFromFields(given: unknown): Error {
     if (given instanceof Error) return given;
     const error = revive(given) ?? new Error("pg-boss gave no reason");
     error.message = error.message.replace(WORKER_SUFFIX, "");
-    const { stack } = (given ?? {}) as { stack?: unknown };
-    return typeof stack === "string" ? Object.assign(error, { stack }) : error;
+    const { message, stack } = (given ?? {}) as { message?: unknown; stack?: unknown };
+    if (typeof stack !== "string") return error;
+    // The frames are found by the message before them (framesOf).
+    const own = typeof message === "string" ? stack.replace(message, () => error.message) : stack;
+    return Object.assign(error, { stack: own });
   } catch {
     return new Error(UNPRINTABLE);
   }

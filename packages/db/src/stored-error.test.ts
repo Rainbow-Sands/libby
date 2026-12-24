@@ -189,10 +189,24 @@ it("names pg-boss's queue, and nothing else that the message says", () => {
     /^Database error: invalid input syntax for type uuid \(22P02\)\n/,
   );
   expect(queueOf(given("no", "a-secret"), queues)).toBeNull();
-  expect(
-    queueOf({ message: "(Queue: transcribe-segment, Worker: 1) a secret" }, queues),
-  ).toBeNull();
   expect(queueOf(undefined, queues)).toBeNull();
+});
+
+it("takes it only from the end of the message", () => {
+  const message = `${given("said", "transcribe-segment").message} in what people wrote`;
+  expect(queueOf({ message }, ["transcribe-segment"])).toBeNull();
+  expect(errorFromFields({ message }).message).toBe(message);
+});
+
+it.each([
+  ["", {}],
+  [" of a query", { query: "select $1", params: ["a secret"] }],
+])("keeps the frames of an error%s that names the queue", (_of, fields) => {
+  const { message, ...rest } = given("no $& such\ntable", "transcribe-segment");
+  const stack = `error: ${message}\n    at one (file.ts:1:1)\n    at two (file.ts:2:2)`;
+  const logged = errorForLog(errorFromFields({ ...rest, ...fields, message, stack }));
+  expect(logged).toContain("\n    at one (file.ts:1:1)\n    at two (file.ts:2:2)");
+  expect(logged).not.toMatch(/Worker|a secret/);
 });
 
 it("makes an error of anything that pg-boss could hand over", () => {
