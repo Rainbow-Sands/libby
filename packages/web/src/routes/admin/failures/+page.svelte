@@ -84,12 +84,13 @@
 <div class="panel">
   <h1>Failures</h1>
   <p class="muted">
-    Sessions in every campaign that Libby couldn't finish, finished with gaps in the transcript, couldn't use every clip of,
-    couldn't rewrite after a change in Who's who, couldn't add to the world, stopped making progress on (no change for 2 hours, or a recording that
-    has sent no clip and no heartbeat for {data.recordingStallMinutes} minutes), or is holding until an AI setting is fixed or an AI service answers or has room again.
-    Mark one handled once you've dealt with it; it comes back if a later attempt fails too. A hold
-    clears itself once its setting is fixed, an outage once the service answers, a busy service
-    once it has room, and a slow service once it answers in time or its few resends are used up.
+    Everything in Libby's campaigns that needs a site admin's attention, such as sessions she couldn't
+    finish, gaps in a transcript, or a service or setting that holds her up. Each entry says what
+    happened and what to check.
+  </p>
+  <p class="muted">
+    Some entries clear themselves once the cause is gone. Mark the others handled once you've dealt
+    with them. They come back if something new goes wrong.
   </p>
 
   <nav class="views" aria-label="Filter failures">
@@ -387,7 +388,7 @@
     <p class="empty">
       {data.view === "handled"
         ? "Nothing has been marked handled yet."
-        : "Nothing needs a look. No session or world update has failed, lost audio or stalled."}
+        : "Nothing needs a look right now."}
     </p>
   {:else}
     <ul class="problems">

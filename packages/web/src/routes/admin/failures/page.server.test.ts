@@ -42,6 +42,8 @@ const db = vi.hoisted(() => ({
   restartStuckWorldUpdate: vi.fn(),
   stopLostRecording: vi.fn(),
   recordingStallMs: vi.fn(() => 30 * 60_000),
+  STUCK_PROCESSING_MS: 2 * 60 * 60_000,
+  STUCK_RECORDING_MS: 12 * 60 * 60_000,
 }));
 const storage = vi.hoisted(() => ({
   sharedBucketName: vi.fn((): string | null => null),
@@ -1048,6 +1050,9 @@ describe("stuck world updates", () => {
       retry: { formAction: "?/restartStuckWorld", fields: form, label: "Restart this step" },
     });
     expect(view!.reason).toMatch(/^Libby hasn't made progress adding this session to the world/);
+    expect(view!.reason).toContain(
+      "Libby lists a world update here after 2 hours without progress.",
+    );
     expect(view!.reason).not.toMatch(/admin|Libby team|notified/i);
     expect(data.outages.busyHeld).toEqual([]);
     expect(data.counts.open).toBe(1);

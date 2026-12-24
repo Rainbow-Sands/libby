@@ -9,6 +9,8 @@ const db = vi.hoisted(() => ({ restartStoppedWork: vi.fn(), isAdmin: vi.fn() }))
 vi.mock("@rainbot/db", async () => ({
   ...db,
   SESSION_PROBLEM_KINDS: [],
+  STUCK_PROCESSING_MS: 2 * 60 * 60_000,
+  STUCK_RECORDING_MS: 12 * 60 * 60_000,
 }));
 vi.mock("@rainbot/worker", () => ({}));
 vi.mock("$app/forms", () => ({ enhance: () => {} }));
@@ -47,7 +49,6 @@ function shown(work: typeof stopped) {
         storage: null,
         uploads: [],
         uploadsError: null,
-        recordingStallMinutes: 30,
       } as never,
     },
   });

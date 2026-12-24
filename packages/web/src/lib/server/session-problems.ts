@@ -1,6 +1,9 @@
 import {
   ROOM_RECORDING_GONE,
+  STUCK_PROCESSING_MS,
+  STUCK_RECORDING_MS,
   audioLimit,
+  recordingStallMs,
   type AiSettingsWait,
   type FailedSessionClips,
   type FailedWorldUpdate,
@@ -36,6 +39,11 @@ import {
   type FailureFix,
   type SessionFailureReason,
 } from "./session-failure";
+
+// When the page lists something as stuck, which nothing else on it says.
+const HOUR_MS = 3_600_000;
+const stuckRule = (what: "session" | "world update") =>
+  `Libby lists a ${what} here after ${STUCK_PROCESSING_MS / HOUR_MS} hours without progress.`;
 
 // What the admin failures page shows for one problem: a plain-language reason,
 // the step it happened in, what to fix, and the one action the session page
@@ -251,20 +259,20 @@ function problemReason(
       // Listed only once no clip and no bot heartbeat has arrived for a
       // while; `at` is the last of them.
       if (problem.step === "recording") {
-        return `Libby hasn't heard from this recording for ${sinceLabel(problem.at, now)}: no new clip and no heartbeat from the Discord bot. The bot may have crashed or lost it.`;
+        return `Libby hasn't heard from this recording for ${sinceLabel(problem.at, now)}: no new clip and no heartbeat from the Discord bot. The bot may have crashed or lost it. Libby lists a recording here after ${recordingStallMs() / 60_000} minutes without a new clip or a heartbeat.`;
       }
       if (problem.step === "closing") {
-        return `Libby has been closing this session for ${sinceLabel(problem.at, now)}. The Discord bot may have lost it.`;
+        return `Libby has been closing this session for ${sinceLabel(problem.at, now)}. The Discord bot may have lost it. Libby lists a session here if it's still closing ${STUCK_RECORDING_MS / HOUR_MS} hours after it started.`;
       }
       // Listed only once no speaker-detection job is left alive: a long
       // recording that is still being read is not stuck.
       if (problem.step === "detecting") {
-        return `Libby hasn't made progress finding who is speaking in this recording for ${sinceLabel(problem.at, now)}, and no job is working on it now. The worker may have stopped or lost its job.`;
+        return `Libby hasn't made progress finding who is speaking in this recording for ${sinceLabel(problem.at, now)}, and no job is working on it now. The worker may have stopped or lost its job. ${stuckRule("session")}`;
       }
       if (problem.waitingClips > 0) {
         return `Libby has been waiting ${sinceLabel(problem.at, now)} for ${plural(problem.waitingClips, "clip of this session that isn't", "clips of this session that aren't")} saved yet.`;
       }
-      return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
+      return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job. ${stuckRule("session")}`;
     case "names":
       return [
         problem.notesLost
@@ -703,7 +711,7 @@ export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): Pro
     sessionStartedAt: update.sessionStartedAt,
     at: update.at,
     step: "Updating the world",
-    reason: `${stuck.reason(sinceLabel(update.at, now))} ${waiting}`,
+    reason: `${stuck.reason(sinceLabel(update.at, now))} ${stuckRule("world update")} ${waiting}`,
     error: update.error,
     retry: {
       action: "restartStuckWorld",

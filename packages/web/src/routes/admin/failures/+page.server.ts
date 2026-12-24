@@ -15,7 +15,6 @@ import {
   listUndeletedClips,
   listUnusedClips,
   markSessionProblemHandled,
-  recordingStallMs,
   markWorldHeadHandled,
   markWorldUpdateHandled,
   markUndeletedClipsHandled,
@@ -166,7 +165,6 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     sharedBucket: view === "handled" ? null : sharedBucket,
     uploads: view === "handled" ? [] : uploads,
     uploadsError: view === "handled" ? null : uploadsError,
-    recordingStallMinutes: recordingStallMs() / 60_000,
   };
 };
 
