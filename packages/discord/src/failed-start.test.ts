@@ -12,6 +12,7 @@ const database = vi.hoisted(() => ({
   loseAnswer: false,
   rows: new Map<string, { sessionId: string; guildId: string; status: string }>(),
   settled: [] as string[],
+  errors: [] as string[],
   removing: Promise.resolve(),
 }));
 const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
@@ -41,8 +42,9 @@ vi.mock("@rainbot/db", async () => ({
   },
   isDatabaseUnreachable: (error: Error) => /down|closed/.test(error.message),
   isDatabaseTrouble: (error: Error) => /down|closed/.test(error.message),
-  failProcessingRun: async (runId: string) => {
+  failProcessingRun: async (runId: string, error: string) => {
     reach();
+    database.errors.push(error);
     database.rows.get(runId)!.status = "failed";
   },
   settleNoSpeechNotice: async (sessionId: string) => {
@@ -553,7 +555,11 @@ describe("closing a failed start", () => {
   it("marks it failed when it can't be closed though the database answers", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     database.rows.set("run-1", { sessionId: "1", guildId: GUILD, status: "recording" });
-    database.removing = Promise.reject(new Error("bad row"));
+    database.removing = Promise.reject(
+      new Error("Failed query: … params: a secret", {
+        cause: Object.assign(new Error("bad row"), { code: "23503", severity: "ERROR" }),
+      }),
+    );
     database.removing.catch(() => undefined);
     closeFailedStart(failed("1", "run-1"));
     await pass();
@@ -563,6 +569,9 @@ describe("closing a failed start", () => {
     vi.setSystemTime(Date.now() + 60_000);
     await pass();
     expect(statuses()).toEqual(["failed"]);
+    expect(database.errors).toEqual([
+      "Session never started, and could not be closed: Database error: bad row (23503)",
+    ]);
     expect(getUnfinishedShutdowns()).toEqual([]);
   });
 

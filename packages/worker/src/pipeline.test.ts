@@ -328,6 +328,23 @@ describe("completeAudioSegment", () => {
     expect(existsSync(clipPath)).toBe(true);
   });
 
+  it("stores what the database said about a clip it couldn't mark ready", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    db.markSegmentReady.mockRejectedValue(
+      new Error("Failed query: … params: a secret", {
+        cause: Object.assign(new Error("permission denied for table job"), {
+          code: "42501",
+          severity: "ERROR",
+        }),
+      }),
+    );
+
+    await complete();
+    expect(db.markSegmentAudioFailed.mock.calls[0]![3]).toBe(
+      "Database error: permission denied for table job (42501)",
+    );
+  });
+
   it("writes nothing when a clip already on record as failed fails again", async () => {
     storage.uploadFile.mockRejectedValue(new Error("storage down"));
 
