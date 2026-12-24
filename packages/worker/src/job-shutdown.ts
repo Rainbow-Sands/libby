@@ -47,14 +47,18 @@ export interface ShutdownDeps {
   stop(): Promise<void>;
   drainMs: number;
   settleMs: number;
+  // How long the database may take to hear of the released jobs, and pg-boss to
+  // close its connections.
+  answerMs: number;
 }
 
-function within(promise: Promise<unknown>, ms: number): Promise<void> {
+// Whether it was done in time.
+function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms);
+  const deadline = new Promise<false>((resolve) => {
+    timer = setTimeout(resolve, ms, false);
   });
-  return Promise.race([promise.then(() => {}), deadline]).finally(() => clearTimeout(timer));
+  return Promise.race([promise.then(() => true), deadline]).finally(() => clearTimeout(timer));
 }
 
 // A deploy or restart must not spend a job's attempts. pg-boss's own graceful
@@ -68,6 +72,11 @@ function within(promise: Promise<unknown>, ms: number): Promise<void> {
 // settleMs more: a handler that returned just before the deadline needs its
 // completion written, and a fetch already in flight when fetching stopped can
 // still start a handler, which a second pass releases.
+//
+// A database that went silent answers none of this, and closing a connection to
+// it takes for ever, so neither is waited for longer than answerMs. Docker kills
+// the worker 30 seconds after asking it to stop. Jobs it couldn't hand back
+// lapse, as when it is killed.
 export async function drainAndStop(deps: ShutdownDeps): Promise<void> {
   const drained = Promise.allSettled(deps.queues.map((name) => deps.offWork(name)));
   await within(drained, deps.drainMs);
@@ -81,7 +90,9 @@ export async function drainAndStop(deps: ShutdownDeps): Promise<void> {
     for (const job of remaining) released.add(`${job.name}:${job.id}:${job.retryCount}`);
     deps.active.markReleased(remaining);
     try {
-      const count = await deps.releaseActiveJobs(remaining);
+      let count = 0;
+      const releasing = deps.releaseActiveJobs(remaining).then((n) => (count = n));
+      if (!(await within(releasing, deps.answerMs))) throw new Error("the database didn't answer");
       console.log(`[worker] released ${count} unfinished job(s) without spending an attempt`);
     } catch (error) {
       deps.active.markReleased(remaining, false);
@@ -92,5 +103,7 @@ export async function drainAndStop(deps: ShutdownDeps): Promise<void> {
   await releaseRemaining();
   await within(drained, deps.settleMs);
   await releaseRemaining();
-  await deps.stop();
+  if (!(await within(deps.stop(), deps.answerMs))) {
+    console.error("[worker] the job queue didn't close in time, leaving it");
+  }
 }

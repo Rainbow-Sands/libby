@@ -1337,6 +1337,7 @@ export async function stopCampaignWork(
 export const SHUTDOWN_DRAIN_MS = 15_000;
 // How long it then waits for pg-boss to settle handlers that just finished.
 export const SHUTDOWN_SETTLE_MS = 2_000;
+const SHUTDOWN_ANSWER_MS = 3_000;
 
 // How often the worker removes stored objects whose rows were deleted (see
 // orphaned_objects), besides once at start.
@@ -1596,6 +1597,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     stop: () => stopJobQueue({ graceful: false }),
     drainMs: SHUTDOWN_DRAIN_MS,
     settleMs: SHUTDOWN_SETTLE_MS,
+    answerMs: SHUTDOWN_ANSWER_MS,
   });
   stopWatching();
   console.log("[worker] pg-boss workers stopped");

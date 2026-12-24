@@ -33,6 +33,7 @@ function setup(handlerDone: Promise<void>) {
     }),
     drainMs: 20,
     settleMs: 5,
+    answerMs: 1_000,
   };
   return { active, calls, released, running, deps };
 }
@@ -126,6 +127,25 @@ describe("drainAndStop", () => {
     await drainAndStop(deps);
 
     expect(deps.stop).toHaveBeenCalledOnce();
+    handler.resolve();
+  });
+});
+
+const never = () => new Promise<never>(() => {});
+
+describe("a shutdown while the database is silent", () => {
+  it("ends all the same, without the jobs handed back", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const handler = deferred();
+    const { active, deps } = setup(handler.promise);
+    deps.releaseActiveJobs.mockImplementation(never);
+    deps.stop.mockImplementation(never);
+
+    await drainAndStop({ ...deps, answerMs: 20 });
+
+    expect(deps.stop).toHaveBeenCalledOnce();
+    // Nobody knows whether they were.
+    expect(active.released("advance-processing-run", "job-1")).toBe(false);
     handler.resolve();
   });
 });
