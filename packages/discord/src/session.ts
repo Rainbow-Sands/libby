@@ -967,7 +967,10 @@ export function attachRecordingSession(
   const channelWatch = watchVoiceChannel(client, guildId, channelId, {
     graceMs: EMPTY_CHANNEL_GRACE_MS,
     ...(resumed?.waited && { emptySince: resumed.waited.since?.getTime() ?? Date.now() }),
-    counts: (waiting) => (waiting ? whoIsThere() === "known" : !company.onlyOutsiders()),
+    // Someone who is only heard makes the wait longer, but doesn't end it: nothing
+    // would tell when they leave.
+    counts: (waiting) =>
+      waiting ? whoIsThere() === "known" && company.who() === "known" : !company.onlyOutsiders(),
     onGraceStart: (graceMs) => {
       beginWait();
       saidHeard = false;
@@ -1004,6 +1007,8 @@ export function attachRecordingSession(
     // heartbeat saves it. Not one itself: she may not be back in voice yet.
     onMoved: (movedTo) => {
       wantedChannel = null;
+      // They were heard in the channel she left.
+      if (heardBack) beginWait();
       // Those who stay behind aren't with her any more.
       for (const [userId, activation] of listening) {
         if (isElsewhere(userId)) void activation.finish();

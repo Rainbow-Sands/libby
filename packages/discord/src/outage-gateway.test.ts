@@ -1090,7 +1090,8 @@ function talks(id: string) {
 // changes: until then she still hears the one she left.
 describe("Libby changing voice channels", () => {
   it("ends the clips of those who stay behind, and goes on with those who come along", async () => {
-    await goTo(CAROL, VOICE);
+    // So that nobody has to be waited for there.
+    await goTo(CAROL, OTHER_VOICE);
     const stream = talks(ALICE);
     connection()!.receiver.speaking.emit("start", ALICE);
     stream.push(Buffer.alloc(4096, "speech"));
@@ -1100,19 +1101,20 @@ describe("Libby changing voice channels", () => {
     expect(stream.destroyed).toBe(true);
     connection()!.receiver.speaking.users.clear();
     await say(ALICE);
-    await say(CAROL);
     expect(heard()).toEqual([ALICE]);
+    await say(CAROL);
+    await stored(2);
 
     // Heard in the new channel just before Discord says that she came.
     const next = talks(ALICE);
     connection()!.receiver.speaking.emit("start", ALICE);
-    expect(heard()).toEqual([ALICE]);
+    expect(heard()).toEqual([ALICE, CAROL]);
     await goTo(ALICE, OTHER_VOICE);
     next.push(Buffer.alloc(4096, "speech"));
     await settle();
     next.push(null);
-    await stored(2);
-    expect(heard()).toEqual([ALICE, ALICE]);
+    await stored(3);
+    expect(heard()).toEqual([ALICE, CAROL, ALICE]);
   });
 
   it("goes by who is heard while the gateway is down", async () => {
@@ -1603,11 +1605,11 @@ describe("a voice channel that the session's people have left", () => {
         await come(MALLORY);
         await goTo(ALICE, OTHER_VOICE);
         await posted(2);
-        const [tale, storm] = [startCommand(ALICE, TALE), startCommand(MALLORY, OTHER_CAMPAIGN)];
-        await finish(Promise.all([run(tale), run(storm)]));
+        const [tale, other] = [startCommand(ALICE, TALE), startCommand(MALLORY, OTHER_CAMPAIGN)];
+        await finish(Promise.all([run(tale), run(other)]));
         expect(live().sessionId).toBe(SESSION);
         expect(database.others.size).toBe(0);
-        expect(reply(storm)).toBe(
+        expect(reply(other)).toBe(
           "Libby is already recording **The Sunken Library** in this server. To record **Storm**, ask the DM or a player of **The Sunken Library** to use `/stop` first.",
         );
       });
@@ -1844,6 +1846,39 @@ describe("a voice channel that the session's people have left", () => {
         followTimers(10_000);
         await say(CAROL);
         await stored(2);
+        expect(heard()).toEqual([ALICE, CAROL]);
+      });
+
+      it("waits again once they fall silent, whatever the others do meanwhile", async () => {
+        await come(MALLORY);
+        await posted(2);
+        database.members = [];
+        database.admins = [CAROL];
+        await finish(run(startCommand(CAROL, TALE)), 500);
+        followTimers(10_000);
+        await say(CAROL);
+        await stored(2);
+        // Mutes, for one.
+        const heardIt = new Promise((resolve) => client.once("voiceStateUpdate", resolve));
+        gateway.move(MALLORY, VOICE);
+        await heardIt;
+        await vi.advanceTimersByTimeAsync(70_000);
+        await say(MALLORY);
+        expect(heard()).toEqual([ALICE, CAROL]);
+        await until(() => database.status === "transcribing", 1_000);
+        expect(heard()).toEqual([ALICE, CAROL]);
+      });
+
+      it("waits again in another channel, where they weren't heard", async () => {
+        await goTo(MALLORY, OTHER_VOICE);
+        database.members = [];
+        database.admins = [CAROL];
+        await finish(run(startCommand(CAROL, TALE)), 500);
+        followTimers(10_000);
+        await say(CAROL);
+        await stored(2);
+        await goTo(BOT, OTHER_VOICE);
+        await say(MALLORY);
         expect(heard()).toEqual([ALICE, CAROL]);
       });
 
