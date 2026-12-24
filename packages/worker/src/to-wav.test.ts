@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cutClip, ffmpeg, FfmpegError, ffmpegStep, toWav } from "./clip-audio.ts";
+import { convertLimitMs, cutClip, ffmpeg, FfmpegError, ffmpegStep, toWav } from "./clip-audio.ts";
 import { FfmpegStepError, UnrecoverableTaskError } from "./errors.ts";
 
 // An upload is deleted once its clips are cut, so a disk error must never pass
@@ -85,6 +85,78 @@ describe("toWav", () => {
     fakeFfmpeg(WHOLE);
     await toWav(input, wav);
     expect(runs()).toBe(1);
+  });
+
+  it("only lets ffmpeg open the file itself, in a format that holds sound", async () => {
+    fakeFfmpeg('echo "$@" > "$DIR/args"; ' + WHOLE);
+    await toWav(input, wav);
+    const args = readFileSync(path.join(dir, "args"), "utf8").split(" ");
+    const before = args.slice(0, args.indexOf("-i"));
+    expect(before.slice(before.indexOf("-protocol_whitelist"))).toEqual([
+      "-protocol_whitelist",
+      "file",
+      "-format_whitelist",
+      expect.stringContaining("flac"),
+    ]);
+    const formats = before.at(-1)!.split(",");
+    for (const list of ["hls", "dash", "concat", "imf", "sdp", "rtsp", "rtp", "image2", "vobsub"]) {
+      expect(formats).not.toContain(list);
+    }
+  });
+
+  describe("when the file may be what breaks ffmpeg", () => {
+    const CRASH: Step = "kill -SEGV $$";
+
+    it("converts again after a crash", async () => {
+      fakeFfmpeg(CRASH, WHOLE);
+      await toWav(input, wav);
+      expect(statSync(wav).size).toBe(3200);
+    });
+
+    it("suspects the file when ffmpeg crashes twice, and leaves it to a later attempt", async () => {
+      fakeFfmpeg(CRASH, CRASH);
+      const failure = await failureOf(ffmpegStep("decode", () => toWav(input, wav)));
+      expect(failure).toBeInstanceOf(FfmpegStepError);
+      expect(failure).toMatchObject({ cause: { suspect: "crashed", mediaFailure: false } });
+    });
+
+    it("stops a run that doesn't end, even one that ignores being asked to", async () => {
+      fakeFfmpeg("trap '' TERM; while :; do :; done");
+      const failure = await failureOf(toWav(input, wav, { limitMs: 300 }));
+      expect(failure).toMatchObject({ suspect: "too slow", mediaFailure: false });
+      expect(runs()).toBe(1);
+    });
+
+    it.each([
+      ["the OOM killer", "kill -KILL $$"],
+      ["a failing disk under a mapped file", "kill -BUS $$"],
+      ["no memory left", `echo "Cannot allocate memory" >&2; ${CRASH}`],
+      ["a full disk", `echo "No space left on device" >&2; ${CRASH}`],
+      ["a shutdown", "exit 255"],
+    ])("never suspects it for %s", async (_what, step) => {
+      fakeFfmpeg(step, step);
+      expect(await failureOf(toWav(input, wav))).toMatchObject({
+        suspect: null,
+        mediaFailure: false,
+      });
+    });
+
+    it("ends with the job, which says nothing of the file", async () => {
+      fakeFfmpeg("trap '' TERM; while :; do :; done");
+      const stop = new AbortController();
+      const failure = failureOf(toWav(input, wav, { signal: stop.signal }));
+      await vi.waitFor(() => expect(runs()).toBe(1));
+      stop.abort();
+      expect(await failure).toMatchObject({ suspect: null, mediaFailure: false });
+    });
+
+    it("gives a real recording of any size hours", () => {
+      expect(convertLimitMs(1e6)).toBe(30.5 * 60_000);
+      expect(convertLimitMs(100e6)).toBe(80 * 60_000);
+      expect(convertLimitMs(10e9)).toBe(150 * 60_000);
+      // Node takes whole milliseconds only.
+      expect(convertLimitMs(1234)).toSatisfy(Number.isInteger);
+    });
   });
 
   it("converts again a file that ffmpeg refused once", async () => {
@@ -181,7 +253,7 @@ describe("ffmpeg", () => {
 
   it("isn't misled by a recording's title", async () => {
     fakeFfmpeg(stopped(1600, "    title           : No space left on device"));
-    await expect(ffmpeg(["-i", input, wav], "info")).resolves.toContain("title");
+    await expect(ffmpeg(["-i", input, wav], { loglevel: "info" })).resolves.toContain("title");
   });
 });
 

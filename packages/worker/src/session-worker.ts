@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   JOB_QUEUES,
+  SPLIT_TRACK_RETRIES,
   claimAggregationIfReady,
   enqueueCampaignBackfill,
   enqueueRecapLinkNotice,
@@ -100,6 +101,7 @@ import {
   sweepOrphanedObjects,
 } from "@rainbot/storage";
 import { billingStartupLine, inferenceAllowed } from "./billing.ts";
+import { FfmpegError } from "./clip-audio.ts";
 import { detectSpeakers } from "./detect-speakers.ts";
 import { splitTrack } from "./split-track.ts";
 import {
@@ -107,6 +109,7 @@ import {
   AiServiceUnavailableError,
   ClipAudioNotFoundError,
   ContextOverflowError,
+  FfmpegStepError,
   TrackGoneError,
   TranscriptionServerError,
   UnrecoverableTaskError,
@@ -1255,6 +1258,7 @@ export async function splitTrackOne(
   jobId: string,
   job: SplitTrackJob,
   signal?: AbortSignal,
+  retryCount = 0,
 ): Promise<void> {
   try {
     await splitTrack(job, signal);
@@ -1292,6 +1296,18 @@ export async function splitTrackOne(
       );
       return;
     }
+    // A crash or a run without an end may be this attempt's bad luck. When the
+    // last attempt ends so too, minutes after the others and with the whole file
+    // in reach, it is the file, and it doesn't cost the other tracks. Anything
+    // the machine did, such as running out of memory or disk, never counts.
+    if (retryCount >= SPLIT_TRACK_RETRIES && !signal?.aborted && isBreakingFile(failure)) {
+      console.error(
+        `[tracks] session ${job.sessionId} track ${job.segmentId} breaks ffmpeg every time:`,
+        failure,
+      );
+      await failTrackSplit(job, TRACK_SPLIT_UNREADABLE);
+      return;
+    }
     if (!signal?.aborted) {
       console.error(
         `[tracks] session ${job.sessionId} track ${job.segmentId} failed, will retry:`,
@@ -1304,6 +1320,11 @@ export async function splitTrackOne(
     }
     throw failure;
   }
+}
+
+function isBreakingFile(failure: Error): boolean {
+  if (!(failure instanceof FfmpegStepError) || failure.step !== "decode") return false;
+  return failure.cause instanceof FfmpegError && failure.cause.suspect !== null;
 }
 
 // A track's split jobs all failed: its run fails, saying so in Libby's words.
@@ -1471,7 +1492,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
         workQueue<SplitTrackJob>(boss, JOB_QUEUES.splitTrack, 1, {}, async ([job]) => {
           if (!job) return;
           await runJob(active, JOB_QUEUES.splitTrack, job, () =>
-            splitTrackOne(job.id, job.data, job.signal),
+            splitTrackOne(job.id, job.data, job.signal, job.retryCount),
           );
         }),
     ],

@@ -42,6 +42,11 @@ describe("fileProblem", () => {
     expect(fileProblem(file(head))).toBeNull();
   });
 
+  it("takes sound without any byte that text never has, since it is no text either", () => {
+    const loud = Uint8Array.from({ length: 4096 }, (_, index) => 0x80 + ((index * 37) % 0x80));
+    expect(fileProblem(loud)).toBeNull();
+  });
+
   it("takes a recording that begins with silence", () => {
     expect(fileProblem(new Uint8Array(4096))).toBeNull();
   });

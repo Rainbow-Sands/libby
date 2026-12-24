@@ -52,7 +52,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
       throw (await storage.isMissing(error)) ? new TrackGoneError(error) : error;
     });
     const wav = path.join(directory, "audio.wav");
-    await ffmpegStep("decode", () => toWav(original, wav));
+    await ffmpegStep("decode", () => toWav(original, wav, { signal }));
     await rm(original);
 
     const duration = Math.max(
@@ -60,7 +60,10 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
       ((await stat(wav)).size - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND,
     );
     const log = await ffmpegStep("silencedetect", () =>
-      ffmpeg(["-i", wav, "-af", silenceDetectFilter(), "-f", "null", "-"], "info"),
+      ffmpeg(["-i", wav, "-af", silenceDetectFilter(), "-f", "null", "-"], {
+        loglevel: "info",
+        signal,
+      }),
     );
     const turns = speechSpans(parseSilences(log, duration), duration).map((span) => ({
       ...span,
@@ -84,7 +87,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     await forEachLimit(clips, CUT_CONCURRENCY, async (clip) => {
       signal?.throwIfAborted();
       const file = path.join(directory, `${clip.segmentId}.ogg`);
-      await ffmpegStep("cut", () => cutClip(wav, clip, file));
+      await ffmpegStep("cut", () => cutClip(wav, clip, file, signal));
       const objectKey = audioObjectKey(target.sessionId, clip.segmentId, file);
       await useStorage(storage, "write", objectKey, () =>
         storage.uploadFile(objectKey, file, "audio/ogg"),

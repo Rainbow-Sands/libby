@@ -69,6 +69,7 @@ const tracks = vi.hoisted(() => ({ splitTrack: vi.fn() }));
 vi.mock("@rainbot/db", async () => ({
   ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   JOB_QUEUES: {},
+  SPLIT_TRACK_RETRIES: 3,
   TRACK_SPLIT_EXHAUSTED: "Libby couldn't split a track",
   claimInference: async () => true,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),

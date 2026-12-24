@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import type { SplitTrackJob, TrackClip } from "@rainbot/db";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { SPLIT_TRACK_RETRIES, type SplitTrackJob, type TrackClip } from "@rainbot/db";
 
 // The upload page turns down only files that surely hold no sound, so a file
 // of an unknown kind reaches the worker, and the real ffmpeg decides. One it
@@ -71,6 +71,61 @@ beforeAll(async () => {
   ]);
 });
 afterAll(() => rm(folder, { recursive: true, force: true }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+afterEach(() => vi.unstubAllEnvs());
+
+// ffmpeg 5.1.9, the worker's, plays the first, waits for more of the second
+// forever, and crashes on the third. Newer versions refuse some by themselves.
+const HLS = "#EXTM3U\n#\x01\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\n$FILE\n";
+it.each([
+  ["that plays another file", `${HLS}#EXT-X-ENDLIST\n`],
+  ["that never ends", HLS],
+  ["that names itself", "ffconcat version 1.0\n#\x01\nfile original.audio\n"],
+])("makes a list %s and looks like no text a gap at once", async (_what, list) => {
+  const other = path.join(folder, "other.mp3");
+  await promisify(execFile)("ffmpeg", [
+    "-v",
+    "error",
+    "-y",
+    "-i",
+    path.join(folder, "track-02.audio"),
+    other,
+  ]);
+  await writeFile(path.join(folder, "track-03.audio"), list.replace("$FILE", other));
+  await splitTrackOne("job-3", job("track-03"));
+  await splitTrackOne("job-2", job("track-02"));
+  expect(db.failTrackSplit.mock.calls.map(([failed]) => failed)).toEqual([job("track-03")]);
+  expect(db.completeTrackSplit.mock.calls.map(([split]) => split)).toEqual([job("track-02")]);
+});
+
+it("gives up only a file that crashes ffmpeg every time, and splits the others", async () => {
+  // The real ffmpeg, except that it crashes on one file.
+  await writeFile(path.join(folder, "track-04.audio"), "CRASH");
+  const bin = path.join(folder, "bin");
+  await mkdir(bin);
+  const real = `PATH='${process.env.PATH}'`;
+  const script = `#!/bin/sh
+for arg; do case $arg in */original.audio) grep -q ^CRASH "$arg" && kill -SEGV $$;; esac; done
+${real} exec ffmpeg "$@"
+`;
+  await writeFile(path.join(bin, "ffmpeg"), script, { mode: 0o755 });
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+
+  for (let retry = 0; retry < SPLIT_TRACK_RETRIES; retry++) {
+    await expect(splitTrackOne("job-4", job("track-04"), undefined, retry)).rejects.toThrow(
+      "crashed",
+    );
+  }
+  expect(db.failTrackSplit).not.toHaveBeenCalled();
+  await splitTrackOne("job-4", job("track-04"), undefined, SPLIT_TRACK_RETRIES);
+  await splitTrackOne("job-2", job("track-02"));
+  expect(db.failTrackSplit.mock.calls.map(([failed]) => failed)).toEqual([job("track-04")]);
+  expect(db.completeTrackSplit.mock.calls.map(([split]) => split)).toEqual([job("track-02")]);
+});
 
 it("makes a file only ffmpeg can tell is no recording a gap, and splits the others", async () => {
   await splitTrackOne("job-1", job("track-01"));

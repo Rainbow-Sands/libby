@@ -97,6 +97,8 @@ export async function* multipartParts(
   try {
     parser = busboy({
       headers: { "content-type": request.headers.get("content-type") ?? "" },
+      // Browsers send names as they are; busboy takes them for Latin-1.
+      defParamCharset: "utf8",
       limits,
     });
   } catch {
@@ -130,7 +132,8 @@ export async function* multipartParts(
     queue.push({
       kind: "file",
       name,
-      filename: info.filename ?? "",
+      // The one character of a name that browsers write otherwise.
+      filename: (info.filename ?? "").replaceAll("%22", '"'),
       mimeType: info.mimeType,
       stream,
     });
