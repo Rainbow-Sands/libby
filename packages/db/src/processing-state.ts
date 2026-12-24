@@ -47,6 +47,8 @@ export function evaluateTranscriptionBarrier(
 export interface TranscriptGapClip {
   recordedAt: string;
   endedAt: string | null;
+  // An uploaded recording Libby couldn\'t read.
+  unread?: boolean;
 }
 
 export interface TranscriptGapSummary {
@@ -59,18 +61,28 @@ export interface TranscriptGapSummary {
   notFound?: number;
   // How many of those were older than AUDIO_KEEP_DAYS.
   expired?: number;
+  // Clips saved after the transcript was made, which nothing tried to transcribe.
+  late?: number;
+  // Uploaded recordings Libby couldn't read, not counted as clips.
+  unread: number;
 }
 
 export function summarizeTranscriptGaps(clips: TranscriptGapClip[]): TranscriptGapSummary {
   let seconds = 0;
   let unknownLength = 0;
-  for (const clip of clips) {
+  const lost = clips.filter((clip) => !clip.unread);
+  for (const clip of lost) {
     const start = Date.parse(clip.recordedAt);
     const end = clip.endedAt ? Date.parse(clip.endedAt) : Number.NaN;
     if (Number.isNaN(start) || Number.isNaN(end) || end < start) unknownLength++;
     else seconds += (end - start) / 1000;
   }
-  return { clips: clips.length, seconds: Math.round(seconds), unknownLength };
+  return {
+    clips: lost.length,
+    seconds: Math.round(seconds),
+    unknownLength,
+    unread: clips.length - lost.length,
+  };
 }
 
 // pg-boss ids are uuids, so a job id derived from a stable seed is a sha256

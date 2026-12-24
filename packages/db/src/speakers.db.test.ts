@@ -525,6 +525,34 @@ describe("finding voices again after it failed", () => {
     });
   });
 
+  it("also starts over when it had found no voices, and tells the channel", async () => {
+    const room = await uploadRoom();
+    await db.execute(sql`update processing_runs set notification_channel_id = 'channel-1',
+      notification_status = 'pending' where id = ${room.runId}`);
+    await completeSpeakerDetection(room.sessionId, room.runId, [], []);
+    expect((await session(room.sessionId)).speakersConfirmedAt).not.toBeNull();
+    await failProcessingRun(room.runId, "Processing exhausted its retry limit: boom");
+    expect((await listSessionProblems())[0]).toMatchObject({
+      step: "aggregating",
+      withoutVoices: true,
+    });
+
+    const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+    // Else nobody would be asked who is who.
+    expect((await session(room.sessionId)).speakersConfirmedAt).toBeNull();
+    expect(await run(runId)).toMatchObject({
+      notificationChannelId: "channel-1",
+      notificationStatus: "pending",
+    });
+    // The channel hears of one of them, not of the failure too.
+    expect((await run(room.runId)).notificationStatus).toBeNull();
+
+    // Once it has clips, running it again transcribes those.
+    await detected({ ...room, runId });
+    await failProcessingRun(runId, "boom");
+    expect((await listSessionProblems())[0]).toMatchObject({ withoutVoices: false });
+  });
+
   it("can be asked for again each time it fails", async () => {
     const room = await failedRoom();
     for (let n = 0; n < 2; n++) {
@@ -550,8 +578,10 @@ describe("finding voices again after it failed", () => {
 
   it("either starts or is deleted when both happen at once", async () => {
     const seen = new Set<string>();
-    // Which one gets there first is up to the database, so each gets a head start.
-    for (const headStart of [0, 0, 5, 20, -5, -20]) {
+    // Which one gets there first is up to the database, so each gets a head start,
+    // a longer one while a busy machine has let the same one win every time.
+    const headStarts = [0, 0, 5, 20, -5, -20];
+    for (const headStart of headStarts) {
       const room = await failedRoom();
       const [started, deleted] = await Promise.allSettled([
         pause(Math.max(0, -headStart)).then(() => startSpeakerDetectionAgain(room.sessionId)),
@@ -571,6 +601,9 @@ describe("finding voices again after it failed", () => {
         expect(queued).toHaveLength(1);
       }
       seen.add(started.status);
+      if (seen.size < 2 && headStart === headStarts.at(-1) && Math.abs(headStart) < 1000) {
+        headStarts.push(headStart * -2);
+      }
     }
     expect([...seen].toSorted()).toEqual(["fulfilled", "rejected"]);
   });

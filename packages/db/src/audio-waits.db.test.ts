@@ -16,6 +16,7 @@ import { setDmFreeAccess } from "./dm-access.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queries.ts";
 import {
+  EMPTY_CLIP_MESSAGE,
   LOST_CLIP_MESSAGE,
   beginClosingSession,
   finishClosingSession,
@@ -301,18 +302,21 @@ describe("a waiting session all of whose audio expired", () => {
     expect((await session(made.sessionId)).status).not.toBe("failed");
   });
 
-  it("goes on waiting while the bot has a clip it couldn't upload, unless that is lost", async () => {
-    const made = await waiting(31);
-    const [wait] = await listExpiredWaits();
-    await notUploaded(made.sessionId);
-    expect(await listExpiredWaits()).toEqual([]);
-    expect(await endExpiredWait(wait!, "clips")).toBe(false);
+  it.each([LOST_CLIP_MESSAGE, EMPTY_CLIP_MESSAGE])(
+    "goes on waiting while the bot has a clip it couldn't upload, unless that is lost (%s)",
+    async (message) => {
+      const made = await waiting(31);
+      const [wait] = await listExpiredWaits();
+      await notUploaded(made.sessionId);
+      expect(await listExpiredWaits()).toEqual([]);
+      expect(await endExpiredWait(wait!, "clips")).toBe(false);
 
-    await notUploaded(made.sessionId, LOST_CLIP_MESSAGE);
-    const [only] = await listExpiredWaits();
-    expect(only!.audioObjectKeys).toHaveLength(1);
-    expect(await endExpiredWait(only!, "clips")).toBe(true);
-  });
+      await notUploaded(made.sessionId, message);
+      const [only] = await listExpiredWaits();
+      expect(only!.audioObjectKeys).toHaveLength(1);
+      expect(await endExpiredWait(only!, "clips")).toBe(true);
+    },
+  );
 
   it("goes on waiting for no track that can't be had", async () => {
     const made = await waiting(33);

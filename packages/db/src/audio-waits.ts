@@ -13,7 +13,7 @@ import {
 import { mayRunAiSql } from "./billing-wait-sql.ts";
 import { db } from "./client.ts";
 import { startJobQueue } from "./jobs.ts";
-import { LOST_CLIP_MESSAGE } from "./recording.ts";
+import { lostClipSql } from "./recording.ts";
 import { SESSION_AUDIO_EXPIRED, failRun } from "./run-failure.ts";
 import { campaignReminders, processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { ROOM_RECORDING_GONE } from "./speakers.ts";
@@ -143,7 +143,7 @@ const notLost = () => sql`exists (
     and (${sessionSegments.transcript} is not null
       or ${sessionSegments.audioStatus} = 'recording'
       or (${sessions.source} = 'discord' and ${sessionSegments.audioStatus} = 'failed'
-        and ${sessionSegments.error} is distinct from ${LOST_CLIP_MESSAGE}))
+        and not ${lostClipSql()}))
 )`;
 
 // Sessions waiting for billing all of whose audio may have expired and of which

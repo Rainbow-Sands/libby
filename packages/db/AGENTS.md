@@ -48,6 +48,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`listOrphanedAudioObject`; for a row that is gone, by the worker when
   storage won't delete the upload) and the recorder deletes its copies. A clip already `ready` is `saved`, never
   refused, so a retried call never deletes accepted audio.
+  A failed clip that the recorder looked for and doesn't have carries
+  `LOST_CLIP_MESSAGE`, or `EMPTY_CLIP_MESSAGE` when its file held nothing
+  (`lostClipSql`), and nothing waits for it; with any other error it is still
+  tried (`UNSAVED_CLIP_MESSAGE` when nothing has looked yet).
   `registerRecordingSegment` throws `SessionNotRecordingError` when the
   session no longer records, so the bot can tell a refusal from a failed query,
   and is safe to repeat. `registerLateSegments` registers clips recorded while
@@ -189,7 +193,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   track and its `split-track` job in one transaction. A track waiting to be
   cut into clips has audio `recording`, which holds the barrier;
   `completeTrackSplit` swaps it (`discarded`) for its clips and their
-  transcription jobs, and `failTrackSplit` makes an unreadable one a gap;
+  transcription jobs, and `failTrackSplit` makes an unreadable one a gap
+  (`unreadRecordingSql`, which the pages tell from clips that aren't saved);
   `exhaustTrackSplit` fails the run (`failRun`) for a readable one whose
   split used up its retries. `unsplitTrackSql` (`unsplit-tracks.ts`) knows a
   track still waiting or exhausted: its whole recording is still stored, so
@@ -966,6 +971,11 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   checkout id. `billing_events` dedupes webhook deliveries.
   Migration 0051 gave every DM of an existing campaign indefinite free
   access, with a `grandfathered` audit row.
+- A failed session's clips (`getFailedSessionClips`, and `lateClips` and
+  `lateClipStart` on a `SessionProblem`) tell the web app when storage, not
+  Whisper, was the trouble, whether there is anything saved to run again, and
+  whether Libby starts the transcription herself (`lateClipStartSql`, the
+  conditions of `startLateClipTranscription`).
 - A clip whose audio was never saved, or that Whisper gave up on, is a gap,
   not a failure: the barrier moves on once every clip is terminal and fails
   the run only when no clip was transcribed. A run whose transcribed clips

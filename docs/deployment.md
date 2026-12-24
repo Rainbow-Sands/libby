@@ -171,7 +171,7 @@ To move the folder, use one of these two ways:
 **Don't start the bot with a copy at another path.** The database knows each
 session's folder by its full path, so Libby doesn't find the clips in the copy.
 They wait, and hold up their session's transcript, until the copy is at the
-right path or an admin uses **Restart this step** on the failures page to go on
+right path or an admin uses **Go on without them** on the failures page to go on
 without them. She says nothing about clips that hadn't reached the database yet.
 
 If the old folder is inside a container, move it before an update, which removes

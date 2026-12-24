@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, not, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
@@ -386,7 +386,7 @@ export async function registerLateSegments(
                     audioStatus: "failed" as const,
                     transcriptionStatus: "failed" as const,
                     transcribedAt: now,
-                    error: LOST_CLIP_MESSAGE,
+                    error: UNSAVED_CLIP_MESSAGE,
                   }),
             })),
           )
@@ -430,8 +430,25 @@ export async function getDeletedSessionIds(sessionIds: readonly string[]): Promi
 //   the recorder deletes its copies.
 export type SegmentReadyResult = "queued" | "saved" | "refused";
 
-// Kept on a clip whose audio was never saved (a gap).
+// Kept on a clip that became a gap before anything had looked for its file. The
+// recorder saves it, or finds it lost.
+export const UNSAVED_CLIP_MESSAGE = "This clip's audio isn't saved yet";
+
+// Kept on one the recorder looked for and doesn't have: its file is missing on the
+// disk it belongs on, or its folder has been missing for a day. Should the file turn
+// up, it is still saved.
 export const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
+
+// Kept on one whose file was there, but held nothing to use, such as after a full
+// disk. The file is deleted, so nothing can turn up.
+export const EMPTY_CLIP_MESSAGE = "This clip's file held no audio Libby could use";
+
+// Whether the clip in scope is known to be lost, for either reason: nothing waits
+// for it.
+export function lostClipSql(): SQL<boolean> {
+  return sql<boolean>`coalesce(${sessionSegments.error} in (${LOST_CLIP_MESSAGE},
+    ${EMPTY_CLIP_MESSAGE}), false)`;
+}
 
 // Saves a finished clip's audio. A clip the recorder still holds after its
 // session closed (the bot came back after "Stop and process what was saved",
@@ -578,7 +595,7 @@ export async function getOverdueClips(afterMs: number): Promise<
           eq(sessionSegments.audioStatus, "recording"),
           and(
             eq(sessionSegments.audioStatus, "failed"),
-            sql`${sessionSegments.error} is distinct from ${LOST_CLIP_MESSAGE}`,
+            not(lostClipSql()),
             notInArray(sessions.status, ["done", "failed"]),
           ),
         ),
@@ -905,7 +922,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     runId: string | null;
     // The disk its session was recorded on (nameRecordingsDisk in the bot).
     recordingsDisk: string | null;
-    // Why it failed: LOST_CLIP_MESSAGE once nothing is left to save.
+    // Why it failed: LOST_CLIP_MESSAGE or EMPTY_CLIP_MESSAGE once nothing is left to save.
     error: string | null;
   })[]
 > {

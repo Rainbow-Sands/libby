@@ -35,6 +35,8 @@ export default defineConfig({
             // Components read the page from `$app/state`; tests set it.
             "$app/forms": fileURLToPath(new URL("./src/test/app-forms.ts", import.meta.url)),
             "$app/state": fileURLToPath(new URL("./src/test/app-state.svelte.ts", import.meta.url)),
+            // A whole page also imports this; its test doesn't navigate.
+            "$app/navigation": fileURLToPath(new URL("./src/test/app-stubs.ts", import.meta.url)),
           },
           conditions: ["browser"],
         },

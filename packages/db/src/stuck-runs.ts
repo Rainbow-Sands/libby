@@ -39,7 +39,7 @@ import {
 } from "./session-problems.ts";
 import { runActivitySql, stalledRecordingSql } from "./stuck-run-check.ts";
 import { waitingTracks } from "./tracks.ts";
-import { LOST_CLIP_MESSAGE } from "./recording.ts";
+import { UNSAVED_CLIP_MESSAGE } from "./recording.ts";
 import { advanceTranscriptionBarrier, takeOverClipsLeftBehind } from "./transcription.ts";
 import { lostWorldJobs } from "./world-stall-check.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
@@ -178,7 +178,7 @@ export async function restartStuckRun(
           audioStatus: "failed",
           transcriptionStatus: "failed",
           transcribedAt: now,
-          error: LOST_CLIP_MESSAGE,
+          error: UNSAVED_CLIP_MESSAGE,
           updatedAt: now,
         })
         .where(
@@ -522,7 +522,7 @@ export async function stopLostRecording(runId: string): Promise<LostRecordingSto
         audioStatus: "failed",
         transcriptionStatus: "failed",
         transcribedAt: now,
-        error: LOST_CLIP_MESSAGE,
+        error: UNSAVED_CLIP_MESSAGE,
         updatedAt: now,
       })
       .where(

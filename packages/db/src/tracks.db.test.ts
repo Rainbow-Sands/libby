@@ -20,6 +20,7 @@ import {
   session,
   transcribeClip,
 } from "./testing/fixtures.ts";
+import { aggregate, writeUp } from "./testing/room-fixtures.ts";
 import {
   completeTrackSplit,
   countUnsplitTracks,
@@ -46,6 +47,7 @@ import {
   completeSegmentTranscription,
   failSegmentTranscription,
   getClipFailures,
+  getFailedSessionClips,
   getTranscriptGapSummary,
   getTranscriptSegments,
   startFailedTranscriptionRetry,
@@ -191,6 +193,52 @@ describe("per-player track uploads (Postgres)", () => {
     // A late failure of a split track changes nothing.
     await failTrackSplit(job("track-01"), "late");
     expect((await segment(sessionId, "track-01"))!.audioStatus).toBe("discarded");
+  });
+
+  it("tells recordings Libby couldn't read from clips that aren't saved", async () => {
+    const none = await upload();
+    for (const id of ["track-01", "track-02"]) await failTrackSplit(none.job(id), "unreadable");
+    const some = await upload();
+    // Read, but silent from start to end.
+    await completeTrackSplit(some.job("track-01"), []);
+    await failTrackSplit(some.job("track-02"), "unreadable");
+    expect(await getFailedSessionClips(none.sessionId)).toMatchObject({ unread: 2, read: 0 });
+    expect(await getFailedSessionClips(some.sessionId)).toMatchObject({ unread: 1, read: 1 });
+
+    // Libby could read this one, and only failed to cut it.
+    const uncut = await upload();
+    await exhaustTrackSplit(uncut.job("track-01"), TRACK_SPLIT_EXHAUSTED);
+    expect(await getFailedSessionClips(uncut.sessionId)).toMatchObject({
+      unsplit: 2,
+      unsaved: 0,
+      unread: 0,
+    });
+
+    const done = await upload();
+    await completeTrackSplit(done.job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await failTrackSplit(done.job("track-02"), "unreadable");
+    await transcribeClip(done.sessionId, "track-01-00001");
+    await aggregate(done.runId);
+    await writeUp(done.runId);
+    expect(await getTranscriptGapSummary(done.sessionId)).toMatchObject({ clips: 0, unread: 1 });
+
+    const problems = await listSessionProblems();
+    const listed = (id: string) => problems.find((problem) => problem.sessionId === id);
+    expect(listed(none.sessionId)).toMatchObject({ unreadRecordings: 2, readAudio: 0 });
+    expect(listed(some.sessionId)).toMatchObject({ unreadRecordings: 1, readAudio: 1 });
+    expect(listed(done.sessionId)).toMatchObject({
+      kind: "partial",
+      gaps: { lost: 0, unread: 1, failed: 0 },
+    });
+  });
+
+  it("offers no finish without lost clips for a recording that can't be read", async () => {
+    const { sessionId, runId, job } = await upload();
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await failTrackSplit(job("track-02"), "unreadable");
+    await transcribeClip(sessionId, "track-01-00001");
+    await failProcessingRun(runId, "fetch failed");
+    expect(await canFinishWithGaps(sessionId)).toBe(false);
   });
 
   it("retries a split that keeps failing, then fails the run where failures show", async () => {
@@ -684,6 +732,32 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect(await getTranscriptSegments(third)).toHaveLength(2);
   });
 
+  it.each([
+    ["failed", null, "pending"],
+    ["failed", undefined, "completed"],
+    ["done", null, "completed"],
+  ])(
+    "listens again to clips without words only in a failed session in which no clip has any (%s, %s)",
+    async (status, other, again) => {
+      const { sessionId, job } = await upload(["lyra", "pip"]);
+      await completeTrackSplit(job("track-01"), [
+        clip("track-01-00001", 1, 3),
+        clip("track-01-00002", 4, 6),
+      ]);
+      await transcribeClip(sessionId, "track-01-00001", null);
+      await transcribeClip(sessionId, "track-01-00002", other);
+      await failTrackSplit(job("track-02"), TRACK_BREAKS_FFMPEG);
+      await db.execute(sql`update sessions set status = ${status}, active_run_id = null
+        where id = ${sessionId}`);
+
+      await startFailedTranscriptionRetry(sessionId);
+
+      for (const id of ["track-01-00001", "track-01-00002"]) {
+        expect((await segment(sessionId, id))!.transcriptionStatus).toBe(again);
+      }
+    },
+  );
+
   it("names whose recording ffmpeg breaks on, and which of theirs", async () => {
     const { sessionId, runId, job } = await upload(["lyra", "pip", "lyra", "lyra"]);
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
@@ -695,11 +769,11 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       { username: "PIP", place: 1, of: 1 },
       { username: "LYRA", place: 2, of: 3 },
     ];
-    expect(await getClipFailures(sessionId)).toMatchObject({ lostClips: 1, breakingTracks });
+    expect(await getClipFailures(sessionId)).toMatchObject({ lostClips: 0, breakingTracks });
     // The page everyone reads gets only how many there are.
     expect(await getTranscriptGapSummary(sessionId)).toMatchObject({
-      // The one she couldn't read.
-      clips: 1,
+      clips: 0,
+      unread: 1,
       goneTracks: [],
       breakingTracks: 2,
     });
@@ -707,7 +781,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     await finishRun(sessionId, runId);
     expect((await listSessionProblems())[0]).toMatchObject({
       kind: "partial",
-      gaps: { lost: 1, breaking: 2, failed: 0 },
+      gaps: { lost: 0, unread: 1, breaking: 2, failed: 0 },
       clipFailures: { breakingTracks },
     });
   });
@@ -782,7 +856,8 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       clipsWithWords: 0,
       storageClips: 1,
       storageHeldFor: "1.5 days",
-      lostClips: 1,
+      // The unread one is counted apart.
+      lostClips: 0,
       notFoundClips: 0,
       expiredClips: 0,
       goneTracks: [{ username: "PIP", player: "track-02", hasMore: false }],
@@ -790,12 +865,21 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     };
     expect(await getClipFailures(sessionId)).toEqual(failures);
     expect(await getTranscriptGapSummary(sessionId)).toMatchObject({
-      clips: 1,
+      clips: 0,
+      unread: 1,
       goneTracks: [{ username: "PIP", hasMore: false }],
+    });
+    expect(await getFailedSessionClips(sessionId)).toMatchObject({
+      unsplit: 1,
+      unsaved: 1,
+      unread: 1,
     });
     expect((await listSessionProblems()).find((p) => p.runId === runId)).toMatchObject({
       kind: "failed",
-      gaps: { lost: 1 },
+      gaps: { lost: 0, unread: 1 },
+      lostClips: 1,
+      unsplitTracks: 1,
+      unreadRecordings: 1,
       clipFailures: failures,
       hasTranscript: false,
       hasRecap: false,

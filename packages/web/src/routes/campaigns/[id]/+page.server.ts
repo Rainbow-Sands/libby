@@ -1,5 +1,6 @@
 import { error, redirect } from "@sveltejs/kit";
 import {
+  getFailedSessionClips,
   getCampaignAccess,
   getCampaignDetail,
   getClipFailures,
@@ -13,7 +14,11 @@ import {
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
 import { getBotInviteUrl } from "$lib/server/discord";
-import { describeSessionFailure, failureNeedsClips } from "$lib/server/session-failure";
+import {
+  describeSessionFailure,
+  failureNeedsClips,
+  type SessionFailureContext,
+} from "$lib/server/session-failure";
 import { emptyWorldNote, worldBillingLink } from "$lib/server/world-empty";
 import { hasRecordedSession } from "$lib/sessions";
 import { campaignStanding } from "$lib/server/campaign-standing";
@@ -45,8 +50,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     await Promise.all(
       failedIds.map(async (id) => {
         const runError = runErrors.get(id) ?? null;
-        const clips = failureNeedsClips(runError) ? await getClipFailures(id) : undefined;
-        return [id, describeSessionFailure(runError, clips).summary] as const;
+        const context = failureNeedsClips(runError) ? await failureContext(id) : undefined;
+        return [id, describeSessionFailure(runError, context).summary] as const;
       }),
     ),
   );
@@ -113,3 +118,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     characterPages,
   };
 };
+
+async function failureContext(sessionId: string): Promise<SessionFailureContext> {
+  const [failures, clips] = await Promise.all([
+    getClipFailures(sessionId),
+    getFailedSessionClips(sessionId),
+  ]);
+  return { ...failures, clips };
+}

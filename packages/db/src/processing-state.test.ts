@@ -121,7 +121,16 @@ describe("transcript gap summary", () => {
         { recordedAt: "2026-01-01T20:00:00.000Z", endedAt: "2026-01-01T20:01:30.000Z" },
         { recordedAt: "2026-01-01T20:05:00.000Z", endedAt: "2026-01-01T20:05:30.000Z" },
       ]),
-    ).toEqual({ clips: 2, seconds: 120, unknownLength: 0 });
+    ).toEqual({ clips: 2, seconds: 120, unknownLength: 0, unread: 0 });
+  });
+
+  it("counts uploaded recordings Libby couldn't read apart from clips", () => {
+    expect(
+      summarizeTranscriptGaps([
+        { recordedAt: "2026-01-01T20:00:00.000Z", endedAt: null, unread: true },
+        { recordedAt: "2026-01-01T20:05:00.000Z", endedAt: "2026-01-01T20:05:10.000Z" },
+      ]),
+    ).toEqual({ clips: 1, seconds: 10, unknownLength: 0, unread: 1 });
   });
 
   it("counts clips without an end separately", () => {
@@ -130,8 +139,13 @@ describe("transcript gap summary", () => {
         { recordedAt: "2026-01-01T20:00:00.000Z", endedAt: null },
         { recordedAt: "2026-01-01T20:05:00.000Z", endedAt: "2026-01-01T20:05:10.000Z" },
       ]),
-    ).toEqual({ clips: 2, seconds: 10, unknownLength: 1 });
-    expect(summarizeTranscriptGaps([])).toEqual({ clips: 0, seconds: 0, unknownLength: 0 });
+    ).toEqual({ clips: 2, seconds: 10, unknownLength: 1, unread: 0 });
+    expect(summarizeTranscriptGaps([])).toEqual({
+      clips: 0,
+      seconds: 0,
+      unknownLength: 0,
+      unread: 0,
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import {
   ROOM_RECORDING_GONE,
   audioLimit,
   type AiSettingsWait,
+  type FailedSessionClips,
   type FailedWorldUpdate,
   type HandledWorldUpdate,
   type SessionProblem,
@@ -24,10 +25,13 @@ import {
   audioExpiredFix,
   audioNotFoundFix,
   clipFailureFix,
+  UNSAVED_CLIPS_FIX,
+  waitingClipsFix,
   describeSessionFailure,
   isSessionExpired,
   bothFixes,
   breakingTracksFix,
+  unreadRecordingsFix,
   type FailureFix,
   type SessionFailureReason,
 } from "./session-failure";
@@ -59,6 +63,8 @@ export interface ProblemRetry {
   fields: Record<string, string>;
   label: string;
   confirm: string;
+  // Not the first thing to try, so not the main button.
+  quiet?: boolean;
 }
 
 export interface ProblemView {
@@ -185,10 +191,11 @@ const RUNNING_AGAIN =
 const PARTS = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 // Why Libby has no text of the failed clips, when one reason holds for all.
-function clipsMissedFor({ failedClips, clipFailures }: SessionProblem): string {
+function clipsMissedFor({ failedClips, lateClips, clipFailures }: SessionProblem): string {
+  const tried = failedClips - lateClips;
   const { notFoundClips, expiredClips } = clipFailures;
-  if (expiredClips > 0 && expiredClips === failedClips) return "whose audio Libby no longer has";
-  if (notFoundClips > 0 && notFoundClips === failedClips) return "whose audio Libby couldn't find";
+  if (expiredClips > 0 && expiredClips === tried) return "whose audio Libby no longer has";
+  if (notFoundClips > 0 && notFoundClips === tried) return "whose audio Libby couldn't find";
   return "Libby couldn't transcribe";
 }
 
@@ -217,16 +224,19 @@ function problemReason(
     case "failed":
       return failure?.reason ?? "";
     case "partial": {
-      const { lost, breaking, failed, transcribed, seconds } = problem.gaps;
-      const gaps = lost + breaking + failed + transcribed;
+      const { lost, unread, breaking, failed, transcribed, seconds } = problem.gaps;
+      const gaps = lost + unread + breaking + failed + transcribed;
       const gone = goneTracksNote(problem.clipFailures.goneTracks, problem);
       if (gone && gaps === 0) return gone + (problem.running === "working" ? RUNNING_AGAIN : "");
       const missing = seconds > 0 ? `, ${gapsLength(seconds)}` : "";
+      const late = Math.min(failed, problem.lateClips);
       const parts = [
-        lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
+        lost > 0 && `${plural(lost, "clip", "clips")} not saved`,
+        unread > 0 && `${plural(unread, "recording", "recordings")} she couldn't read`,
         breaking > 0 &&
           `${plural(breaking, "recording", "recordings")} she couldn't prepare for transcribing`,
-        failed > 0 && `${plural(failed, "clip", "clips")} ${clipsMissedFor(problem)}`,
+        late > 0 && `${plural(late, "clip", "clips")} saved too late for the transcript`,
+        failed > late && `${plural(failed - late, "clip", "clips")} ${clipsMissedFor(problem)}`,
         transcribed > 0 && `${plural(transcribed, "clip", "clips")} not in the transcript yet`,
       ].filter((part) => part !== false);
       return `Libby finished this session with ${plural(gaps, "gap", "gaps")} in the transcript${missing}: ${PARTS.format(parts)}.${gone ? ` ${gone}` : ""}${problem.running === "working" ? RUNNING_AGAIN : ""}`;
@@ -244,6 +254,9 @@ function problemReason(
       // recording that is still being read is not stuck.
       if (problem.step === "detecting") {
         return `Libby hasn't made progress finding who is speaking in this recording for ${sinceLabel(problem.at, now)}, and no job is working on it now. The worker may have stopped or lost its job.`;
+      }
+      if (problem.waitingClips > 0) {
+        return `Libby has been waiting ${sinceLabel(problem.at, now)} for ${plural(problem.waitingClips, "clip of this session that isn't", "clips of this session that aren't")} saved yet.`;
       }
       return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
     case "names":
@@ -278,6 +291,20 @@ function stuckRetry(problem: SessionProblem, title: string): ProblemRetry {
       fields,
       label: "Stop and process what was saved",
       confirm: `Stop recording "${title}" and write its transcript and recap from the clips already saved? Clips that never finished saving become gaps. This is refused if the Discord bot has sent a clip or a heartbeat since.`,
+    };
+  }
+  if (problem.waitingClips > 0) {
+    // restartStuckRun makes them gaps.
+    const one = problem.waitingClips === 1;
+    return {
+      action: "restartStuck",
+      formAction: "?/restartStuck",
+      fields,
+      label: one ? "Go on without it" : "Go on without them",
+      confirm: one
+        ? `Go on with "${title}" without the clip that isn't saved? It becomes a gap in the transcript. If it turns up later, you can still transcribe it.`
+        : `Go on with "${title}" without the clips that aren't saved? They become gaps in the transcript. If they turn up later, you can still transcribe them.`,
+      quiet: true,
     };
   }
   return {
@@ -354,11 +381,29 @@ function problemRetry(
     };
   }
   if (problem.kind === "partial" || !failure?.recoverable) return null;
-  if (problem.lostClips > 0 && problem.transcribedClips > 0 && !problem.hasTranscript) {
+  if (
+    problem.lostClips > problem.unreadRecordings &&
+    problem.transcribedClips > 0 &&
+    !problem.hasTranscript
+  ) {
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Finish without lost clips",
-      confirm: `Some clips of ${session} were never saved. Write its recap and title without them?`,
+      confirm: `Some clips of ${session} aren't saved. Write its recap and title without them?`,
+    };
+  }
+  // Nobody was heard in what is saved, and more is missing, so there is nothing
+  // to write from: Libby can only listen again.
+  if (
+    failure.listenAgain ||
+    (problem.lostClips > 0 && problem.silentClips > 0 && problem.transcribedClips === 0)
+  ) {
+    return {
+      ...sessionAction("regenerateTranscript"),
+      label: failure.listenAgain ? "Regenerate transcript" : "Run again",
+      confirm:
+        failure.listenAgain?.question ??
+        `Re-transcribe every saved clip of ${session} and rewrite its recap and title?`,
     };
   }
   if (problem.hasTranscript) {
@@ -369,15 +414,14 @@ function problemRetry(
     };
   }
   // It failed after transcribing, so nothing needs transcribing again.
-  if (problem.transcribedClips > 0) {
+  if (problem.transcribedClips + problem.silentClips > 0) {
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Run again",
       confirm: `Libby has already transcribed ${session}. Write its recap and title from that?`,
     };
   }
-  // Its voices were never found, so there are no clips yet.
-  if (problem.step === "detecting") {
+  if (problem.withoutVoices) {
     return {
       ...sessionAction("regenerateTranscript"),
       label: "Run again",
@@ -398,33 +442,58 @@ const UNWRITTEN_FIX: FailureFix = {
 };
 
 // A failed session's fix, or for gaps Libby couldn't transcribe, what to check
-// before running the failed clips again. Lost audio and stuck runs have none.
+// before running the failed clips again, or that unsaved ones are still tried.
+// Of the stuck runs only one that waits for unsaved clips has one.
 function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
   if (failure) return failure.fix;
+  if (problem.kind === "stuck" && problem.waitingClips > 0)
+    return waitingClipsFix(problem.waitingClips);
   if (problem.kind !== "partial" || problem.running) return null;
-  const { breakingTracks } = problem.clipFailures;
-  const others = missingAudioFix(problem);
-  return breakingTracks.length > 0
-    ? bothFixes(others, breakingTracksFix(breakingTracks, problem))
-    : others;
+  const { breakingTracks, lostClips } = problem.clipFailures;
+  const fixes = [
+    missingAudioFix(problem),
+    problem.gaps.unread > 0 && unreadRecordingsFix(problem.gaps.unread),
+    breakingTracks.length > 0 && breakingTracksFix(breakingTracks, problem),
+  ].filter((fix) => fix !== null && fix !== false);
+  const [first, ...rest] = fixes;
+  if (first) return rest.reduce(bothFixes, first);
+  return lostClips > problem.goneClips ? UNSAVED_CLIPS_FIX : null;
 }
 
-// For clips and tracks that another run may still get.
+// For what another run may still get: clips something tried to transcribe, and
+// tracks storage didn't have.
 function missingAudioFix(problem: SessionProblem): FailureFix | null {
-  const { failedClips, audioBucket, audioKept } = problem;
+  const { audioBucket, audioKept } = problem;
   const { goneTracks, notFoundClips, expiredClips } = problem.clipFailures;
-  if (failedClips === 0) {
+  const tried = problem.failedClips - problem.lateClips;
+  if (tried === 0) {
     const unwritten = problem.gaps.transcribed > 0 ? UNWRITTEN_FIX : null;
     return goneTracks.length > 0 ? audioNotFoundFix(null, audioKept) : unwritten;
   }
-  if (notFoundClips < failedClips) {
+  if (notFoundClips < tried) {
     const fix = clipFailureFix({ ...problem.clipFailures, audioKept });
     return alsoFindTracks(fix, goneTracks, audioKept);
   }
   const { days } = audioLimit();
-  return expiredClips === failedClips && days !== null
+  return expiredClips === tried && days !== null
     ? audioExpiredFix(days)
     : audioNotFoundFix(audioBucket, audioKept, expiredClips);
+}
+
+function clipCounts(problem: SessionProblem): FailedSessionClips {
+  return {
+    retryable: problem.failedClips,
+    late: problem.lateClips,
+    transcribed: problem.transcribedClips,
+    silent: problem.silentClips,
+    unsplit: problem.unsplitTracks,
+    unsaved: problem.lostClips,
+    gone: problem.goneClips,
+    empty: problem.emptyClips,
+    unread: problem.unreadRecordings,
+    read: problem.readAudio,
+    start: problem.lateClipStart,
+  };
 }
 
 // The newest run of a session listed for its names can be a later
@@ -453,6 +522,8 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
           hasTranscript: problem.hasTranscript,
           hasRecap: problem.hasRecap,
           audioKept: problem.audioKept,
+          // A finished session's names don't depend on its clips.
+          clips: problem.kind === "failed" ? clipCounts(problem) : undefined,
         })
       : null;
   return {

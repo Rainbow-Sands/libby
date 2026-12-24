@@ -42,12 +42,13 @@ import {
 import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns.ts";
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { SessionArtifactRef } from "./artifacts.ts";
-import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
+import { EMPTY_CLIP_MESSAGE, lostClipSql, type AudioSegmentRef } from "./recording.ts";
 import {
   TRACK_RECORDING_GONE,
   breakingTrackSql,
   goneTrackSql,
   playerTrackSql,
+  unreadRecordingSql,
   unsplitTrackSql,
 } from "./unsplit-tracks.ts";
 import { rejoinWorldAfter } from "./world-requeue.ts";
@@ -1111,6 +1112,7 @@ export interface SessionGapSummary extends TranscriptGapSummary {
   breakingTracks: number;
   // Those of the clips that Libby has transcribed since (gapWithTextSql).
   transcribed?: number;
+  transcribedLength?: Pick<TranscriptGapSummary, "seconds" | "unknownLength">;
 }
 
 export interface GoneTrack {
@@ -1137,6 +1139,8 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       expired: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioExpiredSql()}`,
       breaks: breakingTrackSql(),
       transcribed: sql<boolean>`${gapWithTextSql()}`,
+      late: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and coalesce(${sessionSegments.error} = ${LATE_CLIP_MESSAGE}, false)`,
+      unread: unreadRecordingSql(),
     })
     .from(sessionSegments)
     .leftJoin(
@@ -1150,11 +1154,14 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
     .where(and(eq(sessionSegments.sessionId, sessionId), publishedGapSql()))
     .orderBy(sessionSegments.segmentId);
   const clips = rows.filter(({ gone, breaks }) => !gone && !breaks);
+  const transcribed = summarizeTranscriptGaps(clips.filter((clip) => clip.transcribed));
   return {
     ...summarizeTranscriptGaps(clips),
     notFound: clips.filter(({ notFound }) => notFound).length,
     expired: clips.filter((clip) => clip.expired).length,
-    transcribed: clips.filter((clip) => clip.transcribed).length,
+    transcribed: transcribed.clips,
+    transcribedLength: { seconds: transcribed.seconds, unknownLength: transcribed.unknownLength },
+    late: clips.filter(({ late }) => late).length,
     goneTracks: rows
       .filter(({ gone }) => gone)
       .map(({ username, player, hasMore }) => ({ username, player, hasMore })),
@@ -1185,7 +1192,8 @@ export interface ClipFailures {
   storageClips: number;
   // How long Libby waited for those, as in "7 days".
   storageHeldFor: string | null;
-  // Clips and tracks that can't be had any more, apart from goneTracks.
+  // Clips whose audio isn't saved. Tracks that are gone, couldn't be read or
+  // were never cut are not among them.
   lostClips: number;
   // Those of retryableClips whose audio storage didn't have, and how many of
   // these were older than AUDIO_KEEP_DAYS.
@@ -1231,7 +1239,7 @@ export function clipFailuresSql(): SQL<ClipFailures> {
       substr(${seg.error}, ${STORAGE_GAVE_UP_PREFIX.length + 1}::int), ',', 1
     )) filter (where ${storage}),
     'lostClips', count(*) filter (where ${seg.audioStatus} = 'failed'
-      and not ${goneTrackSql()} and not ${unsplitTrackSql()}),
+      and not ${unreadRecordingSql()} and not ${unsplitTrackSql()}),
     'notFoundClips', count(*) filter (where ${retryable} and ${clipAudioNotFoundSql()}),
     'expiredClips', count(*) filter (where ${retryable} and ${clipAudioExpiredSql()}),
     'clipsWithWords', count(*) filter (where ${seg.audioStatus} = 'ready'
@@ -1597,13 +1605,90 @@ export async function countFailedTranscriptions(sessionId: string): Promise<numb
   return row?.count ?? 0;
 }
 
-function hasCompletedSegment(sessionId: string) {
+// Whether Libby will transcribe a session's late clips by herself
+// (startLateClipTranscription): within minutes, once the clips the recorder
+// may still have are in, or not at all.
+export type LateClipStart = "soon" | "waiting" | "never";
+
+export interface FailedSessionClips {
+  // Saved clips a retry would transcribe (countFailedTranscriptions).
+  retryable: number;
+  // Those of them that storage got only after the session had failed or
+  // finished, so nothing has tried to transcribe them.
+  late: number;
+  // Transcribed clips in which someone spoke, and in which nobody did.
+  transcribed: number;
+  silent: number;
+  // Players' tracks never cut into clips, also gone ones: a retry looks for them
+  // and cuts them.
+  unsplit: number;
+  // Clips whose audio isn't saved. The recorder keeps trying those it still has.
+  unsaved: number;
+  // Those of them it looked for and doesn't have (lostClipSql), and those of these
+  // whose file held nothing: the others may still turn up.
+  gone: number;
+  empty: number;
+  // Those of them that are uploaded recordings Libby couldn't read.
+  unread: number;
+  // Clips, or uploaded recordings, whose audio Libby has or had: a recording
+  // she could read may have had nothing in it to transcribe.
+  read: number;
+  start: LateClipStart;
+}
+
+// What a failed session has to run again with.
+export async function getFailedSessionClips(sessionId: string): Promise<FailedSessionClips> {
+  const seg = sessionSegments;
+  const retryable = sql`${seg.audioStatus} = 'ready'
+    and ${seg.transcriptionStatus} is distinct from 'completed'`;
+  const [row] = await db.execute<FailedSessionClips & Record<string, unknown>>(sql`
+    select
+      (count(*) filter (where ${retryable}))::int as retryable,
+      (count(*) filter (where ${retryable} and ${seg.error} = ${LATE_CLIP_MESSAGE}))::int as late,
+      (count(*) filter (where ${seg.audioStatus} = 'ready'
+        and ${seg.transcriptionStatus} = 'completed' and ${seg.transcript} is not null))::int
+        as transcribed,
+      (count(*) filter (where ${seg.audioStatus} = 'ready'
+        and ${seg.transcriptionStatus} = 'completed' and ${seg.transcript} is null))::int as silent,
+      (count(*) filter (where ${unsplitTrackSql()}))::int as unsplit,
+      (count(*) filter (where ${seg.audioStatus} = 'failed'
+        and not ${unsplitTrackSql()}))::int as unsaved,
+      (count(*) filter (where ${seg.audioStatus} = 'failed'
+        and ${lostClipSql()}))::int as gone,
+      (count(*) filter (where ${seg.audioStatus} = 'failed'
+        and ${seg.error} = ${EMPTY_CLIP_MESSAGE}))::int as empty,
+      (count(*) filter (where ${unreadRecordingSql()}))::int as unread,
+      (count(*) filter (where ${seg.audioStatus} in ('ready', 'discarded')))::int as read,
+      (select ${lateClipStartSql()} from ${sessions} where ${sessions.id} = ${sessionId}) as start
+    from ${seg} where ${seg.sessionId} = ${sessionId}
+  `);
+  if (!row) throw new Error("A count returns one row");
+  return { ...row, start: row.start ?? "never" };
+}
+
+function hasSpeech(sessionId: string) {
   return sql`exists (
     select 1 from ${sessionSegments}
     where ${sessionSegments.sessionId} = ${sessionId}
       and ${sessionSegments.audioStatus} = 'ready'
       and ${sessionSegments.transcriptionStatus} = 'completed'
+      and ${sessionSegments.transcript} is not null
   )`;
+}
+
+// Whether a run that transcribes nothing can finish: when nobody speaks in the
+// transcribed clips, only if no other is missing (failRunWithoutSpeech).
+function hasEnoughToWrite(sessionId: string) {
+  const seg = sessionSegments;
+  return sql`(${hasSpeech(sessionId)} or (
+    exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessionId}
+        and ${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'completed'
+    )
+    and not exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessionId} and ${seg.audioStatus} = 'failed'
+    )
+  ))`;
 }
 
 function hasNoTranscript(sessionId: string) {
@@ -1619,6 +1704,7 @@ function hasLostAudio(sessionId: string) {
     select 1 from ${sessionSegments}
     where ${sessionSegments.sessionId} = ${sessionId}
       and ${sessionSegments.audioStatus} = 'failed'
+      and not ${unreadRecordingSql()}
   )`;
 }
 
@@ -1630,7 +1716,9 @@ function hasUnsplitTrack(sessionId: string) {
 }
 
 // A session that failed only because some clips' audio was never saved, from
-// before lost audio became a gap. A retry finishes it with those clips as gaps.
+// before lost audio became a gap. A retry finishes it with those clips as gaps,
+// unless nobody speaks in the rest: that run would only fail again
+// (failRunWithoutSpeech).
 export async function canFinishWithGaps(sessionId: string): Promise<boolean> {
   const [row] = await db
     .select({ id: sessions.id })
@@ -1641,7 +1729,7 @@ export async function canFinishWithGaps(sessionId: string): Promise<boolean> {
         eq(sessions.status, "failed"),
         isNull(sessions.activeRunId),
         hasLostAudio(sessionId),
-        hasCompletedSegment(sessionId),
+        hasSpeech(sessionId),
         // Their recordings aren't lost.
         not(hasUnsplitTrack(sessionId)),
       ),
@@ -1662,7 +1750,7 @@ export async function canContinueFromClips(sessionId: string): Promise<boolean> 
         eq(sessions.status, "failed"),
         isNull(sessions.activeRunId),
         hasNoTranscript(sessionId),
-        hasCompletedSegment(sessionId),
+        hasEnoughToWrite(sessionId),
       ),
     );
   return Boolean(row);
@@ -1754,7 +1842,7 @@ export async function noteUnsavedAudioTold(sessionId: string): Promise<void> {
 }
 
 // Takes back the failure notice of runs whose channel knows that audio isn't
-// saved, while clips may still come in. A clip that is lost, or that Whisper
+// saved, while clips may still come in. A clip that is gone, or that Whisper
 // gave up on, is not waited for. The notice's job then finds nothing to post.
 async function dropNoticeWhileSaving(
   tx: DatabaseTransaction | typeof db,
@@ -1770,7 +1858,7 @@ async function dropNoticeWhileSaving(
         failedForMissingClips(),
         sql`exists (
           select 1 from ${seg} where ${seg.sessionId} = ${sessions.id} and (
-            (${seg.audioStatus} = 'failed' and ${seg.error} is distinct from ${LOST_CLIP_MESSAGE})
+            (${seg.audioStatus} = 'failed' and not ${lostClipSql()})
             or (${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE})
           )
         )`,
@@ -1810,15 +1898,36 @@ function failedForExpiredAudio(): SQL {
     ), ${SESSION_AUDIO_EXPIRED}))`;
 }
 
-// Either of the two, and the clips have come in since.
+const lateClipsUndoIt = () => sql`(${failedForMissingClips()} or ${failedForExpiredAudio()})`;
+
+function savedLateRecently(): SQL {
+  const seg = sessionSegments;
+  return sql`exists (
+    select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
+      and ${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE}
+      and ${seg.transcribedAt} > now() - make_interval(days => ${LATE_CLIPS_START_DAYS})
+  )`;
+}
+
+// LateClipStart for the session in scope as sessions. Lost clips are not waited for.
+export function lateClipStartSql(): SQL<LateClipStart> {
+  const seg = sessionSegments;
+  return sql<LateClipStart>`(case
+    when not ${lateClipsUndoIt()} then 'never'
+    when exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
+        and (${seg.audioStatus} = 'recording'
+          or (${seg.audioStatus} = 'failed' and not ${lostClipSql()}))
+    ) then 'waiting'
+    when ${savedLateRecently()} then 'soon'
+    else 'never' end)`;
+}
+
+// The session failed for one of the two, and the clips have come in since.
 function onlyMissedLateClips(): SQL {
   const seg = sessionSegments;
-  return sql`((${failedForMissingClips()} or ${failedForExpiredAudio()})
-    and exists (
-      select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
-        and ${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE}
-        and ${seg.transcribedAt} > now() - make_interval(days => ${LATE_CLIPS_START_DAYS})
-    )
+  return sql`(${lateClipsUndoIt()}
+    and ${savedLateRecently()}
     and not exists (
       select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
         and ${seg.audioStatus} = 'recording'
@@ -1846,6 +1955,19 @@ export async function getSessionsMissingOnlyLateClips(): Promise<
 // when the session no longer qualifies.
 export async function startLateClipTranscription(sessionId: string): Promise<string | null> {
   return startClipRetry(sessionId, true);
+}
+
+// The clips without words of an upload in which no clip has any. The transcription
+// service may have been broken, and while a track is uncut this is the only run
+// there is.
+function doubtfulSilence(sessionId: string) {
+  return and(
+    eq(sessionSegments.sessionId, sessionId),
+    eq(sessionSegments.audioStatus, "ready"),
+    eq(sessionSegments.transcriptionStatus, "completed"),
+    not(hasSpeech(sessionId)),
+    hasUnsplitTrack(sessionId),
+  );
 }
 
 async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promise<string | null> {
@@ -1905,7 +2027,11 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
         error: null,
         updatedAt: new Date(),
       })
-      .where(untranscribedSegment(sessionId))
+      .where(
+        session.status === "failed"
+          ? or(untranscribedSegment(sessionId), doubtfulSilence(sessionId))
+          : untranscribedSegment(sessionId),
+      )
       .returning({
         segmentId: sessionSegments.segmentId,
         jobId: sessionSegments.transcriptionJobId,
@@ -1931,10 +2057,10 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
         .select({
           lost: sql<boolean>`${hasLostAudio(sessionId)}`,
           unwritten: sql<boolean>`${hasNoTranscript(sessionId)}`,
-          completed: sql<boolean>`${hasCompletedSegment(sessionId)}`,
+          writable: sql<boolean>`${hasEnoughToWrite(sessionId)}`,
         })
         .from(sql`(select 1) as probe`);
-      nothingToTranscribe = Boolean((row?.lost || row?.unwritten) && row.completed);
+      nothingToTranscribe = Boolean((row?.lost || row?.unwritten) && row.writable);
     }
     // A finished session whose clips all have text by now, some of it unpublished:
     // the run only writes it.

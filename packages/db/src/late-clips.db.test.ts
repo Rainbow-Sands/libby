@@ -4,8 +4,11 @@ import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
   beginClosingSession,
-  LATE_CLIP_MESSAGE,
+  getAudioSegmentsForRecovery,
+  EMPTY_CLIP_MESSAGE,
   LOST_CLIP_MESSAGE,
+  LATE_CLIP_MESSAGE,
+  UNSAVED_CLIP_MESSAGE,
   finishClosingSession,
   getOverdueClips,
   getRecentlyStoppedRecordings,
@@ -13,6 +16,7 @@ import {
   setRecordingNoticeMessage,
   markSegmentAudioFailed,
   markSegmentReady,
+  registerLateSegments,
   registerRecordingSegment,
   removeRecordedSegments,
 } from "./recording.ts";
@@ -35,15 +39,26 @@ import {
   markNotificationComplete,
 } from "./processing-runs.ts";
 import { SESSION_AUDIO_EXPIRED, settleFailureNotice } from "./run-failure.ts";
+import { listSessionProblems } from "./session-problems.ts";
+import { restartStuckRun } from "./stuck-runs.ts";
+import { aggregate, writeUp } from "./testing/room-fixtures.ts";
 import {
+  canFinishWithGaps,
   failRunWithoutSpeech,
   noteUnsavedAudioTold,
   failSegmentTranscription,
+  getFailedSessionClips,
   getSessionsMissingOnlyLateClips,
+  getTranscriptGapSummary,
+  canContinueFromClips,
   startFailedTranscriptionRetry,
   startLateClipTranscription,
+  startTranscriptRegeneration,
   waitsForMissingClips,
 } from "./transcription.ts";
+
+// Both count as lost.
+const LOST = [LOST_CLIP_MESSAGE, EMPTY_CLIP_MESSAGE];
 
 async function missClip(recording: RecordingFixture, segmentId: string, minute = 0) {
   await registerRecordingSegment(recording.sessionId, recording.runId, clipRef(segmentId, minute));
@@ -87,6 +102,25 @@ describe("startLateClipTranscription", () => {
     expect(await jobs(JOB_QUEUES.transcribeSegment)).toHaveLength(1);
     await transcribeClip(recording.sessionId, "late");
     expect((await run(runId!)).status).toBe("aggregating");
+  });
+
+  it("tells clips saved after the transcript from ones it couldn't transcribe", async () => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    await recordClip(recording, "kept");
+    await missClip(recording, "late", 1);
+    await transcribeClip(sessionId, "kept");
+    await close(recording);
+    await aggregate(runId);
+    await writeUp(runId);
+    expect(await getTranscriptGapSummary(sessionId)).toMatchObject({ clips: 1, late: 0 });
+
+    await markSegmentReady(sessionId, runId, "late");
+
+    expect(await getTranscriptGapSummary(sessionId)).toMatchObject({ clips: 1, late: 1 });
+    expect(await listSessionProblems()).toMatchObject([
+      { kind: "partial", failedClips: 1, lateClips: 1 },
+    ]);
   });
 
   it("leaves out a stranger's clip, removed before or after it was saved", async () => {
@@ -175,6 +209,7 @@ describe("startLateClipTranscription", () => {
     await db.execute(sql`insert into processing_runs (id, session_id, kind, status, error, created_at)
       values (gen_random_uuid(), ${sessionId}, 'retranscription', 'failed', ${errors[1]!}, now() + interval '1 minute')`);
     await markSegmentReady(sessionId, runId, "late");
+    expect((await getFailedSessionClips(sessionId)).start).toBe(starts ? "waiting" : "never");
     expect(await listed()).toEqual(starts ? [sessionId] : []);
     expect((await startLateClipTranscription(sessionId)) !== null).toBe(starts);
   });
@@ -200,6 +235,19 @@ describe("startLateClipTranscription", () => {
     expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
   });
 
+  it("waits for a clip that is still being recorded", async () => {
+    const recording = await failedForStorage("late", "open");
+    const { sessionId, runId } = recording;
+    await markSegmentReady(sessionId, runId, "late");
+    await db.execute(sql`update session_segments set error = ${LOST_CLIP_MESSAGE}
+      where session_id = ${sessionId} and segment_id = 'open'`);
+    expect((await getFailedSessionClips(sessionId)).start).toBe("soon");
+    await db.execute(sql`update session_segments set audio_status = 'recording', error = null
+      where session_id = ${sessionId} and segment_id = 'open'`);
+    expect((await getFailedSessionClips(sessionId)).start).toBe("waiting");
+    expect(await listed()).toEqual([]);
+  });
+
   it("doesn't start long after the clips were saved", async () => {
     const recording = await failedForStorage("late");
     await markSegmentReady(recording.sessionId, recording.runId, "late");
@@ -219,7 +267,7 @@ describe("a recording whose saved clips hold no speech while others are missing"
     const recording = await startRecording({ notificationChannelId: "notify-1" });
     await recordClip(recording, "silent");
     await minute2(recording);
-    await transcribeClip(recording.sessionId, "silent");
+    await transcribeClip(recording.sessionId, "silent", null);
     await close(recording);
     expect((await run(recording.runId)).status).toBe("aggregating");
     if (told) await noteUnsavedAudioTold(recording.sessionId);
@@ -236,6 +284,7 @@ describe("a recording whose saved clips hold no speech while others are missing"
     expect(await listed()).toEqual([]);
 
     await markSegmentReady(recording.sessionId, recording.runId, "late");
+    expect(await start(recording)).toBe("soon");
     expect(await listed()).toEqual([recording.sessionId]);
     const runId = await startLateClipTranscription(recording.sessionId);
     expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
@@ -266,7 +315,7 @@ describe("a recording whose saved clips hold no speech while others are missing"
     const recording = await startRecording({ notificationChannelId: "notify-1" });
     await recordClip(recording, "silent");
     await missClip(recording, "late", 1);
-    await transcribeClip(recording.sessionId, "silent");
+    await transcribeClip(recording.sessionId, "silent", null);
     await close(recording);
     await Promise.all([
       failRunWithoutSpeech(recording.runId),
@@ -286,13 +335,81 @@ describe("a recording whose saved clips hold no speech while others are missing"
     expect(await listed()).toEqual([recording.sessionId]);
   });
 
-  it("tells the channel it failed when the missing clip is gone", async () => {
-    const recording = await silentBesides(async (made) => {
+  it.each(LOST)(
+    "tells the channel it failed when the missing clip is gone (%s)",
+    async (message) => {
+      const recording = await silentBesides(async (made) => {
+        await registerRecordingSegment(made.sessionId, made.runId, clipRef("gone", 1));
+        await markSegmentAudioFailed(made.sessionId, made.runId, "gone", message);
+      });
+      expect((await run(recording.runId)).notificationStatus).toBe("pending");
+      expect(await noticeJobs(recording.runId)).toHaveLength(1);
+    },
+  );
+
+  it("listens to its silent clips again, in case the transcription service was broken", async () => {
+    const { sessionId } = await silentBesides(async (made) => {
       await registerRecordingSegment(made.sessionId, made.runId, clipRef("gone", 1));
       await markSegmentAudioFailed(made.sessionId, made.runId, "gone", LOST_CLIP_MESSAGE);
     });
-    expect((await run(recording.runId)).notificationStatus).toBe("pending");
-    expect(await noticeJobs(recording.runId)).toHaveLength(1);
+
+    const runId = await startTranscriptRegeneration(sessionId, [clipRef("silent")]);
+    await transcribeClip(sessionId, "silent");
+
+    expect((await run(runId)).status).toBe("aggregating");
+    expect(await segment(sessionId, "silent")).toMatchObject({
+      transcriptionStatus: "completed",
+      transcript: expect.anything(),
+    });
+  });
+
+  it.each(LOST)(
+    "can't be finished without its missing clips, gone or not (%s)",
+    async (message) => {
+      const recording = await silentBesides(async (made) => {
+        await missClip(made, "late", 1);
+        await registerRecordingSegment(made.sessionId, made.runId, clipRef("gone", 2));
+        await markSegmentAudioFailed(made.sessionId, made.runId, "gone", message);
+      });
+
+      expect(await canFinishWithGaps(recording.sessionId)).toBe(false);
+      expect(await canContinueFromClips(recording.sessionId)).toBe(false);
+      await expect(startFailedTranscriptionRetry(recording.sessionId)).rejects.toThrow(
+        "no failed transcriptions",
+      );
+      expect(await runsOf(recording.sessionId)).toHaveLength(1);
+      expect(await getFailedSessionClips(recording.sessionId)).toMatchObject({
+        transcribed: 0,
+        silent: 1,
+        unsaved: 2,
+        gone: 1,
+        unread: 0,
+      });
+      expect(await listSessionProblems()).toMatchObject([
+        {
+          transcribedClips: 0,
+          silentClips: 1,
+          lostClips: 2,
+          goneClips: 1,
+          emptyClips: message === EMPTY_CLIP_MESSAGE ? 1 : 0,
+        },
+      ]);
+      const known = await getAudioSegmentsForRecovery(recording.sessionId);
+      expect(
+        known.filter(({ error }) => error === message).map(({ segmentId }) => segmentId),
+      ).toEqual(["gone"]);
+    },
+  );
+
+  it("goes on from its silent clips when it failed for another reason and none is missing", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "silent");
+    await transcribeClip(recording.sessionId, "silent", null);
+    await close(recording);
+    await failProcessingRun(recording.runId, "storage away");
+    expect(await canContinueFromClips(recording.sessionId)).toBe(true);
+    const runId = await startFailedTranscriptionRetry(recording.sessionId);
+    expect((await run(runId)).status).toBe("aggregating");
   });
 
   it("tells the channel it failed, and starts nothing, when Whisper gave up on a clip", async () => {
@@ -331,6 +448,71 @@ async function giveUp(recording: RecordingFixture, runId: string) {
     "Whisper gave up",
   );
 }
+
+const start = async (recording: RecordingFixture) => {
+  const { start: answer } = await getFailedSessionClips(recording.sessionId);
+  // The failures page answers the same.
+  const problems = await listSessionProblems();
+  expect(problems.find((p) => p.sessionId === recording.sessionId)?.lateClipStart).toBe(answer);
+  return answer;
+};
+
+describe("whether Libby starts by herself", () => {
+  it("waits for the rest, starts soon once all are in, and never long after", async () => {
+    const recording = await failedForStorage("late", "later");
+    const other = await failedForStorage("other");
+    expect(await start(recording)).toBe("waiting");
+    await markSegmentReady(recording.sessionId, recording.runId, "late");
+    expect(await start(recording)).toBe("waiting");
+    await markSegmentReady(recording.sessionId, recording.runId, "later");
+    expect(await start(recording)).toBe("soon");
+    expect(await start(other)).toBe("waiting");
+
+    await db.execute(sql`update session_segments set transcribed_at = now() - interval '8 days'`);
+    expect(await start(recording)).toBe("never");
+  });
+
+  it.each(LOST)("doesn't wait for clips that are gone (%s)", async (message) => {
+    const recording = await failedForStorage("late", "later");
+    const gone = (id: string) =>
+      markSegmentAudioFailed(recording.sessionId, recording.runId, id, message);
+    await gone("later");
+    expect(await start(recording)).toBe("waiting");
+    await markSegmentReady(recording.sessionId, recording.runId, "late");
+    expect(await start(recording)).toBe("soon");
+    expect(await startLateClipTranscription(recording.sessionId)).not.toBeNull();
+
+    const lost = await failedForStorage("one");
+    await markSegmentAudioFailed(lost.sessionId, lost.runId, "one", message);
+    expect(await start(lost)).toBe("never");
+  });
+
+  it("doesn't start after a run an admin made with nobody speaking in it", async () => {
+    const recording = await failedForStorage("late", "later");
+    await markSegmentReady(recording.sessionId, recording.runId, "late");
+    const retry = await startFailedTranscriptionRetry(recording.sessionId);
+    await transcribeClip(recording.sessionId, "late", null);
+    await failRunWithoutSpeech(retry);
+    expect(await getFailedSessionClips(recording.sessionId)).toMatchObject({
+      retryable: 0,
+      silent: 1,
+      unsaved: 1,
+      gone: 0,
+    });
+    expect(await start(recording)).toBe("never");
+  });
+
+  it("never starts after another run", async () => {
+    const recording = await failedForStorage("late", "later");
+    await markSegmentReady(recording.sessionId, recording.runId, "late");
+    const retry = await startFailedTranscriptionRetry(recording.sessionId);
+    await failProcessingRun(retry, "No transcription model");
+    await markSegmentReady(recording.sessionId, recording.runId, "later");
+
+    expect(await start(recording)).toBe("never");
+    expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
+  });
+});
 
 describe("the failure notice of a recording whose clips were missing", () => {
   it("waits, so the bot can take it back", async () => {
@@ -479,9 +661,29 @@ describe("getOverdueClips", () => {
       recording.sessionId,
       recording.runId,
       "waiting",
-      LOST_CLIP_MESSAGE,
+      UNSAVED_CLIP_MESSAGE,
+    );
+    // A gap that nothing has looked for is still tried.
+    expect(await overdue()).toEqual(["waiting"]);
+    await markSegmentAudioFailed(
+      recording.sessionId,
+      recording.runId,
+      "waiting",
+      EMPTY_CLIP_MESSAGE,
     );
     expect(await overdue()).toEqual([]);
+  });
+
+  it("doesn't call a clip lost that the bot reports once nothing waits for it", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "saved");
+    await close(recording);
+    await transcribeClip(recording.sessionId, "saved");
+    await registerLateSegments(recording.sessionId, recording.runId, [clipRef("late", 1)]);
+    expect(await segment(recording.sessionId, "late")).toMatchObject({
+      audioStatus: "failed",
+      error: UNSAVED_CLIP_MESSAGE,
+    });
   });
 
   it("leaves out failed clips of a session that nothing waits for any more", async () => {
@@ -504,9 +706,92 @@ describe("getOverdueClips", () => {
     await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("gone"));
     await close(recording);
     expect((await session(recording.sessionId)).status).toBe("transcribing");
-    await markSegmentAudioFailed(recording.sessionId, recording.runId, "gone", LOST_CLIP_MESSAGE);
+    await markSegmentAudioFailed(
+      recording.sessionId,
+      recording.runId,
+      "gone",
+      UNSAVED_CLIP_MESSAGE,
+    );
     expect((await session(recording.sessionId)).status).toBe("failed");
     expect(await markSegmentReady(recording.sessionId, recording.runId, "gone")).toBe("saved");
     expect(await listed()).toEqual([recording.sessionId]);
+  });
+});
+
+const hoursLater = async () => {
+  await db.execute(sql`update processing_runs set updated_at = now() - interval '3 hours'`);
+  await db.execute(sql`update session_segments set updated_at = now() - interval '3 hours'`);
+};
+const stuck = async () =>
+  (await listSessionProblems()).find((problem) => problem.kind === "stuck")!;
+
+describe("a stuck run that waits for clips the bot hasn't saved", () => {
+  // As the worker leaves it: every job it had is done.
+  const waiting = async (...saved: string[]) => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    for (const id of saved) await recordClip(recording, id);
+    await registerRecordingSegment(sessionId, runId, clipRef("late", 5));
+    await close(recording);
+    for (const id of saved) await transcribeClip(sessionId, id);
+    await db.execute(sql`delete from pgboss.job`);
+    await hoursLater();
+    return recording;
+  };
+  const goOn = async ({ runId }: RecordingFixture) =>
+    expect(await restartStuckRun(runId, (await stuck()).at.getTime())).toMatchObject({
+      kind: "restarted",
+    });
+
+  it("counts them, unless something is left to transcribe too", async () => {
+    const recording = await waiting("saved");
+    expect(await stuck()).toMatchObject({ step: "transcribing", waitingClips: 1 });
+
+    await db.execute(sql`update session_segments set transcription_status = 'pending'
+      where session_id = ${recording.sessionId} and segment_id = 'saved'`);
+    expect((await stuck()).waitingClips).toBe(0);
+  });
+
+  it("counts none while the run waits for billing", async () => {
+    const { runId } = await waiting("saved");
+    await db.execute(sql`update processing_runs set billing_waiting_since = now()
+      where id = ${runId}`);
+    expect((await stuck()).waitingClips).toBe(0);
+  });
+
+  it("counts no uploaded recording, which the worker cuts", async () => {
+    const { sessionId } = await waiting();
+    await db.execute(sql`update sessions set source = 'tracks' where id = ${sessionId}`);
+    expect((await stuck()).waitingClips).toBe(0);
+  });
+
+  it("can be told to go on, and a clip that turns up later can still be transcribed", async () => {
+    const recording = await waiting("saved");
+    const { sessionId, runId } = recording;
+    await goOn(recording);
+    // Nothing has looked for it, so it isn't lost.
+    expect((await segment(sessionId, "late"))!.error).toBe(UNSAVED_CLIP_MESSAGE);
+    await aggregate(runId);
+    await writeUp(runId);
+    expect((await session(sessionId)).status).toBe("done");
+
+    expect(await markSegmentReady(sessionId, runId, "late")).toBe("saved");
+    expect((await listSessionProblems())[0]).toMatchObject({ kind: "partial", failedClips: 1 });
+    await startFailedTranscriptionRetry(sessionId);
+    await transcribeClip(sessionId, "late");
+    expect(await segment(sessionId, "late")).toMatchObject({
+      audioStatus: "ready",
+      transcriptionStatus: "completed",
+    });
+  });
+
+  it("fails when there is no other clip, and starts once one turns up", async () => {
+    const recording = await waiting();
+    const { sessionId, runId } = recording;
+    await goOn(recording);
+    expect((await session(sessionId)).status).toBe("failed");
+
+    expect(await markSegmentReady(sessionId, runId, "late")).toBe("saved");
+    expect(await startLateClipTranscription(sessionId)).not.toBeNull();
   });
 });

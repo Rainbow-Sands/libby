@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   countFailedTranscriptions: vi.fn(),
   getClipFailures: vi.fn(),
+  getFailedSessionClips: vi.fn(),
   countSessionWorldChanges: vi.fn(),
   getCampaignAccess: vi.fn(),
   getCampaignDmState: vi.fn(),
@@ -111,6 +112,16 @@ beforeEach(() => {
     goneTracks: [],
     breakingTracks: [],
   });
+  db.getFailedSessionClips.mockResolvedValue({
+    retryable: 2,
+    late: 0,
+    transcribed: 1,
+    silent: 0,
+    unsplit: 0,
+    unsaved: 0,
+    gone: 0,
+    start: "never",
+  });
   db.canFinishWithGaps.mockResolvedValue(false);
   db.canContinueFromClips.mockResolvedValue(false);
   db.countKeptTexts.mockResolvedValue(0);
@@ -120,6 +131,7 @@ beforeEach(() => {
     seconds: 0,
     unknownLength: 0,
     goneTracks: [],
+    unread: 0,
     breakingTracks: 0,
   });
   db.getLatestRunError.mockResolvedValue(
@@ -254,6 +266,47 @@ describe("running a recording of the table again", () => {
   });
 });
 
+it("transcribes a session again of which only clips without words are saved", async () => {
+  const again = () =>
+    (actions.regenerateTranscript as (event: never) => Promise<unknown>)(event(ADMIN));
+  const clips = await db.getFailedSessionClips();
+  // The transcription service may have been broken.
+  const silent = { ...clips, retryable: 0, transcribed: 0, silent: 1, unsaved: 1 };
+  for (const lost of [{}, { gone: 1 }, { unread: 1, read: 1 }]) {
+    db.getFailedSessionClips.mockResolvedValue({ ...silent, ...lost });
+    expect(await outcome(again)).toMatchObject({ status: 303 });
+  }
+});
+
+it("doesn't call an upload Libby can't read unsaved", async () => {
+  const clips = await db.getFailedSessionClips();
+  const unread = { ...clips, retryable: 0, transcribed: 0, unsaved: 2, unread: 2, read: 0 };
+  db.getFailedSessionClips.mockResolvedValue(unread);
+  const again = () =>
+    (actions.regenerateTranscript as (event: never) => Promise<unknown>)(event(ADMIN));
+  expect(await again()).toMatchObject({
+    status: 409,
+    data: { message: "Libby couldn't read any of the recordings uploaded for this session." },
+  });
+  expect(worker.requestTranscriptRegeneration).not.toHaveBeenCalled();
+  // One that storage didn't have may be back.
+  db.getFailedSessionClips.mockResolvedValue({ ...unread, unsplit: 1 });
+  expect(await outcome(again)).toMatchObject({ status: 303 });
+});
+
+it("refuses to regenerate a transcript when no audio is saved", async () => {
+  worker.requestTranscriptRegeneration.mockRejectedValue(
+    new Error(`Session ${SESSION} has no recorded audio metadata`),
+  );
+  const result = await (actions.regenerateTranscript as (event: never) => Promise<unknown>)(
+    event(ADMIN),
+  );
+  expect(result).toMatchObject({
+    status: 409,
+    data: { message: "Libby has no saved audio from this session to transcribe." },
+  });
+});
+
 describe("where to end a wait for billing", () => {
   const paused = {
     dm: { id: DM, username: "Morgan" },
@@ -321,7 +374,7 @@ describe("the session page", () => {
       unsplitTracksConfirm: string;
       failure: {
         reason: string;
-        next: string;
+        next: string | null;
         fix: { text: string; href: string | null } | null;
         recoverable: boolean;
         detail: string | null;
@@ -331,7 +384,10 @@ describe("the session page", () => {
 
   it("shows a site admin what to fix, the run-again action and the raw error", async () => {
     const page = await loaded(ADMIN);
-    expect(page).toMatchObject({ canRegenerate: true, failedTranscriptions: 2 });
+    expect(page).toMatchObject({
+      canRegenerate: true,
+      failedTranscriptions: 2,
+    });
     expect(page.failure).toEqual({
       reason: expect.stringMatching(/^Libby doesn't have an AI model/),
       next: "Libby is aware of this and looking into it.",
@@ -368,8 +424,18 @@ describe("the session page", () => {
         goneTracks: [],
         breakingTracks: [],
       });
+      db.getFailedSessionClips.mockResolvedValue({
+        retryable: 0,
+        late: 0,
+        transcribed: 0,
+        silent: 0,
+        unsplit: 0,
+        gone: 0,
+        unsaved: 3,
+        start: "never",
+      });
       expect((await loaded(userId)).failure).toMatchObject({
-        reason: expect.stringMatching(/^None of this session's audio was saved/),
+        reason: "Libby couldn't save this session's audio in time to transcribe it.",
         recoverable: false,
       });
     },
@@ -408,11 +474,46 @@ describe("the session page", () => {
       ...(await db.getSessionDetail(SESSION)),
       status: "done",
     });
-    const gaps = { clips: 0, seconds: 0, unknownLength: 0, goneTracks: [], breakingTracks: 1 };
+    const gaps = {
+      clips: 0,
+      seconds: 0,
+      unknownLength: 0,
+      unread: 0,
+      goneTracks: [],
+      breakingTracks: 1,
+    };
     db.getTranscriptGapSummary.mockResolvedValue(gaps);
     expect(await loaded(PLAYER)).toMatchObject({ transcriptGaps: gaps });
     db.getTranscriptGapSummary.mockResolvedValue({ ...gaps, breakingTracks: 0 });
     expect(await loaded(PLAYER)).toMatchObject({ transcriptGaps: null });
+  });
+
+  it("offers an admin no run while nothing is saved, whatever failed, and one once a clip is", async () => {
+    db.getLatestRunError.mockResolvedValue("Session could not be recovered after a restart: boom");
+    db.countFailedTranscriptions.mockResolvedValue(0);
+    const clips = {
+      retryable: 0,
+      late: 0,
+      transcribed: 0,
+      silent: 0,
+      unsplit: 0,
+      gone: 0,
+      unsaved: 2,
+      start: "never",
+    };
+    db.getFailedSessionClips.mockResolvedValue(clips);
+    expect(await loaded(ADMIN)).toMatchObject({
+      canRegenerateTranscript: false,
+      failure: { recoverable: false },
+    });
+
+    db.countFailedTranscriptions.mockResolvedValue(1);
+    db.getFailedSessionClips.mockResolvedValue({ ...clips, retryable: 1, late: 1, unsaved: 1 });
+    expect(await loaded(ADMIN)).toMatchObject({
+      canRegenerateTranscript: true,
+      failedTranscriptions: 1,
+      failure: { recoverable: true },
+    });
   });
 
   it("lets an admin run it again when no clip was transcribed but some have audio", async () => {
@@ -441,6 +542,27 @@ describe("the session page", () => {
     expect(page.failure).toBeNull();
     expect(page.session.waitingFor).toBe(reason);
     expect(db.getLatestRunError).not.toHaveBeenCalled();
+  });
+
+  it("tells everyone when only an uploaded recording is missing from the transcript", async () => {
+    db.getSessionDetail.mockResolvedValue({
+      ...(await db.getSessionDetail(SESSION)),
+      status: "done",
+    });
+    const gaps = {
+      clips: 0,
+      seconds: 0,
+      unknownLength: 0,
+      unread: 0,
+      goneTracks: [],
+      breakingTracks: 0,
+    };
+    const shown = async () =>
+      ((await load(event(PLAYER))) as { transcriptGaps: unknown }).transcriptGaps;
+    db.getTranscriptGapSummary.mockResolvedValue({ ...gaps, unread: 1 });
+    expect(await shown()).toEqual({ ...gaps, unread: 1 });
+    db.getTranscriptGapSummary.mockResolvedValue({ ...gaps, unread: 0 });
+    expect(await shown()).toBeNull();
   });
 
   it("offers an admin one Run again for tracks Libby didn't cut", async () => {
@@ -502,7 +624,14 @@ it("tells the gaps of a finished session also while its clips are transcribed ag
   // Not what this is about.
   vi.spyOn(console, "error").mockImplementation(() => {});
   db.getCampaignDmState.mockRejectedValue(new Error("no billing here"));
-  const gaps = { clips: 2, seconds: 60, unknownLength: 0, goneTracks: [], breakingTracks: 0 };
+  const gaps = {
+    clips: 2,
+    seconds: 60,
+    unknownLength: 0,
+    unread: 0,
+    goneTracks: [],
+    breakingTracks: 0,
+  };
   db.getTranscriptGapSummary.mockResolvedValue(gaps);
   db.getSessionDetail.mockResolvedValue({
     ...(await db.getSessionDetail()),

@@ -168,6 +168,7 @@ export const fakeDb = {
   getDeletedSessionIds: () => answer([]),
   saveUnusedClips: () => answer(undefined),
   LOST_CLIP_MESSAGE: "lost",
+  EMPTY_CLIP_MESSAGE: "empty",
   markSegmentAudioFailed: async (_session: string, _run: string, segmentId: string) => {
     await reach();
     database.rows.get(segmentId)!.audioStatus = "failed";

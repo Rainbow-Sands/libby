@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
   markSegmentAudioFailed: vi.fn(),
   isDataError: (error: unknown) => error instanceof DataError,
   LOST_CLIP_MESSAGE: "Libby lost this clip's audio before it was saved",
+  EMPTY_CLIP_MESSAGE: "This clip's file held no audio Libby could use",
 }));
 const worker = vi.hoisted(() => ({
   completeAudioSegment: vi.fn(),
@@ -90,6 +91,7 @@ const { createSaveLimit } = await import("./save-limit.ts");
 const { openRestartNote } = await import("./restart-note.ts");
 
 const LOST = "Libby lost this clip's audio before it was saved";
+const EMPTY = "This clip's file held no audio Libby could use";
 
 let sessionDir: string;
 
@@ -183,13 +185,13 @@ describe("saveUnsavedClips", () => {
       await saveUnsavedClips("session-1", runId, sessionDir);
       expect(db.markSegmentAudioFailed.mock.calls).toEqual([
         ["session-1", "run-1", "gone", LOST],
-        ["session-1", "run-1", "short", LOST],
+        ["session-1", "run-1", "short", EMPTY],
       ]);
       expect(worker.discardAudioSegment).not.toHaveBeenCalled();
 
       // Said once.
       db.getAudioSegmentsForRecovery.mockResolvedValue(
-        failed.map((clip) => ({ ...clip, error: LOST })),
+        failed.map((clip) => ({ ...clip, error: clip.segmentId === "gone" ? LOST : EMPTY })),
       );
       await saveUnsavedClips("session-1", runId, sessionDir);
       expect(db.markSegmentAudioFailed).toHaveBeenCalledTimes(2);
@@ -301,7 +303,7 @@ describe("saveUnsavedClips", () => {
       "session-1",
       "run-1",
       "empty",
-      "Libby lost this clip's audio before it was saved",
+      EMPTY,
     );
   });
 

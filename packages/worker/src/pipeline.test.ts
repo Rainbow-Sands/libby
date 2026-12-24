@@ -16,7 +16,7 @@ const db = vi.hoisted(() => ({
   countFailedTranscriptions: vi.fn(async () => 0),
   hasUnpublishedText: vi.fn(async () => false),
   getRecordingStoppedAt: vi.fn(),
-  LOST_CLIP_MESSAGE: "lost",
+  EMPTY_CLIP_MESSAGE: "empty",
   markSegmentReady: vi.fn(),
   markSegmentAudioFailed: vi.fn(),
   markSegmentDiscarded: vi.fn(),
@@ -150,7 +150,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).toHaveBeenCalledOnce();
     expect(storage.uploadFile).not.toHaveBeenCalled();
-    expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "lost");
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "empty");
     expect(existsSync(clipPath)).toBe(false);
     expect(console.error).toHaveBeenCalledOnce();
   });
