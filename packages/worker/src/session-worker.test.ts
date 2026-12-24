@@ -231,6 +231,23 @@ describe("processRun", () => {
     expect(db.failProcessingRun).not.toHaveBeenCalled();
   });
 
+  it("records what the database said, without the values it names", async () => {
+    tasks.summarize.mockRejectedValue(
+      Object.assign(new Error("permission denied for table sessions"), {
+        code: "42501",
+        severity: "ERROR",
+        detail: "a secret",
+      }),
+    );
+
+    await expect(processRun("job-1", { runId: "run-1" })).rejects.toThrow();
+
+    expect(db.recordProcessingRunError).toHaveBeenCalledWith(
+      "run-1",
+      "Database error: permission denied for table sessions (42501)",
+    );
+  });
+
   it("holds the run while its provider is down, without spending retries", async () => {
     tasks.summarize.mockRejectedValue(refused());
 

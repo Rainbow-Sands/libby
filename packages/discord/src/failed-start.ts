@@ -16,6 +16,7 @@ import {
   getProcessingRun,
   removeEmptyRecording,
   settleNoSpeechNotice,
+  storedErrorMessage,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import {
@@ -212,7 +213,10 @@ export function closeFailedStart(start: FailedStart): void {
     } catch (error) {
       try {
         if (!giveUp(error)) throw error;
-        await failProcessingRun(runId, `Session never started, and could not be closed: ${error}`);
+        await failProcessingRun(
+          runId,
+          `Session never started, and could not be closed: ${storedErrorMessage(error)}`,
+        );
         console.error(`[start] gave up on closing session ${sessionId} and marked it failed`);
       } catch {
         console.error(`[start] could not close session ${sessionId} yet, trying later:`, error);

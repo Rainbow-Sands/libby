@@ -139,7 +139,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 vi.mock("@rainbot/worker", () => worker);
-vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("../../db/src/stored-error.ts")),
+  ...db,
+}));
 vi.mock("./clip-files.ts", async (importOriginal) => {
   const { RetryPass, shuffled, trackUpload, uploadsLeft } =
     await importOriginal<typeof import("./clip-files.ts")>();
@@ -2664,6 +2667,19 @@ describe("a session that can't be closed for an error of its own", () => {
     await expect(runUntilSettled(session.end())).rejects.toThrow("could not be closed");
     return session;
   }
+
+  it("is marked failed with what the database said", async () => {
+    await failToEnd(
+      new Error("Failed query: … params: a secret", {
+        cause: Object.assign(new Error("no such run"), { code: "23503", severity: "ERROR" }),
+      }),
+    );
+    await passes(3);
+    expect(db.failProcessingRun).toHaveBeenCalledExactlyOnceWith(
+      RUN,
+      "Session could not be closed: Database error: no such run (23503)",
+    );
+  });
 
   it("is marked failed after three passes, so /start works again", async () => {
     const session = await failToEnd(new Error("corrupt session"));

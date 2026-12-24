@@ -47,6 +47,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     isDatabaseUnreachable,
     RecordingAlreadyOpenError,
     RecordingIdUsedError,
+    storedErrorMessage,
   } = await importOriginal<typeof import("@rainbot/db")>();
   return {
     ...db,
@@ -55,6 +56,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     isDatabaseUnreachable,
     RecordingAlreadyOpenError,
     RecordingIdUsedError,
+    storedErrorMessage,
   };
 });
 vi.mock("@rainbot/worker", () => worker);
@@ -1414,7 +1416,9 @@ describe("recoverSessions", () => {
 });
 
 const failing = (code = "42P01") =>
-  new Error("Failed query", { cause: Object.assign(new Error("no such table"), { code }) });
+  new Error("Failed query", {
+    cause: Object.assign(new Error("no such table"), { code, severity: "ERROR" }),
+  });
 
 // The database answers, but e.g. a migration hasn't run or its disk is full.
 describe("a database that fails for another reason than being away", () => {
@@ -1476,7 +1480,10 @@ describe("a database that fails for another reason than being away", () => {
     const { retries } = await recoverSessions(bot());
     await vi.advanceTimersByTimeAsync(14 * MINUTE);
     await retries;
-    expect(db.failProcessingRun).toHaveBeenCalledOnce();
+    expect(db.failProcessingRun).toHaveBeenCalledExactlyOnceWith(
+      "run-s1",
+      "Session could not be recovered after a restart: Database error: no such table (23503)",
+    );
   });
 });
 

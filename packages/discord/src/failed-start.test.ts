@@ -26,7 +26,8 @@ const open = vi.hoisted(
     ),
 );
 
-vi.mock("@rainbot/db", () => ({
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("../../db/src/stored-error.ts")),
   RecordingAlreadyOpenError,
   RecordingIdUsedError,
   getProcessingRun: async (runId: string) => {

@@ -15,6 +15,7 @@
 
 import {
   audioLimit,
+  DATABASE_ERROR,
   type AudioKept,
   type BreakingTrack,
   type ClipFailures,
@@ -880,7 +881,13 @@ function describeBreaking(
   };
 }
 
-function describeError(error: string | null, context: SessionFailureContext): SessionFailureReason {
+function describeError(
+  stored: string | null,
+  context: SessionFailureContext,
+): SessionFailureReason {
+  // What the database said is for the admin to read: "connection refused" there has
+  // nothing to do with an AI server.
+  const error = stored?.split(DATABASE_ERROR)[0] ?? null;
   const { clips } = context;
   const canRun = !clips || !nothingSaved(clips);
   const unknown = { ...UNKNOWN_FAILURE, recoverable: canRun };

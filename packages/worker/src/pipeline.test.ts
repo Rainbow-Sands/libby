@@ -41,7 +41,10 @@ const audio = vi.hoisted(() => ({
   truncateClip: vi.fn(),
 }));
 
-vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("../../db/src/stored-error.ts")),
+  ...db,
+}));
 vi.mock("./clip-cut.ts", () => audio);
 vi.mock("@rainbot/storage", () => ({
   audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
