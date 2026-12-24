@@ -1,11 +1,13 @@
 import { EventEmitter } from "node:events";
 import { MessageFlags, type Client } from "discord.js";
 import type { StartEnd } from "../start-attempt.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
-  getRecoverableSessionsForGuild: vi.fn(async () => []),
+  getRecoverableSessionsForGuild: vi.fn(async (): Promise<unknown[]> => []),
+  isRecordedElsewhere: vi.fn(async () => false),
   RecordingAlreadyOpenError: class extends Error {},
+  RecordingIdUsedError: class extends Error {},
   isRecordingOpen: vi.fn(async () => false),
   isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
   getCampaignsForGuild: vi.fn(),
@@ -535,7 +537,7 @@ describe("/start while the database is away", () => {
     back();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    expect(interaction.client.listenerCount("voiceStateUpdate")).toBe(0);
+    expect(startsUnderWay("guild-1")).toEqual([]);
   });
 
   it.each<[StartEnd, string, (interaction: ReturnType<typeof fakeInteraction>) => void]>([
@@ -568,6 +570,82 @@ describe("/start while the database is away", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("doesn't count bots as people in the voice channel", async () => {
+    const { interaction, running } = await wait();
+    members(interaction).set("music", { user: { bot: true } });
+    members(interaction).delete("user-1");
+    emit(interaction, "voiceStateUpdate", {}, { guild: { id: "guild-1" } });
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: ENDED_REPLIES.empty }),
+    );
+  });
+
+  it("listens to Discord once, however many wait", async () => {
+    const shared = fakeInteraction();
+    const all = Array.from({ length: 12 }, () => {
+      const interaction = Object.assign(fakeInteraction(), {
+        client: shared.client,
+        guild: shared.guild,
+      });
+      return start.handler(interaction as unknown as StartInteraction);
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(startsUnderWay("guild-1")).toHaveLength(12);
+    expect(shared.client.listenerCount("voiceStateUpdate")).toBe(1);
+    expect(shared.client.listenerCount("guildDelete")).toBe(1);
+    members(shared).clear();
+    emit(shared, "voiceStateUpdate", {}, { guild: { id: "guild-1" } });
+    await Promise.all(all);
+  });
+
+  it("says that it ended only after the message about waiting, which it then removes", async () => {
+    const { promise: posted, resolve: post } = Promise.withResolvers<void>();
+    const interaction = fakeInteraction();
+    interaction.editReply.mockReturnValue(posted);
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(0);
+    endStarts("guild-1", "stopped");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    post();
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledOnce();
+    expect(interaction.deleteReply).toHaveBeenCalledOnce();
+    expect(calls.slice(-2)).toEqual([`followUp:${ENDED_REPLIES.stopped}`, "deleteReply"]);
+  });
+
+  it.each([
+    ["nothing", false],
+    ["a session whose answer was lost", true],
+  ])("closes %s when another process records there", async (_what, lost) => {
+    back();
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { id: "1", runId: "run-1", status: "recording" },
+    ]);
+    db.isRecordedElsewhere.mockResolvedValue(true);
+    onTestFinished(() => {
+      db.getRecoverableSessionsForGuild.mockResolvedValue([]);
+      db.isRecordedElsewhere.mockResolvedValue(false);
+    });
+    const { RecordingAlreadyOpenError } = await import("@rainbot/db");
+    worker.startRecordingSession.mockRejectedValue(new RecordingAlreadyOpenError("guild-1"));
+    if (lost) {
+      worker.startRecordingSession.mockRejectedValueOnce(
+        Object.assign(new Error("connect"), { code: "ECONNREFUSED" }),
+      );
+    }
+    const interaction = fakeInteraction();
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await running;
+    expect(JSON.stringify(interaction.editReply.mock.lastCall)).toContain(
+      "A recording has already started",
+    );
+    expect(failedStart.closeFailedStart).toHaveBeenCalledTimes(lost ? 1 : 0);
+    expect(failedStart.forgetFailedStart).toHaveBeenCalledTimes(lost ? 0 : 1);
   });
 
   const stopBy = (userId: string) => startsUnderWay("guild-1")[0]!.stop(userId);

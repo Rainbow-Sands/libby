@@ -314,8 +314,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   minutes. It says privately that nothing is recorded yet, and again when it gives
   up. It writes `failed-start.json` before the insert and removes it in the tick
   that starts recording, so a restart in between never resumes the session. Until Libby
-  records, a `/stop` by someone who may stop it, a removal, or a moment with nobody in
-  the voice channel ends the attempt. As long as the database never said who may, a
+  records, a `/stop` by someone who may stop it, a removal (also from the
+  recording of another `/start`), or a moment with nobody in the voice channel ends the
+  attempt. As long as the database never said who may, a
   `/stop` by anyone does while it is away. `StartAttempt.check()` is the
   gate: it is asked in the same tick as `attachRecordingSession`.
 - When `/start` fails after it began to open the session, `closeFailedStart`

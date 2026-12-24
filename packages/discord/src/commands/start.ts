@@ -39,7 +39,8 @@ export const ENDED_REPLIES: Record<StartEnd, string> = {
   away: "Libby still can't reach her records, so she has stopped trying. Nothing was recorded. Please try `/start` again in a few minutes.",
   stopped: "Someone used `/stop`, so Libby didn't start recording. Nothing was recorded.",
   empty: "Everyone left the voice channel, so Libby didn't start recording. Nothing was recorded.",
-  // While she waits, she can only still be shown there from before a restart.
+  // While she waits, she can only be there from before a restart, or because of
+  // another /start that recorded first.
   removed:
     "Libby was disconnected from the voice channel, so she didn't start recording. Nothing was recorded.",
   gone: "Libby is no longer in this server, so she didn't start recording. Nothing was recorded.",

@@ -40,9 +40,19 @@ const clipFiles = vi.hoisted(() => ({
 }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
-  const { canManageCampaign, isDatabaseUnreachable, RecordingAlreadyOpenError } =
-    await importOriginal<typeof import("@rainbot/db")>();
-  return { ...db, canManageCampaign, isDatabaseUnreachable, RecordingAlreadyOpenError };
+  const {
+    canManageCampaign,
+    isDatabaseUnreachable,
+    RecordingAlreadyOpenError,
+    RecordingIdUsedError,
+  } = await importOriginal<typeof import("@rainbot/db")>();
+  return {
+    ...db,
+    canManageCampaign,
+    isDatabaseUnreachable,
+    RecordingAlreadyOpenError,
+    RecordingIdUsedError,
+  };
 });
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("./session.ts", () => session);

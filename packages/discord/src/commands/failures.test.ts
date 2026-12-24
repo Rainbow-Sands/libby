@@ -21,6 +21,7 @@ const db = vi.hoisted(() => ({
   getUnlinkedCampaignsForDm: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(async () => []),
   RecordingAlreadyOpenError: class extends Error {},
+  RecordingIdUsedError: class extends Error {},
   isRecordingOpen: vi.fn(async () => false),
   isDatabaseUnreachable: () => false,
   linkCampaignToGuild: vi.fn(),

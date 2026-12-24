@@ -42,6 +42,18 @@ export function endStarts(guildId: string, reason: StartEnd): boolean {
   return ended.length > 0;
 }
 
+const watched = new WeakSet<Client>();
+
+// One listener for all of them, for good: any number of people may use /start.
+function watchClient(client: Client): void {
+  if (watched.has(client)) return;
+  watched.add(client);
+  client.on(Events.VoiceStateUpdate, (_old: VoiceState, state: VoiceState) => {
+    for (const attempt of startsUnderWay(state.guild.id)) attempt.voiceChanged();
+  });
+  client.on(Events.GuildDelete, (guild: Guild) => void endStarts(guild.id, "gone"));
+}
+
 // What a /start came to for someone who used /stop: it was stopped, or records
 // all the same because they may not stop it, or never began.
 export type StartResult = "stopped" | RecordingSession | null;
@@ -74,21 +86,18 @@ export class StartAttempt {
   readonly #result = Promise.withResolvers<StartResult>();
   #timeLimit: ReturnType<typeof setTimeout>;
   readonly #deadline = performance.now() + START_WAIT_MS;
-  readonly #client: Client;
   readonly #channel: VoiceBasedChannel;
   readonly #tellWaiting: () => Promise<void>;
   // Set once tellWaiting was called, and settles with it. It must not reject.
   #telling: Promise<void> | null = null;
 
   constructor(client: Client, channel: VoiceBasedChannel, tellWaiting: () => Promise<void>) {
-    this.#client = client;
     this.#channel = channel;
     this.#tellWaiting = tellWaiting;
     this.#timeLimit = setTimeout(() => this.end("away"), START_WAIT_MS);
     const others = attempts.get(channel.guild.id) ?? new Set();
     attempts.set(channel.guild.id, others.add(this));
-    client.on(Events.VoiceStateUpdate, this.#onVoiceState);
-    client.on(Events.GuildDelete, this.#onGuildGone);
+    watchClient(client);
   }
 
   // Whether people were told that Libby waits.
@@ -126,8 +135,6 @@ export class StartAttempt {
     const others = attempts.get(guildId);
     others?.delete(this);
     if (others?.size === 0) attempts.delete(guildId);
-    this.#client.off(Events.VoiceStateUpdate, this.#onVoiceState);
-    this.#client.off(Events.GuildDelete, this.#onGuildGone);
   }
 
   // The first reason stays.
@@ -204,11 +211,8 @@ export class StartAttempt {
     return [...channel.members.values()].some((member) => !member.user.bot);
   }
 
-  readonly #onVoiceState = (_old: VoiceState, state: VoiceState) => {
-    if (state.guild.id === this.#channel.guild.id && !this.#hasPeople()) this.end("empty");
-  };
-
-  readonly #onGuildGone = (guild: Guild) => {
-    if (guild.id === this.#channel.guild.id) this.end("gone");
-  };
+  // Someone came, left or moved.
+  voiceChanged(): void {
+    if (!this.#hasPeople()) this.end("empty");
+  }
 }

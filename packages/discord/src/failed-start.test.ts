@@ -15,6 +15,7 @@ const database = vi.hoisted(() => ({
   settling: Promise.resolve(),
 }));
 const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
+const RecordingIdUsedError = vi.hoisted(() => class extends Error {});
 const reach = vi.hoisted(() => () => {
   if (database.down) throw new Error("database down");
 });
@@ -27,6 +28,7 @@ const open = vi.hoisted(
 
 vi.mock("@rainbot/db", () => ({
   RecordingAlreadyOpenError,
+  RecordingIdUsedError,
   getProcessingRun: async (runId: string) => {
     reach();
     return database.rows.get(runId) ?? null;
@@ -67,6 +69,7 @@ const worker = vi.hoisted(() => {
     startRecordingSession: vi.fn(
       async ({ id, runId, guildId }: { id: string; runId: string; guildId: string }) => {
         reach();
+        if (database.rows.has(runId)) throw new RecordingIdUsedError();
         if (open(guildId)) throw new RecordingAlreadyOpenError();
         database.rows.set(runId, { sessionId: id, guildId, status: "recording" });
         if (database.loseAnswer) throw new Error("connection closed");
@@ -291,6 +294,30 @@ describe("a /start whose answer from the database is lost", () => {
     expect(JSON.stringify((await first).editReply.mock.calls)).toContain(ALREADY);
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
     expect(statuses()).toEqual(["recording"]);
+  });
+
+  it("goes on when another /start took over its session, which then records", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    session.attachRecordingSession.mockImplementation((...args: unknown[]) => {
+      live(args[4] as string);
+    });
+    database.loseAnswer = true;
+    const first = runStart();
+    await vi.advanceTimersByTimeAsync(500);
+    // It takes over the first one's session, and loses an answer too.
+    const second = runStart();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses()).toEqual(["closing", "recording"]);
+    database.loseAnswer = false;
+    // The first one is back before the second.
+    await vi.advanceTimersByTimeAsync(500);
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await second;
+    expect(JSON.stringify((await first).editReply.mock.calls)).toContain(ALREADY);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    await pass();
+    expect(statuses()).toEqual(["transcribing", "recording"]);
   });
 
   it("leaves nothing recording when the /start is stopped meanwhile", async () => {

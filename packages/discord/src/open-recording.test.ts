@@ -2,6 +2,7 @@ import type { Client } from "discord.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
+const RecordingIdUsedError = vi.hoisted(() => class extends Error {});
 const db = vi.hoisted(() => ({
   getRecoverableSessionsForGuild: vi.fn(),
   isRecordedElsewhere: vi.fn(),
@@ -13,7 +14,16 @@ const worker = vi.hoisted(() => ({
   beginSessionShutdown: vi.fn(),
 }));
 const isDatabaseUnreachable = (error: Error) => error.message === "database down";
-vi.mock("@rainbot/db", () => ({ ...db, RecordingAlreadyOpenError, isDatabaseUnreachable }));
+vi.mock("@rainbot/db", () => ({
+  ...db,
+  RecordingAlreadyOpenError,
+  RecordingIdUsedError,
+  isDatabaseUnreachable,
+}));
+vi.mock("./recording.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./recording.ts")>();
+  return { ...actual, noteReplaced: vi.fn(actual.noteReplaced) };
+});
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("./recording-notice.ts", () => notice);
 vi.mock("./stop-outcome.ts", () => ({ SAVING_NOTE: "Saving." }));
@@ -21,7 +31,8 @@ const recovery = vi.hoisted(() => ({ tryRecoveryNow: vi.fn() }));
 vi.mock("./pending-recovery.ts", () => recovery);
 
 const { openRecording, TURN_LIMIT_MS } = await import("./open-recording.ts");
-const { getTakenOver, noteStartedHere, setActiveSession, setTakenOver, wasReplaced } =
+const { OvertakenError } = await import("./start-attempt.ts");
+const { getTakenOver, noteReplaced, noteStartedHere, setActiveSession, setTakenOver, wasReplaced } =
   await import("./recording.ts");
 
 const input = {
@@ -266,6 +277,30 @@ it("goes on with a session of its own whose answer was lost", async () => {
   await expect(openRecording(client, input, attach)).resolves.toBe(true);
   expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
   expect(attach).toHaveBeenCalledOnce();
+});
+
+it("remembers what it took over in earlier tries, until something records", async () => {
+  for (const id of ["taken", "also-taken"]) {
+    db.getRecoverableSessionsForGuild.mockResolvedValueOnce([
+      { id, runId: `run-${id}`, status: "recording" },
+    ]);
+    worker.startRecordingSession
+      .mockRejectedValueOnce(new RecordingAlreadyOpenError())
+      .mockRejectedValueOnce(new Error("database down"));
+    await expect(openRecording(client, input, attach)).rejects.toThrow("database down");
+    expect(wasReplaced(id)).toBe(false);
+  }
+  await expect(openRecording(client, input, attach)).resolves.toBe(true);
+  // The next recording took over nothing.
+  await expect(openRecording(client, { ...input, id: "3" }, attach)).resolves.toBe(true);
+  expect(vi.mocked(noteReplaced).mock.calls).toEqual([["taken"], ["also-taken"]]);
+});
+
+it("leaves the one that took over its own session alone", async () => {
+  worker.startRecordingSession.mockRejectedValue(new RecordingIdUsedError());
+  await expect(openRecording(client, input, attach)).rejects.toThrow(OvertakenError);
+  expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+  expect(attach).not.toHaveBeenCalled();
 });
 
 it("gives a second /start its turn when the first one fails", async () => {

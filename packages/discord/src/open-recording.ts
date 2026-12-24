@@ -5,6 +5,7 @@ import {
   getRecoverableSessionsForGuild,
   isRecordedElsewhere,
   RecordingAlreadyOpenError,
+  RecordingIdUsedError,
   type CreateRecordingSessionInput,
 } from "@rainbot/db";
 import { beginSessionShutdown, startRecordingSession } from "@rainbot/worker";
@@ -126,6 +127,10 @@ async function open(
       if (isDatabaseUnreachable(error)) throw error;
       // An earlier try got through, and only its answer was lost.
       if (await isRecordingOpen(input.id, input.runId)) break;
+      // Meanwhile another /start took over the session of that try.
+      if (error instanceof RecordingIdUsedError) {
+        throw new OvertakenError("another /start took over", { cause: error });
+      }
       if (!(error instanceof RecordingAlreadyOpenError)) throw error;
       checkTurn(turn);
       // Recovery may have got back to the earlier recording meanwhile.

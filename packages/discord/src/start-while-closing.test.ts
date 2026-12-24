@@ -35,6 +35,7 @@ const world = vi.hoisted(() => ({
 
 vi.mock("@rainbot/db", async () => {
   class RecordingAlreadyOpenError extends Error {}
+  class RecordingIdUsedError extends Error {}
   class SessionNotRecordingError extends Error {}
   const reach = async () => {
     if (world.answerMs) await new Promise((resolve) => setTimeout(resolve, world.answerMs));
@@ -44,6 +45,7 @@ vi.mock("@rainbot/db", async () => {
   const clipsOf = (id: string) => [...world.clips.values()].filter((clip) => clip.session === id);
   return {
     RecordingAlreadyOpenError,
+    RecordingIdUsedError,
     SessionNotRecordingError,
     reach,
     isDataError: () => false,

@@ -55,21 +55,33 @@ export class RecordingAlreadyOpenError extends Error {
   }
 }
 
-function breaksOpenGuildRule(error: unknown): boolean {
+// The session was written before, by an earlier try whose answer was lost.
+export class RecordingIdUsedError extends Error {
+  constructor(sessionId: string, options?: ErrorOptions) {
+    super(`Session ${sessionId} exists already`, options);
+    this.name = "RecordingIdUsedError";
+  }
+}
+
+// The unique rule that an insert broke, if that is why it failed.
+function brokenRule(error: unknown): string | undefined {
   const { code, constraint_name: constraint } = ((error as Error | null)?.cause ?? {}) as {
     code?: string;
     constraint_name?: string;
   };
-  return code === "23505" && constraint === "sessions_recording_guild_unique";
+  return code === "23505" ? constraint : undefined;
 }
 
 // Throws RecordingAlreadyOpenError, having written nothing, when the guild is
-// being recorded. After any other error the session may exist all the same: the
-// connection can break after the commit was sent.
+// being recorded, and RecordingIdUsedError when the session exists already. After
+// any other error the session may exist all the same: the connection can break
+// after the commit was sent.
 export async function createRecordingSession(input: CreateRecordingSessionInput): Promise<string> {
   const runId = input.runId ?? randomUUID();
   await insertRecordingSession(input, runId).catch((error: unknown) => {
-    if (!breaksOpenGuildRule(error)) throw error;
+    const rule = brokenRule(error);
+    if (rule === "sessions_pkey") throw new RecordingIdUsedError(input.id, { cause: error });
+    if (rule !== "sessions_recording_guild_unique") throw error;
     throw new RecordingAlreadyOpenError(input.guildId, { cause: error });
   });
   return runId;
