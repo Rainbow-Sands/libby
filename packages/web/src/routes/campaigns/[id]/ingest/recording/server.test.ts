@@ -66,6 +66,8 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
+const notSaved = { kind: "error", status: 503, message: UPLOAD_NOT_SAVED };
+
 describe("POST ingest/recording", () => {
   it.each([DM, PLAYER])("takes a recording from %s and starts finding voices", async (user) => {
     const result = await upload(user);
@@ -93,6 +95,12 @@ describe("POST ingest/recording", () => {
     expect(storage.settleStoredUpload).toHaveBeenCalledWith(
       expect.objectContaining({ expectedSpeakers: null }),
     );
+  });
+
+  it("says that nothing was saved when the database is away from the start", async () => {
+    vi.mocked(db.getCampaignAccess).mockRejectedValueOnce(new Error("database down"));
+    expect(await upload(PLAYER)).toMatchObject(notSaved);
+    expect(storage.uploadStream).not.toHaveBeenCalled();
   });
 
   it.each([OUTSIDER, REMOVED, ADMIN])("refuses %s, who is not in the campaign", async (user) => {
@@ -139,7 +147,6 @@ describe("POST ingest/recording", () => {
 
   it("answers what was saved", async () => {
     storage.uploadStream.mockRejectedValueOnce(new Error("storage down"));
-    const notSaved = { kind: "error", status: 503, message: UPLOAD_NOT_SAVED };
     expect(await upload(PLAYER)).toMatchObject(notSaved);
 
     vi.useFakeTimers({ toFake: ["setTimeout"] });

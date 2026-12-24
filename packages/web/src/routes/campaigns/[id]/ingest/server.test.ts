@@ -124,6 +124,16 @@ describe("ingest action (a file per player)", () => {
     );
   });
 
+  it("says that nothing was saved when the database is away from the start", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    vi.mocked((await import("@rainbot/db")).getCampaignDetail).mockRejectedValueOnce(
+      new Error("database down"),
+    );
+    const data = { message: UPLOAD_NOT_SAVED };
+    expect(await upload(DM, TRACKS)).toMatchObject({ kind: "fail", status: 503, data });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
   it("starts the session when it was played, not when it was uploaded", async () => {
     await upload(DM, TRACKS);
 

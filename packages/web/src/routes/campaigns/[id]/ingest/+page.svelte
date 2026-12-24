@@ -67,8 +67,11 @@
   // Reads who is in the campaign now. A row whose speaker left asks for another
   // one, rather than quietly showing the first in the list. Says why this
   // person can't upload here any more, if so. When the server doesn't answer,
-  // nothing is known, and sending the upload tells.
+  // nothing is known, and sending the upload tells. When it fails, it would take
+  // no upload either (`serverAway`).
+  let serverAway = false;
   async function refreshSpeakers(): Promise<string | null> {
+    serverAway = false;
     try {
       const response = await fetch(`/campaigns/${data.campaign.id}/ingest/speakers`, {
         headers: { accept: "application/json" },
@@ -77,6 +80,7 @@
       if (response.status === 401 || response.status === 403) {
         return (await response.json()).message ?? null;
       }
+      serverAway = response.status >= 500;
       if (!response.ok) return null;
       members = (await response.json()).members;
       rows = rows.map((row) =>
@@ -152,19 +156,23 @@
     });
   }
 
-  // The name to send an upload under, or null when it needs no sending: it was
-  // sent before and is safe, which this then shows.
+  // The name to send an upload under, or null when it is not to be sent: it was
+  // sent before and is safe, or Libby can't take it now, which this then shows.
+  let earlierTryUnknown = false;
   async function ticketToSend(
     kind: Mode,
     ...upload: Parameters<typeof uploadTicket>
   ): Promise<Ticket | null> {
     const ticket = uploadTicket(...upload);
-    if (!ticket.sentBefore) return ticket;
+    earlierTryUnknown = false;
+    if (!ticket.sentBefore) return serverAway ? refuse(UPLOAD_NOT_SAVED, ticket) : ticket;
     const fate = await uploadFate(data.campaign.id, kind, ticket.id, 0);
+    earlierTryUnknown = fate.state === "unknown";
     if (fate.state === "saved" || fate.state === "pending") {
       show(fate, ticket);
       return null;
     }
+    if (serverAway) return refuse(UPLOAD_NOT_SAVED, ticket);
     if (fate.state !== "deleted") return ticket;
     // It is meant to be there again.
     ticket.forget();
@@ -191,7 +199,7 @@
     progress = null;
     if (fate.state === "pending") pending = { unused: [] };
     if (fate.state === "unknown") {
-      uploadError = ticket.lasts ? UPLOAD_UNCERTAIN : UPLOAD_UNCERTAIN_HERE;
+      uploadError = uncertain(ticket);
     }
     if (fate.state === "pending") ticket.forget();
   }
@@ -220,15 +228,22 @@
     const answer = request && parse(request.responseText);
     if (answer?.url) return show({ state: "saved", url: answer.url }, ticket);
     if (answer?.pending) return show({ state: "pending" }, ticket);
-    if (request?.status === 413) return refuse(UPLOAD_TOO_LARGE);
+    if (request?.status === 413) return refuse(UPLOAD_TOO_LARGE, ticket);
     // An error she didn't expect says nothing of the upload.
-    if (request && answer?.message && request.status !== 500) return refuse(answer.message);
+    if (request && answer?.message && request.status !== 500) return refuse(answer.message, ticket);
     await findOut("room", ticket, request !== null);
   }
 
-  function refuse(message: string) {
+  // That this try added nothing says nothing of an earlier one.
+  function refuse(message: string, ticket: Ticket): null {
     progress = null;
-    uploadError = message;
+    uploadError =
+      message === UPLOAD_NOT_SAVED && earlierTryUnknown ? uncertain(ticket) : message;
+    return null;
+  }
+
+  function uncertain(ticket: Ticket): string {
+    return ticket.lasts ? UPLOAD_UNCERTAIN : UPLOAD_UNCERTAIN_HERE;
   }
 
   function parse(text: string): { url?: string; pending?: true; message?: string } | null {
@@ -271,7 +286,7 @@
     }
     if (outcome.kind === "lost") return findOut("tracks", ticket, true);
     if (outcome.kind === "error") {
-      refuse(outcome.message);
+      refuse(outcome.message, ticket);
       // Someone may have left while it was being sent.
       void refreshSpeakers();
       return;

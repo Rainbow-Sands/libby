@@ -177,7 +177,7 @@ it.each(["room", "tracks"])(
 
 it.each([
   ["doesn't answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-  ["fails", async () => Response.json({ message: "Internal Error" }, { status: 500 })],
+  ["isn't sure", async () => Response.json({ message: "Not Found" }, { status: 404 })],
 ])("sends the recordings when the server %s about the speakers", async (_how, speakersAnswer) => {
   openTracks();
   choose("1.ogg", "OggS\0sound");
@@ -304,3 +304,22 @@ it.each([
     expect(fileKept()).toBe("table.ogg");
   },
 );
+
+it("sends nothing while the server fails, which would take no upload either", async () => {
+  choose("table.ogg", "OggS\0sound");
+  answerSpeakers = async () => Response.json({ message: "Internal Error" }, { status: 500 });
+  submit();
+  await vi.waitFor(() => expect(alertText()).toBe(NOT_SAVED));
+  expect(FakeRequest.sent).toHaveLength(0);
+  expect(fileKept()).toBe("table.ogg");
+});
+
+it("doesn't say that nothing was added when an earlier try may have been", async () => {
+  choose("table.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  fate = async () => Response.json({ message: "Unknown" }, { status: 503 });
+  answer(await sending(2), 503, { message: NOT_SAVED });
+  await vi.waitFor(() => expect(alertText()).toContain("Libby can't tell you yet"));
+});

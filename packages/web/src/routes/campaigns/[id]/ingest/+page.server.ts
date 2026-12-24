@@ -12,6 +12,7 @@ import { describeFileProblem } from "$lib/audio-file";
 import {
   MultipartFormError,
   multipartParts,
+  readPast,
   storedExtension,
   streamToAudioBucket,
 } from "$lib/server/audio-upload";
@@ -52,7 +53,14 @@ export const actions: Actions = {
     const { params, locals, url } = event;
     if (!locals.user) throw error(401, "Please log in to ingest audio.");
 
-    const campaign = await getCampaignDetail(params.id);
+    let campaign: CampaignDetail | null;
+    try {
+      campaign = await getCampaignDetail(params.id);
+    } catch (cause) {
+      console.error(`[ingest] could not check who uploads to campaign ${params.id}:`, cause);
+      await readPast(event.request.body);
+      return fail(503, { message: UPLOAD_NOT_SAVED, playedAt: undefined });
+    }
     if (!campaign) throw error(404, "Campaign not found.");
     const member = campaign.members.some((m) => m.id === locals.user!.id);
     if (!member) throw error(403, "You are not a member of this campaign.");

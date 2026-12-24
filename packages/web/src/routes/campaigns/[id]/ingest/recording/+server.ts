@@ -3,7 +3,7 @@ import { getCampaignAccess } from "@rainbot/db";
 import { uploadObjectKey } from "@rainbot/storage";
 import { randomUUID } from "node:crypto";
 import { describeFileProblem } from "$lib/audio-file";
-import { storedExtension, streamToAudioBucket } from "$lib/server/audio-upload";
+import { readPast, storedExtension, streamToAudioBucket } from "$lib/server/audio-upload";
 import { isTooLarge, keepUpload, sessionIdToFill, whileArriving } from "$lib/server/keep-upload";
 import { UPLOAD_NOT_SAVED, UPLOAD_UNCERTAIN } from "$lib/upload-result";
 import type { RequestHandler } from "./$types";
@@ -13,7 +13,13 @@ import type { RequestHandler } from "./$types";
 // held in memory; the details come in the query string.
 export const POST: RequestHandler = async ({ request, params, locals, url }) => {
   if (!locals.user) throw error(401, "Please log in to upload a session.");
-  const access = await getCampaignAccess(params.id, locals.user.id);
+  const access = await getCampaignAccess(params.id, locals.user.id).catch(
+    async (cause: unknown) => {
+      console.error(`[ingest] could not check who uploads to campaign ${params.id}:`, cause);
+      await readPast(request.body);
+      throw error(503, UPLOAD_NOT_SAVED);
+    },
+  );
   if (!access.isMember) throw error(403, "You are not a member of this campaign.");
 
   const name = url.searchParams.get("name") || "That file";
