@@ -315,6 +315,11 @@ describe("listStuckUploads", () => {
         { ...old, campaign: { id: "c1", name: "The Drowned Index" } },
       ],
     });
+    // With the dates from the list, so storage isn't asked for each again.
+    expect(storage.readStoredUpload.mock.calls).toEqual([
+      ["room-broken", broken.since],
+      ["room-old", old.since],
+    ]);
   });
 
   it("leaves out an upload whose session is there though its note is left", async () => {

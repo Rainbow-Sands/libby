@@ -70,6 +70,15 @@ it("tells when an object was stored, and throws for one that isn't there", async
   await expect(storage.modifiedAt("uploads/room-2.json")).rejects.toThrow();
 });
 
+it("takes an object for new when storage doesn't say when it was stored", async () => {
+  server = createServer((_request, response) => void response.end());
+  const storage = await storageAt(server);
+  const before = Date.now();
+  const at = (await storage.modifiedAt("uploads/room-1.json")).getTime();
+  expect(at).toBeGreaterThanOrEqual(before);
+  expect(at).toBeLessThanOrEqual(Date.now());
+});
+
 it("gives up on contents that never come", async () => {
   server = createServer((_request, response) => {
     response.writeHead(200, { "content-length": "10" });

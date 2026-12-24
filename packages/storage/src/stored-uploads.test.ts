@@ -128,12 +128,15 @@ describe("sweepStoredUploads", () => {
     expect(storage.modifiedAt).toHaveBeenCalledExactlyOnceWith("uploads/room-1.json");
   });
 
-  it("notes when the audio was stored", async () => {
+  it("notes when the audio was stored, unless that is known already", async () => {
+    const noted = () => JSON.parse(bucket.objects.get("uploads/room-1.json")!).storedAt;
     const before = Date.now();
     await store();
-    const { storedAt } = await readStoredUpload("room-1");
-    expect(storedAt.getTime()).toBeGreaterThanOrEqual(before);
-    expect(storedAt.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(Date.parse(noted())).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(noted())).toBeLessThanOrEqual(Date.now());
+    const storedAt = new Date("2026-12-13T01:00:00.000Z");
+    await noteStoredUpload({ ...upload(), storedAt });
+    expect(noted()).toBe(storedAt.toISOString());
   });
 
   it.each(["duplicate", "deleted"] satisfies UploadSessionResult[])(
