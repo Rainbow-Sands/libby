@@ -193,21 +193,34 @@ async function fakeFetch(input: string | URL, init?: RequestInit): Promise<Respo
   return Response.json({ text: "Roll for initiative.", segments: [{ no_speech_prob: 0.01 }] });
 }
 
+// A test that runs out of time isn't stopped by vitest. Its jobs end with it all
+// the same, or they would change the clock and the state of the next test.
+let current = { over: false, jobs: new Set<Promise<void>>() };
+
+async function runJob(job: { jobId: string; segmentId: string }): Promise<void> {
+  const { jobs } = current;
+  const running = transcribeOne(job.jobId, {
+    jobId: job.jobId,
+    runId: "run-1",
+    sessionId: "session-1",
+    segmentId: job.segmentId,
+  });
+  jobs.add(running);
+  await running.finally(() => jobs.delete(running));
+}
+
 // Runs every queued job that is due by `until`, oldest first, moving the
 // clock to each job's start time as pg-boss would.
 async function runJobsUntil(until: number): Promise<void> {
+  const test = current;
   while (true) {
+    if (test.over) throw new Error("The test is over");
     state.queue.sort((a, b) => a.runAt - b.runAt);
     const job = state.queue[0];
     if (!job || job.runAt > until) break;
     state.queue.shift();
     if (job.runAt > Date.now()) vi.setSystemTime(job.runAt);
-    await transcribeOne(job.jobId, {
-      jobId: job.jobId,
-      runId: "run-1",
-      sessionId: "session-1",
-      segmentId: job.segmentId,
-    });
+    await runJob(job);
   }
   vi.setSystemTime(Math.max(Date.now(), until));
 }
@@ -215,6 +228,7 @@ async function runJobsUntil(until: number): Promise<void> {
 const T0 = new Date("2026-12-18T20:00:00Z").getTime();
 
 beforeEach(() => {
+  current = { over: false, jobs: new Set() };
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T0);
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
@@ -235,7 +249,9 @@ beforeEach(() => {
   }
 });
 
-afterEach(() => {
+afterEach(async () => {
+  current.over = true;
+  await Promise.allSettled(current.jobs);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -304,16 +320,7 @@ describe("a transcription service outage", () => {
     const due = state.queue.splice(0);
     expect(due).toHaveLength(3);
 
-    await Promise.all(
-      due.map((job) =>
-        transcribeOne(job.jobId, {
-          jobId: job.jobId,
-          runId: "run-1",
-          sessionId: "session-1",
-          segmentId: job.segmentId,
-        }),
-      ),
-    );
+    await Promise.all(due.map(runJob));
 
     expect(probes).toHaveLength(1);
     // The two that lost the claim look again once the probe has answered.

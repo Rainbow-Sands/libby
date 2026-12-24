@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Nearly all that env.ts loads. The first load takes seconds on a busy computer, and here
+// it doesn't count against a test's time; loading it afresh later is quick.
+import "@rainbot/db";
 import { devLoginAllowed, devUserId } from "./dev-login";
 
 describe("devLoginAllowed", () => {
