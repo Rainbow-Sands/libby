@@ -78,6 +78,11 @@ describe("pickCampaign", () => {
     ]);
   });
 
+  it("shows a name as it is, whatever Markdown it holds", () => {
+    const { reply } = pickCampaign([linked("c-3", "*Tomb* of __Doom__")], "x") as { reply: string };
+    expect(reply.split("\n")[1]).toBe("- \\*Tomb\\* of \\_\\_Doom\\_\\_");
+  });
+
   it("stays within what Discord takes", () => {
     const many = Array.from({ length: 60 }, (_, i) => linked(`c-${i}`, `${i} `.padEnd(90, "x")));
     const { reply } = pickCampaign(many, null) as { reply: string };

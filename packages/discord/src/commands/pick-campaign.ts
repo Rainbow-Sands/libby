@@ -1,3 +1,4 @@
+import { escapeMarkdown } from "discord.js";
 import { NO_CAMPAIGN_VALUE } from "./autocomplete.ts";
 import { campaignNames, comparableName, type LinkedCampaign } from "./campaign-names.ts";
 
@@ -14,7 +15,7 @@ function listNames(campaigns: readonly LinkedCampaign[]): string {
   const names = [...campaignNames(campaigns).values()];
   let list = "";
   for (const [index, name] of names.entries()) {
-    const line = `- ${name}\n`;
+    const line = `- ${escapeMarkdown(name)}\n`;
     if (list.length + line.length > MAX_LISTED) return `${list}and ${names.length - index} more`;
     list += line;
   }
