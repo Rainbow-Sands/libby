@@ -786,7 +786,7 @@ export async function processRun(
       if (!hold) logStorageWait(`session ${sessionId ?? "?"} run ${payload.runId}`, failure);
       await waitProcessingRun(
         payload.runId,
-        jobId,
+        { id: jobId, retryCount },
         STORAGE_WAIT_REASON,
         failure.message,
         storageHoldSeconds(hold?.since),
@@ -806,7 +806,7 @@ export async function processRun(
       }
       await waitProcessingRun(
         payload.runId,
-        jobId,
+        { id: jobId, retryCount },
         failure.reason,
         failure.message,
         hold.delaySeconds,
@@ -823,7 +823,7 @@ export async function processRun(
       }
       await waitProcessingRun(
         payload.runId,
-        jobId,
+        { id: jobId, retryCount },
         failure.reason,
         failure.message,
         aiWaitSeconds(failure.reason),
@@ -1196,7 +1196,7 @@ export async function detectSpeakersOne(
       }
       const wait = await waitSpeakerDetection(
         { sessionId: job.sessionId, runId: job.runId },
-        jobId,
+        { id: jobId, retryCount },
         STORAGE_WAIT_REASON,
         failure.message,
         storageHoldSeconds(hold?.since),
@@ -1213,7 +1213,7 @@ export async function detectSpeakersOne(
       }
       await waitSpeakerDetection(
         { ...job, slowHolds },
-        jobId,
+        { id: jobId, retryCount },
         failure.reason,
         failure.message,
         hold.delaySeconds,
@@ -1223,7 +1223,7 @@ export async function detectSpeakersOne(
     if (failure instanceof AiConfigurationError) {
       const wait = await waitSpeakerDetection(
         { sessionId: job.sessionId, runId: job.runId },
-        jobId,
+        { id: jobId, retryCount },
         failure.reason,
         failure.message,
         aiWaitSeconds(failure.reason),

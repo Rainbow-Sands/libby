@@ -106,9 +106,17 @@ async function embedVoices(
   return embeddings;
 }
 
+// A clip's name says where it starts and ends (in ms), and with the recording that
+// is all its sound depends on. So a detection that lost its job but still works,
+// with other turns, never writes its audio over the clips of the one that is stored.
+export function turnId(position: number, { start, end }: { start: number; end: number }): string {
+  const [from, to] = [start, end].map((seconds) => Math.round(seconds * 1000));
+  return `turn-${String(position).padStart(5, "0")}-${from}-${to}`;
+}
+
 // Finds who spoke when in a room recording, cuts the recording into one clip
 // per turn and hands the clips to the usual transcription jobs. Every upload
-// is keyed by the clip's position, so a retry overwrites its own clips and the
+// is keyed by the clip's place (turnId), so a retry overwrites its own clips and the
 // final database write happens once.
 export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSignal): Promise<void> {
   const target = await getSpeakerDetectionTarget(job.sessionId, job.runId);
@@ -153,7 +161,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
 
     const clips: NamedClip[] = planClips(turns).map((clip, index) => ({
       ...clip,
-      segmentId: `turn-${String(index + 1).padStart(5, "0")}`,
+      segmentId: turnId(index + 1, clip),
     }));
 
     // Speakers are numbered by how much they talked, so Speaker 1 is

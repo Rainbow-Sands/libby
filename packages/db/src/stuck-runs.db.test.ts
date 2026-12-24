@@ -11,7 +11,7 @@ import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queri
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
-import { clipRef } from "./testing/fixtures.ts";
+import { clipRef, takeRunJob } from "./testing/fixtures.ts";
 import { failTrackSplit } from "./tracks.ts";
 import {
   completeSegmentTranscription,
@@ -89,6 +89,10 @@ async function runJobs(runId: string) {
   );
 }
 
+// Of those that haven't ended.
+const liveJobStates = async (runId: string) =>
+  (await runJobs(runId)).map((job) => job.state).filter((state) => state !== "completed");
+
 // A detection job in `state`, as pg-boss leaves it; an active one last
 // beat `beatMinutesAgo` minutes ago with a heartbeat of `heartbeatSeconds`
 // (60, the queue's, unless told otherwise). Returns the job's id.
@@ -145,9 +149,21 @@ async function heldRun(status: "detecting" | "transcribing" | "recapping", reaso
   });
   const { sessionId, runId } = seeded;
   if (status === "detecting") {
-    await waitSpeakerDetection({ sessionId, runId }, randomUUID(), reason, "held", 300);
+    await waitSpeakerDetection(
+      { sessionId, runId },
+      await takeRunJob(JOB_QUEUES.detectSpeakers, runId),
+      reason,
+      "held",
+      300,
+    );
   } else if (status === "recapping") {
-    await waitProcessingRun(runId, randomUUID(), reason, "held", 300);
+    await waitProcessingRun(
+      runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
+      reason,
+      "held",
+      300,
+    );
   } else {
     const boss = await startJobQueue();
     await boss.send(
@@ -283,7 +299,7 @@ describe("stuck run retries (Postgres)", () => {
     const { runId } = await heldRun(status, reason);
     expect(await listed(runId)).toBe(false);
     expect(await restartStuckRun(runId, await updatedAt(runId))).toEqual({ kind: "live-job" });
-    expect((await runJobs(runId)).map((job) => job.state)).toEqual(["created"]);
+    expect(await liveJobStates(runId)).toEqual(["created"]);
   });
 
   // A held run whose job was lost has nothing left to wake it: it is stuck
@@ -502,7 +518,7 @@ describe("stuck run retries (Postgres)", () => {
       const { runId } = await heldRun("detecting", reason);
       expect(await listed(runId)).toBe(false);
       expect(await restartStuckRun(runId, await updatedAt(runId))).toEqual({ kind: "live-job" });
-      expect((await runJobs(runId)).map((job) => job.state)).toEqual(["created"]);
+      expect(await liveJobStates(runId)).toEqual(["created"]);
     });
 
     // Held once (the settings, an outage or a busy provider), then its job
@@ -542,7 +558,7 @@ describe("stuck run retries (Postgres)", () => {
       expect(
         await waitSpeakerDetection(
           { sessionId, runId },
-          randomUUID(),
+          await takeRunJob(JOB_QUEUES.detectSpeakers, runId),
           "diarization_busy",
           "429 Too Many Requests",
           180,

@@ -1,13 +1,13 @@
-import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getAiBusy, listAiBusy, updateAiBusy, type AiBusy } from "./ai-busy.ts";
 import { setAiAssignments } from "./ai-settings.ts";
+import { JOB_QUEUES } from "./jobs.ts";
 import { db } from "./client.ts";
 import { waitProcessingRun } from "./processing-runs.ts";
 import { clearProcessingRunWait } from "./run-waiting.ts";
 import { aiProviders, users } from "./schema.ts";
 import { countOpenSessionProblems } from "./session-problems.ts";
-import { startRecording } from "./testing/fixtures.ts";
+import { startRecording, takeRunJob } from "./testing/fixtures.ts";
 import { recordWorldUpdateFailure, waitWorldUpdate } from "./world-store.ts";
 
 const T0 = new Date("2026-12-18T20:00:00.000Z");
@@ -193,7 +193,13 @@ async function assign(jobs: Partial<Record<AiBusy["job"], string>>) {
 
 async function heldRun(reason: "transcription_busy" | "recaps_busy") {
   const recording = await startRecording();
-  await waitProcessingRun(recording.runId, randomUUID(), reason, "429 Too Many Requests", 5);
+  await waitProcessingRun(
+    recording.runId,
+    await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+    reason,
+    "429 Too Many Requests",
+    5,
+  );
   return recording;
 }
 
@@ -279,7 +285,14 @@ describe("whether a busy provider is holding work", () => {
     const run = await startRecording();
     // Held as the worker holds slow work: the busy reason, and a next job
     // carrying slowHolds.
-    await waitProcessingRun(run.runId, "job-slow", "recaps_busy", "no answer in time", 60, 1);
+    await waitProcessingRun(
+      run.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, run.runId),
+      "recaps_busy",
+      "no answer in time",
+      60,
+      1,
+    );
     expect(await holding()).toEqual({ recaps: false });
     // Only the slow provider is counted.
     expect(await countOpenSessionProblems()).toBe(1);
@@ -300,7 +313,13 @@ describe("whether a busy provider is holding work", () => {
   it("is never null, even for held work whose job has no model any more", async () => {
     await busyFor("recaps", 30);
     const run = await startRecording();
-    await waitProcessingRun(run.runId, randomUUID(), "recaps_busy", "429", 5);
+    await waitProcessingRun(
+      run.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, run.runId),
+      "recaps_busy",
+      "429",
+      5,
+    );
     expect((await listAiBusy()).map((row) => row.holding)).toEqual([false]);
   });
 

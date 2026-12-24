@@ -472,7 +472,7 @@ describe("processRun stage loop", () => {
     expect(state.run.status).toBe("recapping");
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-12",
+      { id: "job-12", retryCount: 0 },
       "recaps_busy",
       "slow to answer",
       60,
@@ -601,7 +601,7 @@ describe("processRun stage loop", () => {
       expect(state.run!.status).toBe("titling");
       expect(db.waitProcessingRun).toHaveBeenCalledWith(
         "run-1",
-        "job-1",
+        { id: "job-1", retryCount: 0 },
         "recaps_no_model",
         noModel,
         MODEL_WAIT_SECONDS,
@@ -1381,10 +1381,10 @@ describe("speaker detection", () => {
     speakers.detectSpeakers.mockRejectedValue(
       new AiConfigurationError("diarization_no_model", "No model is set for Speaker detection."),
     );
-    await detectSpeakersOne("job-1", job);
+    await detectSpeakersOne("job-1", job, undefined, 2);
     expect(db.waitSpeakerDetection).toHaveBeenCalledWith(
       job,
-      "job-1",
+      { id: "job-1", retryCount: 2 },
       "diarization_no_model",
       "No model is set for Speaker detection.",
       MODEL_WAIT_SECONDS,
@@ -1400,7 +1400,7 @@ describe("speaker detection", () => {
     await detectSpeakersOne("job-2", job);
     expect(db.waitSpeakerDetection).toHaveBeenLastCalledWith(
       job,
-      "job-2",
+      { id: "job-2", retryCount: 0 },
       "diarization_unsupported",
       "No speakers in the answer",
       PROVIDER_WAIT_SECONDS,
@@ -1418,7 +1418,7 @@ describe("speaker detection", () => {
     await detectSpeakersOne("job-1", job);
     expect(db.waitSpeakerDetection).toHaveBeenCalledWith(
       job,
-      "job-1",
+      { id: "job-1", retryCount: 0 },
       "diarization_unreachable",
       "connection refused",
       45,
@@ -1452,7 +1452,7 @@ describe("speaker detection", () => {
     expect(db.waitSpeakerDetection).toHaveBeenNthCalledWith(
       1,
       { ...job, slowHolds: 1 },
-      "job-1",
+      { id: "job-1", retryCount: 0 },
       "diarization_busy",
       "slow to answer",
       60,
@@ -1460,7 +1460,7 @@ describe("speaker detection", () => {
     expect(db.waitSpeakerDetection).toHaveBeenNthCalledWith(
       2,
       { ...job, slowHolds: 2 },
-      "job-2",
+      { id: "job-2", retryCount: 0 },
       "diarization_busy",
       "slow to answer",
       60,
@@ -1484,7 +1484,7 @@ describe("speaker detection", () => {
     await detectSpeakersOne("job-1", { ...job, slowHolds: 1 }, undefined, 1);
     expect(db.waitSpeakerDetection).toHaveBeenCalledWith(
       { ...job, slowHolds: 1 },
-      "job-1",
+      { id: "job-1", retryCount: 1 },
       "diarization_busy",
       "slow to answer",
       60,

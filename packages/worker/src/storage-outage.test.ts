@@ -330,11 +330,11 @@ describe("a run", () => {
 
   it("keeps the ledger it can't store, and asks the model only once", async () => {
     tasks.summarize.mockResolvedValue(ledger);
-    await processRun("job-1", { runId: "run-1" });
+    await processRun("job-1", { runId: "run-1" }, 2);
 
     expect(db.waitProcessingRun).toHaveBeenCalledWith(
       "run-1",
-      "job-1",
+      { id: "job-1", retryCount: 2 },
       "storage_unreachable",
       expect.stringContaining("ECONNREFUSED"),
       aHold,
@@ -434,10 +434,10 @@ describe("an upload", () => {
 
   it("waits to have its speakers found, and gives up after 7 days", async () => {
     speakers.detectSpeakers.mockRejectedValue(away());
-    await detectSpeakersOne("job-1", room);
+    await detectSpeakersOne("job-1", room, undefined, 2);
     expect(db.waitSpeakerDetection).toHaveBeenCalledWith(
       room,
-      "job-1",
+      { id: "job-1", retryCount: 2 },
       "storage_unreachable",
       "audio/room.flac: no answer",
       aHold,

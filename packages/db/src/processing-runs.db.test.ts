@@ -57,6 +57,7 @@ import {
   steppedClock,
   transcribeClip,
   type RecordingFixture,
+  takeRunJob,
 } from "./testing/fixtures.ts";
 import {
   getAudioSegmentRefs,
@@ -498,7 +499,13 @@ describe("regenerating a finished session", () => {
     });
 
     // Held for days by an outage, the session is still done and readable.
-    await waitProcessingRun(runId, runId, "recaps_unreachable", "503", 60);
+    await waitProcessingRun(
+      runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, runId),
+      "recaps_unreachable",
+      "503",
+      60,
+    );
     const held = {
       status: "done",
       waitingFor: "recaps_unreachable",
@@ -615,23 +622,23 @@ describe("waiting for the AI settings", () => {
     const recording = await aggregatingSession();
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
     const before = Date.now();
+    const hold = async () => {
+      const attempt = await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId);
+      const { runId } = recording;
+      await waitProcessingRun(runId, attempt, "recaps_no_model", "No recap model is set", 600);
+      return attempt;
+    };
 
-    await waitProcessingRun(
-      recording.runId,
-      "job-1-id",
-      "recaps_no_model",
-      "No recap model is set",
-      600,
-    );
+    const first = await hold();
     const firstWait = (await run(recording.runId)).waitingSince;
-    await waitProcessingRun(
-      recording.runId,
-      "job-2-id",
-      "recaps_no_model",
-      "No recap model is set",
-      600,
+    const check = (await jobs(JOB_QUEUES.advanceProcessingRun)).find(
+      (job) => job.id === waitingRunJobId(first.id),
     );
+    expect(check?.data).toEqual({ runId: recording.runId });
+    expect(check!.startAfter.getTime()).toBeGreaterThanOrEqual(before + 599_000);
 
+    // Held again, under the job derived from that one.
+    expect(await hold()).toMatchObject({ id: check!.id });
     expect(await run(recording.runId)).toMatchObject({
       status: "summarizing",
       waitingFor: "recaps_no_model",
@@ -639,28 +646,27 @@ describe("waiting for the AI settings", () => {
       error: "No recap model is set",
     });
     expect(firstWait).toBeInstanceOf(Date);
-    const check = (await jobs(JOB_QUEUES.advanceProcessingRun)).find(
-      (job) => job.id === waitingRunJobId("job-1-id"),
-    );
-    expect(check?.data).toEqual({ runId: recording.runId });
-    expect(check!.startAfter.getTime()).toBeGreaterThanOrEqual(before + 599_000);
   });
 
-  it("starts no second chain of checks for a redelivered job", async () => {
+  it("queues nothing once the run has finished", async () => {
     const recording = await aggregatingSession();
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
-
-    expect(
-      (await jobs(JOB_QUEUES.advanceProcessingRun)).filter(
-        (job) => job.id === waitingRunJobId("job-1-id"),
-      ),
-    ).toHaveLength(1);
+    const attempt = await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId);
+    await failProcessingRun(recording.runId, "stopped");
+    const before = (await jobs(JOB_QUEUES.advanceProcessingRun)).length;
+    await waitProcessingRun(recording.runId, attempt, "recaps_no_model", "No model", 60);
+    expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toHaveLength(before);
+    expect(await run(recording.runId)).toMatchObject({ error: "stopped", waitingFor: null });
   });
 
   it("stops waiting when the run meets an ordinary failure, keeping the hold's time", async () => {
     const recording = await aggregatingSession();
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_busy", "429", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_busy",
+      "429",
+      60,
+    );
     const { waitingSince } = await run(recording.runId);
 
     await recordProcessingRunError(recording.runId, "503 from the provider");
@@ -731,7 +737,13 @@ describe("waiting for the AI settings", () => {
     const recording = await aggregatingSession();
     await failProcessingRun(recording.runId, "stopped");
 
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_no_model",
+      "No model",
+      60,
+    );
 
     expect(await run(recording.runId)).toMatchObject({
       status: "failed",
@@ -747,7 +759,13 @@ describe("waiting for the AI settings", () => {
 
   it("clears the wait when the run fails", async () => {
     const recording = await aggregatingSession();
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_no_model",
+      "No model",
+      60,
+    );
 
     await failProcessingRun(recording.runId, "Libby gave up");
 
@@ -787,22 +805,46 @@ describe("waiting for the AI settings", () => {
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
     const step = steppedClock();
 
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_no_model",
+      "No model",
+      60,
+    );
     const first = await run(recording.runId);
     expect(first.waitingReasonSince).toEqual(first.waitingSince);
     step();
-    await waitProcessingRun(recording.runId, "job-2-id", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_no_model",
+      "No model",
+      60,
+    );
     expect(await run(recording.runId)).toMatchObject({
       waitingSince: first.waitingSince,
       waitingReasonSince: first.waitingSince,
     });
     step();
-    await waitProcessingRun(recording.runId, "job-3-id", "recaps_busy", "429", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_busy",
+      "429",
+      60,
+    );
     const busy = await run(recording.runId);
     expect(busy.waitingSince).toEqual(first.waitingSince);
     expect(busy.waitingReasonSince!.getTime()).toBeGreaterThan(first.waitingSince!.getTime());
     step();
-    await waitProcessingRun(recording.runId, "job-4-id", "recaps_busy", "429", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_busy",
+      "429",
+      60,
+    );
     expect(await run(recording.runId)).toMatchObject({
       waitingSince: first.waitingSince,
       waitingReasonSince: busy.waitingReasonSince,
@@ -862,7 +904,13 @@ describe("waiting for the AI settings", () => {
     for (let hour = 0; hour <= 7 * 24 + 1; hour++) {
       vi.setSystemTime(start + hour * 60 * 60 * 1000);
       const reason = reasons[hour % 2]!;
-      await waitProcessingRun(recording.runId, `job-${hour}`, reason, reason, 60);
+      await waitProcessingRun(
+        recording.runId,
+        await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+        reason,
+        reason,
+        60,
+      );
       worldSince = (await waitWorldUpdate(world.campaignId, world.sessionId, reason, reason))!
         .since;
     }
@@ -887,7 +935,7 @@ describe("waiting out a provider outage", () => {
 
     await waitProcessingRun(
       held.runId,
-      "job-1-id",
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, held.runId),
       "recaps_unreachable",
       "Couldn't reach Home GPU/qwen: connect ECONNREFUSED",
       30,
@@ -915,7 +963,13 @@ describe("waiting out a provider outage", () => {
 
   it("tells settings waits from outages", async () => {
     const recording = await aggregatingSession();
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(
+      recording.runId,
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, recording.runId),
+      "recaps_no_model",
+      "No model",
+      60,
+    );
 
     expect(await listAiSettingsWaits()).toEqual([
       expect.objectContaining({ reason: "recaps_no_model", cause: "settings" }),
@@ -932,7 +986,7 @@ describe("waiting for a busy provider", () => {
 
     await waitProcessingRun(
       held.runId,
-      "job-1-id",
+      await takeRunJob(JOB_QUEUES.advanceProcessingRun, held.runId),
       "recaps_busy",
       "Home GPU/qwen is busy (429)",
       15,

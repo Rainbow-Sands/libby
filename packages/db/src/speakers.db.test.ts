@@ -43,6 +43,7 @@ import {
   segment,
   session,
   transcribeClip,
+  takeRunJob,
 } from "./testing/fixtures.ts";
 import {
   CLIPS,
@@ -262,21 +263,18 @@ describe("room recordings", () => {
 
   it("wait for the AI settings without spending attempts, and stop waiting once detected", async () => {
     const room = await uploadRoom();
-    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
-      "began",
-    );
-    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
-      "continued",
-    );
+    const hold = async () => {
+      const attempt = await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId);
+      return waitSpeakerDetection(room, attempt, "diarization_no_model", "No model", 60);
+    };
+    expect(await hold()).toBe("began");
+    expect(await hold()).toBe("continued");
     expect(await run(room.runId)).toMatchObject({
       status: "detecting",
       waitingFor: "diarization_no_model",
     });
-    // One delayed check, however often the same job is redelivered.
-    const queued = await jobs(JOB_QUEUES.detectSpeakers);
-    expect(queued).toHaveLength(2);
-    expect(queued.filter((job) => job.id !== room.runId)).toHaveLength(1);
 
+    const late = await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId);
     await detected(room);
     expect(await run(room.runId)).toMatchObject({
       status: "transcribing",
@@ -284,29 +282,49 @@ describe("room recordings", () => {
       waitingSince: null,
     });
     // A stale job finds detection over and leaves the run alone.
+    const queued = await jobs(JOB_QUEUES.detectSpeakers);
     expect(
-      await waitSpeakerDetection(room, "job-2", "diarization_unreachable", "Down", 30),
+      await waitSpeakerDetection(room, late, "diarization_unreachable", "Down", 30),
     ).toBeNull();
     expect((await run(room.runId)).waitingFor).toBeNull();
+    expect(await jobs(JOB_QUEUES.detectSpeakers)).toHaveLength(queued.length);
   });
 
   // A settings wait that follows an ordinary failure (which ended the last
   // hold's reason but kept its time) is a new wait: logged again, once.
   it("begin a settings wait again after an ordinary failure, on the first hold's clock", async () => {
     const room = await uploadRoom();
-    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
-      "began",
-    );
+    expect(
+      await waitSpeakerDetection(
+        room,
+        await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId),
+        "diarization_no_model",
+        "No model",
+        60,
+      ),
+    ).toBe("began");
     const { waitingSince } = await run(room.runId);
     await interruptProcessingRunWait(room.runId, "500 Internal Server Error");
     expect(await run(room.runId)).toMatchObject({ waitingFor: null, waitingSince });
 
-    expect(await waitSpeakerDetection(room, "job-2", "diarization_no_model", "No model", 60)).toBe(
-      "began",
-    );
-    expect(await waitSpeakerDetection(room, "job-2", "diarization_no_model", "No model", 60)).toBe(
-      "continued",
-    );
+    expect(
+      await waitSpeakerDetection(
+        room,
+        await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId),
+        "diarization_no_model",
+        "No model",
+        60,
+      ),
+    ).toBe("began");
+    expect(
+      await waitSpeakerDetection(
+        room,
+        await takeRunJob(JOB_QUEUES.detectSpeakers, room.runId),
+        "diarization_no_model",
+        "No model",
+        60,
+      ),
+    ).toBe("continued");
     expect(await run(room.runId)).toMatchObject({
       waitingFor: "diarization_no_model",
       waitingSince,

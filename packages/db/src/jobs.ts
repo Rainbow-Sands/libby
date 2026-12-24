@@ -363,6 +363,7 @@ export async function enqueueJob(
   name: typeof JOB_QUEUES.detectSpeakers,
   data: DetectSpeakersJob,
   id: string,
+  startAfterSeconds?: number,
 ): Promise<void>;
 export async function enqueueJob(
   tx: DrizzleTransactionLike,

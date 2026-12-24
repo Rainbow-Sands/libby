@@ -4,7 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { audioKeptFromSql, audioLimit, hasExpired } from "./audio-limit.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { HoldReason, SessionSource } from "./domain.ts";
-import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
+import { JOB_QUEUES, endJobAttempt, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
   campaignMembers,
@@ -27,6 +27,7 @@ import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSession } from "./run-session-status.ts";
 import {
   advanceTranscriptionBarrier,
+  lockRun,
   sessionAudioExpired,
   takeOverClips,
 } from "./transcription.ts";
@@ -292,27 +293,36 @@ export async function completeSpeakerDetection(
 
 // Holds speaker detection that needs the AI settings fixed, or a provider
 // that is down, and tries it again after delaySeconds without spending the
-// job's attempts. Nothing is queued once detection is over.
+// job's attempts. Nothing is queued once detection is over. This job ends along with
+// it (endJobAttempt), so the recording always has one; a worker that had lost the job
+// changes nothing.
 export async function waitSpeakerDetection(
   job: { sessionId: string; runId: string; slowHolds?: number },
-  jobId: string,
+  attempt: { id: string; retryCount: number },
   reason: HoldReason,
   message: string,
   delaySeconds: number,
 ): Promise<"began" | "continued" | null> {
-  const wait = await markProcessingRunWaiting(db, job.runId, reason, message, "detecting");
-  if (!wait) return null;
-  const boss = await startJobQueue();
-  await boss.send(
-    JOB_QUEUES.detectSpeakers,
-    {
-      sessionId: job.sessionId,
-      runId: job.runId,
-      ...(job.slowHolds ? { slowHolds: job.slowHolds } : {}),
-    },
-    { id: waitingSpeakerDetectionJobId(jobId), startAfter: delaySeconds },
-  );
-  return wait;
+  await startJobQueue();
+  return db.transaction(async (tx) => {
+    await lockRun(tx, job.runId);
+    if (!(await endJobAttempt(tx, JOB_QUEUES.detectSpeakers, attempt))) return null;
+    const wait = await markProcessingRunWaiting(tx, job.runId, reason, message, "detecting");
+    if (wait) {
+      await enqueueJob(
+        tx,
+        JOB_QUEUES.detectSpeakers,
+        {
+          sessionId: job.sessionId,
+          runId: job.runId,
+          ...(job.slowHolds ? { slowHolds: job.slowHolds } : {}),
+        },
+        waitingSpeakerDetectionJobId(attempt.id),
+        delaySeconds,
+      );
+    }
+    return wait;
+  });
 }
 
 export async function failSpeakerDetection(

@@ -61,7 +61,6 @@ const {
   recordProcessingRunError,
   startInferenceRegeneration,
   storeAggregatedTranscript,
-  waitProcessingRun,
 } = await import("./processing-runs.ts");
 const { clearProcessingRunWait } = await import("./run-waiting.ts");
 const { waitSegmentTranscription } = await import("./transcription.ts");
@@ -393,60 +392,6 @@ describe("storeAggregatedTranscript", () => {
 
     expect(await storeAggregatedTranscript("run-1", artifact)).toBe(false);
     expect(tables.session_artifacts).toEqual([]);
-  });
-});
-
-describe("waitProcessingRun", () => {
-  it("keeps the run at its stage and checks it again later", async () => {
-    aggregatingRun("run-1", "recording");
-    tables.processing_runs[0]!.status = "summarizing";
-
-    await waitProcessingRun(
-      "run-1",
-      "job-1",
-      "recaps_no_model",
-      "No model is set for Recaps and world.",
-      60,
-    );
-    const since = tables.processing_runs[0]!.waiting_since;
-    await waitProcessingRun(
-      "run-1",
-      "job-1",
-      "recaps_no_model",
-      "No model is set for Recaps and world.",
-      60,
-    );
-
-    expect(tables.processing_runs[0]).toMatchObject({
-      status: "summarizing",
-      error: "No model is set for Recaps and world.",
-      waiting_for: "recaps_no_model",
-    });
-    // A later check keeps when the wait began, for the admin list.
-    expect(since).toBeInstanceOf(Date);
-    expect(tables.processing_runs[0]!.waiting_since).toBe(since);
-    const [first, second] = fake.sent as [string, object, { id: string; startAfter: number }][];
-    expect(first![0]).toBe("advance-processing-run");
-    expect(first![1]).toEqual({ runId: "run-1" });
-    expect(first![2].startAfter).toBe(60);
-    // A redelivered job queues the same follow-up, which pg-boss drops.
-    expect(second![2].id).toBe(first![2].id);
-  });
-
-  it("stops waiting once the run has finished", async () => {
-    aggregatingRun("run-1", "recording");
-    tables.processing_runs[0]!.status = "failed";
-
-    await waitProcessingRun(
-      "run-1",
-      "job-1",
-      "recaps_no_model",
-      "No model is set for Recaps and world.",
-      60,
-    );
-
-    expect(fake.sent).toEqual([]);
-    expect(tables.processing_runs[0]!.error).toBeUndefined();
   });
 });
 
