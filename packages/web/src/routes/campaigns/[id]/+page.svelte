@@ -250,6 +250,13 @@
 </div>
 
 <style>
+  /* Names can be one long word, so they break rather than widen the page. */
+  h1,
+  .byline,
+  .get-started li,
+  .who {
+    overflow-wrap: anywhere;
+  }
   .get-started {
     margin: 1.25rem 0 1.5rem;
     padding: 1rem 1.25rem;
@@ -503,6 +510,10 @@
     color: var(--ink-soft);
   }
   @container (max-width: 560px) {
+    /* A long word may run into the panel's padding before it breaks. */
+    h1 {
+      margin-right: -0.9rem;
+    }
     .sessions li a {
       grid-template-columns: 2rem minmax(0, 1fr);
       gap: 0.2rem 0.7rem;

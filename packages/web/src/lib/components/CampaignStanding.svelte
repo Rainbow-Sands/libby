@@ -75,6 +75,11 @@
 {/if}
 
 <style>
+  /* The DM's name can be one long word. */
+  .standing,
+  .chip-in {
+    overflow-wrap: anywhere;
+  }
   .standing {
     margin: 1rem 0;
     border-radius: 6px;

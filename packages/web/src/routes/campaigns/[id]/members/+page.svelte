@@ -143,6 +143,12 @@
 </div>
 
 <style>
+  /* Names can be one long word, so they break rather than widen the page. */
+  .eyebrow,
+  .who,
+  .confirm {
+    overflow-wrap: anywhere;
+  }
   .members {
     list-style: none;
     margin: 1rem 0 0;

@@ -296,6 +296,7 @@ p {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 .crumbs span[aria-hidden] {
   opacity: 0.6;
