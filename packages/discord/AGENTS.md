@@ -344,6 +344,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
 - Never import `node:fs` for anything in a recordings folder: use `disk.ts`, also through
   `saveClip` for what the worker package does with a clip. It looks at each folder every 10 seconds. While a look has
   had no answer for 2 seconds, every call there fails at once, so a disk that hangs reads like one that fails to say.
+  `/start` looks too, before it goes on, when its test file wasn't written within 5 seconds.
   Only the look may decide that, never a call that writes something out: on a slow disk a flush can take a minute while all
   else works, and refusing that would lose clips. Flushes have a place of their own beside the few other calls at once.
 - A sidecar that the disk refuses is kept in memory (`unwritten` in `clip-files.ts`), counts like one on the disk
