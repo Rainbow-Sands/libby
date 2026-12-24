@@ -183,7 +183,12 @@ export async function pickRecordingsDir(guildId: string): Promise<string> {
 // Neither is a link of theirs. Where only its owner may make one, an admin did, as with a
 // volume. Never rejects.
 let lastRefused: string | null = null;
-async function checkFallback(): Promise<void> {
+let checking: Promise<void> | null = null;
+// One look for all who ask meanwhile: of two /starts at once, the first has to go first.
+const checkFallback = (): Promise<void> =>
+  (checking ??= lookAtFallback().finally(() => (checking = null)));
+
+async function lookAtFallback(): Promise<void> {
   const [, dir] = configuredDirs();
   if (!dir) return refuseFallback(null);
   let stranger: string | null;

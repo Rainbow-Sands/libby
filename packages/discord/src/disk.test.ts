@@ -1,10 +1,21 @@
-import { existsSync as exists, mkdtempSync, rmSync as remove, statSync as stat } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  closeSync,
+  constants,
+  existsSync as exists,
+  mkdtempSync,
+  openSync,
+  rmSync as remove,
+  statSync as stat,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   ask,
   existsSync,
+  flushToDisk,
   isSilent,
   lookAtDisks,
   mkdir,
@@ -130,6 +141,19 @@ it.each([
   expect(isSilent(`${inner}-2`)).toBe(false);
   disk.resolve();
   await untilAnswering(inner);
+});
+
+it("reads on while more files are being flushed than there are other places", async () => {
+  mkdirSync(usual);
+  // Opening one waits for somebody to write to it.
+  const pipes = Array.from({ length: 5 }, (_, i) => path.join(usual, `pipe-${i}`));
+  execFileSync("mkfifo", pipes);
+  const flushes = Promise.allSettled(pipes.map((pipe) => flushToDisk(pipe)));
+  const listed = await Promise.race([readdir(usual), sleep(1_000, "held up")]);
+  const writers = pipes.map((pipe) => openSync(pipe, constants.O_RDWR));
+  await flushes;
+  writers.forEach(closeSync);
+  expect(listed).toHaveLength(5);
 });
 
 it("goes on after a call that fails", async () => {

@@ -92,6 +92,22 @@ describe("the place for a new recording", () => {
     expect(order.slice(2)).toEqual(["third", "fourth"]);
   });
 
+  it("goes to whoever asked first, however long each look at the folder takes", async () => {
+    await mkdir(fallback);
+    // The first look is the slowest.
+    vi.mocked(fs.lstat).mockImplementationOnce(async (file) => {
+      await sleep(300);
+      return lstat(file as string) as never;
+    });
+    const order: string[] = [];
+    const ask = async (who: string) => {
+      await pickRecordingsDir("guild-1");
+      order.push(who);
+    };
+    await Promise.all([ask("first"), ask("second")]);
+    expect(order).toEqual(["first", "second"]);
+  });
+
   it("isn't another one after a single failed write", async () => {
     vi.mocked(fs.open).mockRejectedValueOnce(new Error("EIO"));
     expect(await pickRecordingsDir("guild-1")).toBe(usual);
