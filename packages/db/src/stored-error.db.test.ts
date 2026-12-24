@@ -126,9 +126,14 @@ it("shows a world update that failed or is stuck without them too", async () => 
 it("logs what pg-boss reports without its other fields", async () => {
   const boss = await startJobQueue();
   const printed = vi.spyOn(console, "error").mockImplementation(() => {});
-  boss.emit("error", { message: "no", code: "22P05", severity: "ERROR", where: SECRET } as never);
+  boss.emit("error", {
+    message: `no (Queue: ${JOB_QUEUES.transcribeSegment}, Worker: 1)`,
+    code: "22P05",
+    severity: "ERROR",
+    where: SECRET,
+  } as never);
   const [[line, error]] = printed.mock.calls as [[string, Error]];
   printed.mockRestore();
-  expect([line, error.message]).toEqual(["[pg-boss]", "no"]);
+  expect([line, error.message]).toEqual(["[pg-boss] transcribe-segment:", "no"]);
   expect(JSON.stringify({ ...error })).not.toContain(SECRET);
 });

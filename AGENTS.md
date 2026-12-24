@@ -133,7 +133,7 @@ the admin's provider (audio.cpp, usually behind llama-swap); see `docs/ai-provid
 
 - **Idempotency:** pg-boss jobs can expire, retry, or be redelivered. Conditional
   DB transitions make every processing step safe to repeat.
-- **No private text in the log.** The bot and the worker call `keepLogPrivate()`
+- **No private text in the log.** The bot, the worker and the web app call `keepLogPrivate()`
   (`@rainbot/db`) first, which prints errors without their own fields: those hold a query's
   parameters. Pass the error itself to `console.error`, never `error.message` or
   `${error}` of one that may come from the database.

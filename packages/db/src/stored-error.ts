@@ -43,12 +43,35 @@ export function describeKeptError(kept: unknown): string | null {
 }
 
 // An error that pg-boss hands over as an object with its fields, which the log would
-// print in full.
+// print in full. Never throws.
 export function errorFromFields(given: unknown): Error {
-  if (given instanceof Error) return given;
-  const error = revive(given) ?? new Error("pg-boss gave no reason");
-  const { stack } = (given ?? {}) as { stack?: unknown };
-  return typeof stack === "string" ? Object.assign(error, { stack }) : error;
+  try {
+    if (given instanceof Error) return given;
+    const error = revive(given) ?? new Error("pg-boss gave no reason");
+    error.message = error.message.replace(WORKER_SUFFIX, "");
+    const { message, stack } = (given ?? {}) as { message?: unknown; stack?: unknown };
+    if (typeof stack !== "string") return error;
+    // The frames are found by the message before them (framesOf).
+    const own = typeof message === "string" ? stack.replace(message, () => error.message) : stack;
+    return Object.assign(error, { stack: own });
+  } catch {
+    return new Error(UNPRINTABLE);
+  }
+}
+
+// What pg-boss adds to the message of an error in one of its workers.
+const WORKER_SUFFIX = / \(Queue: ([^\s,()]+), Worker: [\w-]+\)$/;
+
+// The queue that it names, if it is one of these: the rest of the message may hold
+// what people wrote. Never throws.
+export function queueOf(given: unknown, queues: readonly string[]): string | null {
+  try {
+    const { message } = given as { message?: unknown };
+    const name = typeof message === "string" ? WORKER_SUFFIX.exec(message)?.[1] : undefined;
+    return queues.find((queue) => queue === name) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function revive(kept: unknown): Error | null {
@@ -87,12 +110,12 @@ export function errorForLog(error: unknown): string {
 }
 
 // `within`: the errors that this one is a part of (partsOf).
-function describe(error: unknown, within: Error[] = []): string {
+function describe(error: unknown, within: Error[] = [], depth = 0): string {
   const described = describeDatabaseError(error);
   const chain = causesOf(error);
   if (chain.length === 0) return described ?? String(error);
   if (described === null) {
-    return chain.map((_, at) => withStack(chain, at, true, within)).join("\nCaused by: ");
+    return chain.map((_, at) => withStack(chain, at, true, within, depth)).join("\nCaused by: ");
   }
   const query = chain.findIndex((one) => one instanceof DrizzleQueryError || codeOf(one) !== null);
   return [
@@ -100,12 +123,18 @@ function describe(error: unknown, within: Error[] = []): string {
     ...chain.map((one, at) => {
       // Whoever wrapped it may have said more, unless with the same words.
       const own = at < query && !chain.slice(at + 1).some((of) => one.message.includes(of.message));
-      return withStack(chain, at, own, within);
+      return withStack(chain, at, own, within, depth);
     }),
   ].join("\n");
 }
 
-function withStack(chain: Error[], at: number, withMessage: boolean, within: Error[]): string {
+function withStack(
+  chain: Error[],
+  at: number,
+  withMessage: boolean,
+  within: Error[],
+  depth: number,
+): string {
   const one = chain[at]!;
   const message = withMessage ? messageForLog(one, chain.slice(at + 1)) : "";
   const { code, status, statusCode, method, $metadata } = one as unknown as Record<string, unknown>;
@@ -117,7 +146,7 @@ function withStack(chain: Error[], at: number, withMessage: boolean, within: Err
     .map(([name, value]) => `${name}: ${value}`);
   return (
     `${one.name}${message && `: ${message}`}${facts.length ? ` { ${facts.join(", ")} }` : ""}` +
-    `${framesOf(one)}${partsOf(one, [...within, ...chain])}`
+    `${framesOf(one)}${partsOf(one, [...within, ...chain], depth)}`
   );
 }
 
@@ -150,12 +179,13 @@ function withoutAnswer({ name, message }: Error): string {
 }
 
 // The errors that one stands for, such as a refused connection to each of two addresses.
-// Not those it is itself a part of.
-function partsOf(error: Error, within: Error[]): string {
-  if (!(error instanceof AggregateError)) return "";
+// Not those it is itself a part of, nor further in than any real one goes: ones that hold
+// each other take twice as long with every level.
+function partsOf(error: Error, within: Error[], depth: number): string {
+  if (!(error instanceof AggregateError) || depth >= MAX_DEPTH) return "";
   return error.errors
     .filter((one) => !within.includes(one))
-    .map((one) => `\n  of: ${describe(one, within).replaceAll("\n", "\n  ")}`)
+    .map((one) => `\n  of: ${describe(one, within, depth + 1).replaceAll("\n", "\n  ")}`)
     .join("");
 }
 
@@ -169,6 +199,7 @@ function framesOf({ message, stack = "" }: Error): string {
 
 // Far more than any real error has.
 const MAX_CAUSES = 50;
+const MAX_DEPTH = 3;
 
 function causesOf(error: unknown): Error[] {
   const chain: Error[] = [];

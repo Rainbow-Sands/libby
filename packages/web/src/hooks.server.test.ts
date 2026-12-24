@@ -4,7 +4,10 @@ import { fakeCookies } from "./test/route.ts";
 
 const billing = vi.hoisted(() => ({ configured: false }));
 const limits = vi.hoisted(() => [] as unknown[][]);
+const keepLogPrivate = vi.hoisted(() => vi.fn());
 vi.mock("@rainbot/db", () => ({
+  keepLogPrivate,
+  announceAudioLimit: async () => {},
   limitIdleTransactions: (...args: unknown[]) => void limits.push(args),
 }));
 
@@ -19,7 +22,7 @@ vi.mock("$lib/server/env", () => ({
 const KIT_POLICY =
   "default-src 'self'; script-src 'self' 'nonce-abc'; style-src 'self' https://fonts.googleapis.com 'nonce-abc'; frame-ancestors 'none'";
 
-const { handle } = await import("./hooks.server.ts");
+const { handle, handleError, init } = await import("./hooks.server.ts");
 
 const user = { id: "user-1", username: "Wren" };
 
@@ -48,6 +51,30 @@ afterEach(() => {
 
 it("has Postgres end transactions that go silent, from the start", () => {
   expect(limits).toEqual([[]]);
+});
+
+it("keeps private text out of the log from the start", async () => {
+  expect(keepLogPrivate).not.toHaveBeenCalled();
+  await init();
+  expect(keepLogPrivate).toHaveBeenCalledOnce();
+});
+
+// As an argument of its own: keepLogPrivate can't clean what is in the text already.
+it("logs an error that no page caught, and only the address of a page that isn't there", () => {
+  const print = vi.spyOn(console, "error").mockImplementation(() => {});
+  const event = { request: { method: "GET" }, url: new URL("http://x/campaigns/1?q=secret") };
+  const error = new Error("query failed");
+  const answers = [
+    handleError({ event, error, status: 500, message: "Internal Error" } as never),
+    handleError({ event, error, status: 404, message: "Not Found" } as never),
+  ];
+  // What it returned would be shown to the visitor.
+  expect(answers).toEqual([undefined, undefined]);
+  expect(print.mock.calls).toEqual([
+    ["[%d] %s %s:", 500, "GET", "/campaigns/1", error],
+    ["[%d] %s %s", 404, "GET", "/campaigns/1"],
+  ]);
+  print.mockRestore();
 });
 
 describe("handle", () => {
