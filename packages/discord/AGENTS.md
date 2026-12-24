@@ -19,6 +19,8 @@ root `AGENTS.md` for workspace-wide conventions.
   saying so in its notice.
 - `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
 - `unused-clips.ts` — tells the database which clips are in `unusable/`.
+- `recordings-dir.ts` — where recordings go: `RECORDINGS_DIR`, or the fallback folder.
+- `recordings-check.ts` — says on the failures page when that folder is in trouble.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
   choice, conversation and message-splitting rules, unit tested) and
@@ -324,6 +326,14 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   channel and that there is room (`whyNotJoinable`). It never refuses what might
   work: it skips the check when her permissions aren't known or the gateway is
   down.
+- `/start` records in `RECORDINGS_DIR` as long as a real write there works, tried a few
+  times (`pickRecordingsDir`), else in the fallback folder, which a new container loses. A
+  session's clips stay in the folder it began in. Whatever looks for sessions, clips or
+  notes looks in every one of `recordingsDirs()`. When a session's own disk refuses
+  `stopped.json`, `stop-asked.json`, `failed-start.json` or `removed-clips.json`, the note goes to the same
+  place in the other folder (`otherSessionDir`), and a note in either counts (`noteDirs`).
+  `checkRecordingsFolder` keeps the entry on the failures page until no clip waits in the
+  fallback folder any more, and never takes it away because a check failed to run.
 - Nobody is told that Libby records before she is in voice. The session is active
   from `attachRecordingSession` on, with `inVoice` false until the supervisor's
   `onJoined`, which also sets `startedAt` (the next heartbeat saves it). `/start` waits for `joined`

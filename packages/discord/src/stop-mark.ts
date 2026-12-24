@@ -1,16 +1,18 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { startFailed, startWasUnderway } from "./failed-start.ts";
 import { closedSessions, getActiveSessions, wasStartedHere } from "./recording.ts";
 import { readRemovedClips, replaceNote } from "./removed-clips.ts";
-import { recordingsDir } from "./recordings-dir.ts";
+import { noteDirs, otherSessionDir, recordingsDirs } from "./recordings-dir.ts";
 
 // Notes on the bot's disk, next to a session's clips, that keep a restart from
 // recording people who stopped Libby. The database may be down for the whole of
 // a stop, and the session's row then still says `recording`. They are written
 // synchronously, so they are there before anyone is told that the recording
-// ended, and removed once the session is closed in the database.
+// ended, and removed once the session is closed in the database. When the
+// session's own disk refuses one, it goes to the same place in the other
+// recordings folder (otherSessionDir), and whoever reads them looks in both.
 
 // The recording has ended: {"stoppedAt": "<ISO time>" or null when that isn't
 // known, "recordedUntil": "<ISO time>" if she last recorded at another time than
@@ -44,7 +46,6 @@ export function markStopped(
   stoppedAt: Date | null,
   { unexplained = false, recordedUntil }: { unexplained?: boolean; recordedUntil?: Date } = {},
 ): void {
-  const file = path.join(sessionDir, STOPPED);
   const mark = JSON.stringify({
     stoppedAt: stoppedAt?.toISOString() ?? null,
     ...(recordedUntil &&
@@ -54,19 +55,35 @@ export function markStopped(
     ...(unexplained && { unexplained }),
   });
   try {
-    mkdirSync(sessionDir, { recursive: true });
-    try {
-      writeFileSync(file, mark, { flag: "wx" });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      // What a full disk left of an earlier try.
-      if (parseMark(readFileSync(file, "utf8")) === null) writeFileSync(file, mark);
-    }
+    writeSomewhere(sessionDir, (directory) => {
+      const file = path.join(directory, STOPPED);
+      mkdirSync(directory, { recursive: true });
+      try {
+        writeFileSync(file, mark, { flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        // What a full disk left of an earlier try.
+        if (parseMark(readFileSync(file, "utf8")) === null) writeFileSync(file, mark);
+      }
+      void flush(file, directory);
+    });
   } catch (error) {
     console.error(`[session] could not mark the stop in ${sessionDir}:`, error);
-    return;
   }
-  void flush(file, sessionDir);
+}
+
+// In the session's directory, or in the other place when its disk refuses. Throws
+// when neither takes it.
+function writeSomewhere(sessionDir: string, write: (directory: string) => void): void {
+  try {
+    write(sessionDir);
+  } catch (error) {
+    const other = otherSessionDir(sessionDir);
+    // Without its directory the session is closed, and needs no note any more.
+    if (!other || (error as NodeJS.ErrnoException).code === "ENOENT") throw error;
+    console.error(`[session] ${sessionDir} takes no note, using ${other}:`, error);
+    write(other);
+  }
 }
 
 // The files being flushed, and whether one was written again meanwhile. One
@@ -110,8 +127,13 @@ async function flushOnce(file: string, directory: string): Promise<void> {
 // Written for every /stop, also one that turns out not to be allowed. So nothing
 // waits for the disk to have it, as with markStopped.
 function writeAskers(sessionDir: string, userIds: readonly string[]): void {
-  replaceNote(sessionDir, ASKED, { userIds });
-  void flush(path.join(sessionDir, ASKED), sessionDir);
+  writeSomewhere(sessionDir, (directory) => {
+    if (directory !== sessionDir) mkdirSync(directory, { recursive: true });
+    replaceNote(directory, ASKED, { userIds });
+    void flush(path.join(directory, ASKED), directory);
+    // Who is no longer on the list must not be on the other one.
+    for (const place of noteDirs(sessionDir)) if (place !== directory) remove(place, ASKED);
+  });
 }
 
 // The one check before Libby joins voice again for a session: what a note on
@@ -133,9 +155,9 @@ export function recordingHadEnded(sessionDir: string, runId: string): EndedRecor
 }
 
 export function readStopMark(sessionDir: string): StopMark | null {
-  const text = readNote(sessionDir, STOPPED);
-  if (text === null) return null;
-  const mark = parseMark(text);
+  const texts = readNotes(sessionDir, STOPPED);
+  if (!texts.length) return null;
+  const mark = texts.map(parseMark).find((parsed) => parsed !== null);
   if (mark) return mark;
   console.error(`[session] the mark of a stop in ${sessionDir} is damaged`);
   return { stoppedAt: null, unexplained: false };
@@ -172,19 +194,29 @@ function parseTime(value: unknown): Date | null {
   return time && !Number.isNaN(time.getTime()) ? time : null;
 }
 
-function readNote(sessionDir: string, name: string): string | null {
-  try {
-    return readFileSync(path.join(sessionDir, name), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
+// In either place. Throws when a disk fails to say and none has the note.
+function readNotes(sessionDir: string, name: string): string[] {
+  const found: string[] = [];
+  const failures: unknown[] = [];
+  for (const directory of noteDirs(sessionDir)) {
+    try {
+      found.push(readFileSync(path.join(directory, name), "utf8"));
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code !== "ENOENT" && code !== "ENOTDIR") failures.push(error);
+    }
   }
+  if (!found.length && failures.length) throw failures[0];
+  return found;
 }
 
 // The server's sessions from before this process started that may still be
 // open. Which of them are, only the database knows.
 function earlierSessionDirs(guildId: string): string[] {
-  const root = path.join(recordingsDir(), guildId);
+  return recordingsDirs().flatMap((dir) => listEarlierSessions(path.join(dir, guildId)));
+}
+
+function listEarlierSessions(root: string): string[] {
   const live = new Set(getActiveSessions().map(({ sessionId }) => sessionId));
   try {
     return readdirSync(root, { withFileTypes: true })
@@ -198,7 +230,7 @@ function earlierSessionDirs(guildId: string): string[] {
       .map((entry) => path.join(root, entry.name));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      console.error(`[session] could not list the sessions of ${guildId}:`, error);
+      console.error(`[session] could not list the sessions in ${root}:`, error);
     }
     return [];
   }
@@ -240,16 +272,17 @@ export function noteAsker(sessionDir: string, userId: string): boolean {
 
 // Throws when the disk fails to say, like recordingHadEnded.
 export function readStopAskers(sessionDir: string): string[] {
-  const text = readNote(sessionDir, ASKED);
-  if (text === null) return [];
-  try {
-    const { userIds } = JSON.parse(text) as { userIds?: unknown };
-    if (Array.isArray(userIds) && userIds.every((id) => typeof id === "string")) return userIds;
-  } catch {
-    // Below.
-  }
-  console.error(`[session] the note of who asked for a stop in ${sessionDir} is damaged`);
-  return [];
+  const asked = readNotes(sessionDir, ASKED).flatMap((text) => {
+    try {
+      const { userIds } = JSON.parse(text) as { userIds?: unknown };
+      if (Array.isArray(userIds) && userIds.every((id) => typeof id === "string")) return userIds;
+    } catch {
+      // Below.
+    }
+    console.error(`[session] the note of who asked for a stop in ${sessionDir} is damaged`);
+    return [];
+  });
+  return [...new Set(asked)];
 }
 
 // Forgets everyone else who asked, once they turned out not to be allowed to:
@@ -265,15 +298,24 @@ export function keepStopAskers(sessionDir: string, userIds: readonly string[]): 
 
 // The same for all of them.
 export function forgetStopAskers(sessionDir: string): void {
-  remove(sessionDir, ASKED);
-  remove(sessionDir, `${ASKED}.tmp`);
+  for (const directory of noteDirs(sessionDir)) {
+    remove(directory, ASKED);
+    remove(directory, `${ASKED}.tmp`);
+  }
 }
 
 // Once the session is closed in the database.
 export function removeStopNotes(sessionDir: string): void {
   closedSessions.add(path.basename(sessionDir));
-  remove(sessionDir, STOPPED);
+  for (const directory of noteDirs(sessionDir)) remove(directory, STOPPED);
   forgetStopAskers(sessionDir);
+  const other = otherSessionDir(sessionDir);
+  if (!other) return;
+  try {
+    rmdirSync(other);
+  } catch {
+    // Not there, which is usual, or it holds something.
+  }
 }
 
 // One left behind in a closed session does no harm, and unsaved-clips.ts

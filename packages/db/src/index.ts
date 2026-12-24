@@ -671,6 +671,8 @@ export {
   isBillingWait,
   type HoldReason,
   type SessionWaitReason,
+  type RecorderProblemKind,
+  type RecorderProblemState,
   type StorageOperation,
   type AiBusyWaitReason,
   type AiHeldJob,
@@ -700,6 +702,11 @@ export {
   type StorageAway,
   type StorageOutage,
 } from "./storage-outages.ts";
+export {
+  getRecorderProblem,
+  saveRecorderProblem,
+  type RecorderProblem,
+} from "./recorder-problems.ts";
 export { getKeptAnswer, keepAnswer, type KeptAnswer } from "./kept-answers.ts";
 export {
   AI_BUSY_STALE_MS,

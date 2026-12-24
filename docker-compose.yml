@@ -60,6 +60,9 @@ services:
       # Clips stay here until they are uploaded; the volume keeps them across
       # a container recreate so recovery can save them.
       RECORDINGS_DIR: /var/lib/rainbot/recordings
+      # Where Libby records while that can't be written to. By default it is
+      # inside the container, and a new one starts without it.
+      RECORDINGS_FALLBACK_DIR: ${RECORDINGS_FALLBACK_DIR:-}
     volumes:
       - recordings:/var/lib/rainbot/recordings
     # SIGTERM reaches node, which saves the clips in progress (up to 45s) and

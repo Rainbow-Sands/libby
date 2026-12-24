@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +30,13 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 const STOPPED_AT = new Date("2026-12-18T23:02:30.123Z");
 let root: string;
 const dir = (session: string) => path.join(root, "guild-1", session);
+const other = () => path.join(process.env.RECORDINGS_FALLBACK_DIR!, "guild-1", "s1");
+// A file is where the folder should be, so nothing can be written there.
+function breakFallback(): void {
+  const file = path.join(root, "not-a-folder");
+  writeFileSync(file, "");
+  vi.stubEnv("RECORDINGS_FALLBACK_DIR", file);
+}
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -40,6 +47,58 @@ afterEach(() => {
   closedSessions.clear();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
+});
+
+describe("a note that the session's own disk refuses", () => {
+  beforeEach(() => {
+    // Both can't be written, as on a disk that is full or read-only.
+    for (const name of ["stopped.json", "stop-asked.json.tmp"]) {
+      mkdirSync(path.join(dir("s1"), name), { recursive: true });
+    }
+  });
+
+  it("ends the recording from the other recordings folder, until it is closed", () => {
+    markStopped(dir("s1"), STOPPED_AT);
+    expect(readdirSync(other())).toEqual(["stopped.json"]);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+    rmSync(path.join(dir("s1"), "stopped.json"), { recursive: true });
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+    removeStopNotes(dir("s1"));
+    expect(existsSync(other())).toBe(false);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
+  });
+
+  it("also counts for a session that is recorded in the fallback folder", () => {
+    const inFallback = other();
+    mkdirSync(path.join(inFallback, "stopped.json"), { recursive: true });
+    rmSync(dir("s1"), { recursive: true });
+    markStopped(inFallback, STOPPED_AT);
+    expect(readdirSync(dir("s1"))).toEqual(["stopped.json"]);
+    expect(recordingHadEnded(inFallback, "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+  });
+
+  it("names who asked in the other folder, and forgets them in both", () => {
+    expect(noteAsker(dir("s1"), "alice")).toBe(true);
+    expect(noteAsker(dir("s1"), "bob")).toBe(true);
+    expect(readdirSync(other())).toEqual(["stop-asked.json"]);
+    expect(readStopAskers(dir("s1"))).toEqual(["alice", "bob"]);
+    // Once its own disk works again, only that one counts.
+    rmSync(path.join(dir("s1"), "stop-asked.json.tmp"), { recursive: true });
+    keepStopAskers(dir("s1"), ["bob"]);
+    expect(readStopAskers(dir("s1"))).toEqual(["bob"]);
+    expect(readdirSync(other())).toEqual([]);
+    forgetStopAskers(dir("s1"));
+    expect(readStopAskers(dir("s1"))).toEqual([]);
+  });
+
+  it("reaches sessions that are only in the fallback folder", () => {
+    rmSync(dir("s1"), { recursive: true });
+    mkdirSync(other(), { recursive: true });
+    expect(noteStopAsked("guild-1", "alice")).toBe(true);
+    expect(readStopAskers(other())).toEqual(["alice"]);
+    markEarlierSessionsStopped("guild-1");
+    expect(recordingHadEnded(other(), "run-1")).not.toBeNull();
+  });
 });
 
 describe("the mark of an ended recording", () => {
@@ -307,6 +366,7 @@ describe("a stop before recovery got to the server's sessions", () => {
     expect(noteStopAsked("guild-1", "alice", "another")).toBe(false);
     expect(noteAsker(dir("s1"), "alice")).toBe(true);
     mkdirSync(path.join(dir("s1"), "stop-asked.json.tmp"));
+    breakFallback();
     expect(noteAsker(dir("s1"), "alice")).toBe(true);
     expect(noteAsker(dir("s1"), "bob")).toBe(false);
   });
@@ -352,6 +412,7 @@ describe("a stop before recovery got to the server's sessions", () => {
   it("keeps who asked before when the disk is full", () => {
     noteStopAsked("guild-1", "alice", "s1");
     mkdirSync(path.join(dir("s1"), "stop-asked.json.tmp"));
+    breakFallback();
     noteStopAsked("guild-1", "bob", "s1");
     expect(readStopAskers(dir("s1"))).toEqual(["alice"]);
   });

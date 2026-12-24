@@ -135,6 +135,30 @@
     </section>
   {/each}
 
+  {#if data.recordingsFolder}
+    <section class="outages problem kind-outage" aria-labelledby="recordings-folder-heading">
+      <h2 id="recordings-folder-heading">Recordings folder</h2>
+      <p class="reason">
+        {#if data.recordingsFolder.state === "none"}
+          Libby can't save audio, so no campaign can record. Neither <code class="url">RECORDINGS_DIR</code>
+          nor her fallback folder can take files. Check that the disk is mounted, writable and not full.
+        {:else if data.recordingsFolder.state === "fallback"}
+          Libby can't save audio in <code class="url">RECORDINGS_DIR</code>, so she's using her fallback
+          folder. Don't replace her container while this entry is here: audio in that folder that isn't
+          uploaded yet would be lost. Check that the disk is mounted, writable and not full. She'll go
+          back to <code class="url">RECORDINGS_DIR</code> by herself once it works again.
+        {:else}
+          Libby can save audio in <code class="url">RECORDINGS_DIR</code> again, but some audio in her
+          fallback folder isn't uploaded yet. Don't replace her container while this entry is here, or
+          that audio would be lost. She'll keep trying to upload it, and this entry goes away once she has.
+        {/if}
+      </p>
+      <p class="muted">
+        Since <LocalTime value={data.recordingsFolder.since} />. Last checked <LocalTime value={data.recordingsFolder.checkedAt} />.
+      </p>
+    </section>
+  {/if}
+
   {#if data.storage}
     <section class="outages" aria-labelledby="storage-heading">
       <h2 id="storage-heading">Storage out of reach</h2>
@@ -382,8 +406,8 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.sharedBucket || data.audioWarnings.length > 0 || data.storage || data.uploads.length > 0 || data.uploadsError || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
-    <!-- The warnings, the storage, the uploads, or the outage, busy or slow service above, is everything that needs a look. -->
+  {#if data.problems.length === 0 && (data.sharedBucket || data.audioWarnings.length > 0 || data.storage || data.recordingsFolder || data.uploads.length > 0 || data.uploadsError || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+    <!-- The warnings, the recordings folder, the storage, the uploads, or the outage, busy or slow service above, is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">
       {data.view === "handled"

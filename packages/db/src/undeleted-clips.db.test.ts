@@ -153,7 +153,7 @@ it("lists nothing new that nobody tried to delete yet", async () => {
   noteRemovedClips(sessionDir, ["a", "b"], ["alice"]);
   await chmod(folder, 0o755);
   await writeFile(path.join(folder, "b.ogg"), Buffer.alloc(4096));
-  await noteUndeletedClips(root);
+  await noteUndeletedClips();
   await hoursPass();
   expect(await entry()).toMatchObject({ segmentIds: ["a"] });
 });

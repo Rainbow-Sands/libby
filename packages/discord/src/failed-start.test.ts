@@ -104,6 +104,14 @@ vi.mock("./commands/dm-access.ts", () => ({
   RECAP_ON_ITS_WAY: {},
 }));
 
+// The disk is real, and most tests here drive the time.
+vi.mock("./recordings-dir.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./recordings-dir.ts")>();
+  return { ...actual, pickRecordingsDir: vi.fn(async () => actual.recordingsDir()) };
+});
+const folder = vi.hoisted(() => ({ checkRecordingsFolder: vi.fn(async () => {}) }));
+vi.mock("./recordings-check.ts", () => folder);
+
 const { ENDED_REPLIES, start } = await import("./commands/start.ts");
 const { START_WAIT_MS } = await import("./start-attempt.ts");
 const { TURN_LIMIT_MS } = await import("./open-recording.ts");
@@ -611,6 +619,23 @@ describe("closing a failed start", () => {
     expect(startFailed(failure.sessionDir, "run-1")).toBe(true);
     forgetFailedStart(failure.sessionDir);
     expect(startFailed(failure.sessionDir, "run-1")).toBe(false);
+  });
+
+  it("is noted in the other recordings folder when the session's own disk refuses", async () => {
+    const other = path.join(process.env.RECORDINGS_FALLBACK_DIR!, GUILD, "1");
+    const sessionDir = path.join(root, GUILD, "1");
+    await mkdir(path.join(sessionDir, "failed-start.json.tmp"), { recursive: true });
+    try {
+      noteFailedStart({ ...failed("1", "run-1"), sessionDir });
+      expect(existsSync(path.join(other, "failed-start.json"))).toBe(true);
+      expect(startFailed(sessionDir, "run-1")).toBe(true);
+      expect(startFailed(sessionDir, "run-2")).toBe(false);
+      forgetFailedStart(sessionDir);
+      expect(existsSync(other)).toBe(false);
+      expect(startFailed(sessionDir, "run-1")).toBe(false);
+    } finally {
+      await rm(sessionDir, { recursive: true, force: true });
+    }
   });
 
   it("is cleared from the disk after a restart, once its session can't turn up any more", async () => {

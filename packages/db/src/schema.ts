@@ -25,6 +25,8 @@ import {
   AI_REASONING_EFFORTS,
   HOLD_REASONS,
   LIBBY_SERVICES,
+  RECORDER_PROBLEM_KINDS,
+  RECORDER_PROBLEM_STATES,
   STORAGE_OPERATIONS,
   AUDIO_STATUSES,
   BILLING_BASES,
@@ -53,6 +55,8 @@ import {
   type AiReasoningEffort,
   type HoldReason,
   type LibbyService,
+  type RecorderProblemKind,
+  type RecorderProblemState,
   type StorageOperation,
   type AudioStatus,
   type BillingBasis,
@@ -1057,6 +1061,21 @@ export const storageOutages = pgTable(
   (t) => [
     primaryKey({ columns: [t.bucket, t.operation] }),
     check("storage_outages_operation_check", oneOf(t.operation, STORAGE_OPERATIONS)),
+  ],
+);
+
+// Trouble that only the bot can see, for the failures page (recorder-problems.ts).
+export const recorderProblems = pgTable(
+  "recorder_problems",
+  {
+    kind: varchar("kind", { length: 20 }).$type<RecorderProblemKind>().primaryKey(),
+    state: varchar("state", { length: 10 }).$type<RecorderProblemState>().notNull(),
+    since: timestamp("since", { withTimezone: true }).notNull(),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check("recorder_problems_kind_check", oneOf(t.kind, RECORDER_PROBLEM_KINDS)),
+    check("recorder_problems_state_check", oneOf(t.state, RECORDER_PROBLEM_STATES)),
   ],
 );
 

@@ -1,6 +1,7 @@
 import { fail } from "@sveltejs/kit";
 import {
   SESSION_PROBLEM_KINDS,
+  getRecorderProblem,
   getSessionDetail,
   listAiAssignments,
   listAiBusy,
@@ -67,6 +68,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     stuckWorldUpdates,
     unusedClips,
     storageOutages,
+    recordingsFolder,
     stoppedWork,
     stuckUploads,
     audioSettings,
@@ -82,6 +84,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listStuckWorldUpdates(),
     listUnusedClips(),
     listStorageOutages(),
+    getRecorderProblem("recordings-folder"),
     listStoppedWork(),
     listStuckUploads(now),
     audioWarnings(),
@@ -142,6 +145,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     outages.busy.length +
     outages.slow.length +
     (storage ? 1 : 0) +
+    (recordingsFolder ? 1 : 0) +
     uploads.length +
     (uploadsError ? 1 : 0);
   // Audio and artifacts in one bucket, or an AUDIO_KEEP_DAYS that needs a look:
@@ -161,6 +165,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     problems: view === "open" ? open : view === "handled" ? handled : problems,
     outages: view === "handled" ? NO_OUTAGES : outages,
     storage: view === "handled" ? null : storage,
+    recordingsFolder: view === "handled" ? null : recordingsFolder,
     audioWarnings: view === "handled" ? [] : audioSettings,
     sharedBucket: view === "handled" ? null : sharedBucket,
     uploads: view === "handled" ? [] : uploads,

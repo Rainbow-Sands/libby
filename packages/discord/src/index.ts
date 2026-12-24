@@ -3,6 +3,7 @@ import { leaveForgottenChannels } from "./gateway.ts";
 import { recoverSessions } from "./recovery.ts";
 import { finishStoppedNotices } from "./stop-report.ts";
 import { startUnsavedClipRetries } from "./unsaved-clips.ts";
+import { checkRecordingsFolder } from "./recordings-check.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { warnAboutSharedBucket } from "@rainbot/storage";
 import {
@@ -58,6 +59,7 @@ void startJobQueue().catch((error: unknown) => {
     error,
   );
 });
+void checkRecordingsFolder();
 void keepRegisteringCommands(stopping.signal);
 // Without Discord nothing is recorded, and only a new process logs in again.
 ({ bot } = await startBot({

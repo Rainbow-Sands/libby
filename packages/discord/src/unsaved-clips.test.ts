@@ -125,6 +125,24 @@ describe("retryUnsavedClips", () => {
     expect(clipFiles.removeSavedClips).toHaveBeenCalledTimes(2);
   });
 
+  it("looks for them in the fallback folder too", async () => {
+    const fallback = await mkdtemp(path.join(tmpdir(), "unsaved-clips-fallback-"));
+    try {
+      const other = path.join(fallback, "guild-3", "session-guild-3");
+      await mkdir(other, { recursive: true });
+      const dirs = (guildId: string, id: string) =>
+        path.join(guildId === "guild-3" ? fallback : root, guildId, id);
+      db.getClosedSessionDirs.mockImplementation(async (guildId: string, ids: string[]) =>
+        ids.map((id) => ({ id, sessionDir: dirs(guildId, id) })),
+      );
+      await retryUnsavedClips([root, fallback]);
+      expect(saved()).toEqual(["session-guild-1", "session-guild-2", "session-guild-3"]);
+      expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("session-guild-3", other);
+    } finally {
+      await rm(fallback, { recursive: true, force: true });
+    }
+  });
+
   it("notes the clips that can't be used, before it removes any directory", async () => {
     const sessionDir = path.join(root, "guild-1", "session-guild-1");
     await mkdir(path.join(sessionDir, "unusable"));
@@ -361,7 +379,7 @@ describe("startUnsavedClipRetries", () => {
       () => new Promise<void>((resolve) => (finish = resolve)),
     );
     const stopping = new AbortController();
-    startUnsavedClipRetries({ root, intervalMs: 5, signal: stopping.signal });
+    startUnsavedClipRetries({ roots: [root], intervalMs: 5, signal: stopping.signal });
 
     await vi.waitFor(() => expect(clipFiles.saveUnsavedClips).toHaveBeenCalledOnce());
     await new Promise((resolve) => setTimeout(resolve, 50));

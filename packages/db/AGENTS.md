@@ -353,6 +353,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`undeleted_clips`, one row per clip until its files are gone), for the failures
   page alone, an hour after the first refusal. An entry is handled once all its
   listed clips are, so a clip not listed before opens it again.
+- `recorder-problems.ts` — trouble with the recordings folder, which only the Discord
+  bot can see (`recorder_problems`, one row per kind). The bot writes and deletes it, so
+  nobody marks it handled; it counts in the badge.
 - `unused-clips.ts` — how many clips of a session the Discord bot couldn't put
   in it and keeps on its own disk (`unused_clips`, one row per session that ever had
   any; `saveUnusedClips`), for the failures page (`listUnusedClips`) and the

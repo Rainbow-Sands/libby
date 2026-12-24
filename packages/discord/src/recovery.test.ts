@@ -2653,6 +2653,27 @@ describe("clips left for sessions that closed while the bot was away", () => {
     }
   });
 
+  it("finds them in the fallback folder too", async () => {
+    const roots = await Promise.all(
+      ["usual", "fallback"].map((name) => mkdtemp(path.join(tmpdir(), `recovery-${name}-`))),
+    );
+    try {
+      await mkdir(path.join(roots[0]!, "guild-1", "s1"), { recursive: true });
+      // The second has only a note there that its own disk refused.
+      for (const id of ["s1", "s2"]) {
+        await mkdir(path.join(roots[1]!, "guild-1", id), { recursive: true });
+      }
+      db.getRecoverableSessionsForGuild.mockResolvedValue([]);
+      db.getClosedSessionDirs.mockResolvedValue([]);
+      await (
+        await recoverSessions(fakeBot(["guild-1"]), { recordingsDir: roots })
+      ).retries;
+      expect(db.getClosedSessionDirs).toHaveBeenCalledExactlyOnceWith("guild-1", ["s1", "s2"]);
+    } finally {
+      for (const root of roots) await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("deletes them only for sessions known to be deleted, never merely unknown ones", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "recovery-test-"));
     try {

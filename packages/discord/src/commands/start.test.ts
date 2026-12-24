@@ -23,7 +23,8 @@ const db = vi.hoisted(() => ({
   getCampaignDmState: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
-vi.mock("../clip-folder.ts", () => ({ nameRecordingsDisk: () => "disk-1" }));
+const clipFolder = vi.hoisted(() => ({ nameRecordingsDisk: vi.fn(() => "disk-1") }));
+vi.mock("../clip-folder.ts", () => clipFolder);
 const failedStart = vi.hoisted(() => ({
   closeFailedStart: vi.fn(),
   forgetFailedStart: vi.fn(),
@@ -49,11 +50,21 @@ vi.mock("../recording-notice.ts", async (importOriginal) => ({
 const report = vi.hoisted(() => ({ reportOutcome: vi.fn(async () => {}) }));
 vi.mock("../stop-report.ts", () => report);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
+// The disk is real, and most tests here drive the time.
+const folders = vi.hoisted(() => ({ pickRecordingsDir: vi.fn() }));
+vi.mock("../recordings-dir.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../recordings-dir.ts")>();
+  folders.pickRecordingsDir.mockImplementation(async () => actual.recordingsDir());
+  return { ...actual, ...folders };
+});
+const check = vi.hoisted(() => ({ checkRecordingsFolder: vi.fn(async () => {}) }));
+vi.mock("../recordings-check.ts", () => check);
 
 const {
   ENDED_REPLIES,
   FULL_REPLY,
   JOINING_REPLY,
+  NO_FOLDER_REPLY,
   NOT_ALLOWED_REPLY,
   SLOW_JOIN_MS,
   SLOW_JOIN_PUBLIC_MS,
@@ -61,6 +72,7 @@ const {
   stillJoiningMessage,
   WAITING_REPLY,
 } = await import("./start.ts");
+const { NoRecordingsDirError } = await import("../recordings-dir.ts");
 const { endStarts, SLOW_ANSWER_MS, START_WAIT_MS, startsUnderWay } =
   await import("../start-attempt.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying } =
@@ -142,6 +154,32 @@ beforeEach(() => {
 });
 
 describe("/start", () => {
+  it("records in the fallback folder when that is the one that works", async () => {
+    folders.pickRecordingsDir.mockResolvedValueOnce("/fallback");
+    await start.handler(fakeInteraction() as unknown as StartInteraction);
+    const { sessionDir, id } = worker.startRecordingSession.mock.calls[0][0];
+    expect(sessionDir).toBe(`/fallback/guild-1/${id}`);
+    expect(clipFolder.nameRecordingsDisk).toHaveBeenCalledWith("/fallback");
+    expect(session.attachRecordingSession.mock.calls[0]).toContain(sessionDir);
+  });
+
+  it("opens no session when no folder takes audio, and says so", async () => {
+    folders.pickRecordingsDir.mockRejectedValueOnce(new NoRecordingsDirError("none"));
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    const interaction = fakeInteraction();
+    await start.handler(interaction as unknown as StartInteraction);
+    expect(interaction.editReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        content:
+          "Libby can't save audio right now, so she didn't start recording. Nothing was recorded. She's looking into it. Please try `/start` again later.",
+      }),
+    );
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(check.checkRecordingsFolder).toHaveBeenCalled();
+  });
+
   it("defers privately before any database work and announces success publicly", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-18T23:32:00Z"));
@@ -1063,12 +1101,40 @@ describe("/start while Libby waits for a session's people", () => {
     }
   });
 
+  it("needs a folder only for a new recording, and never ends the waiting session without one", async () => {
+    for (let i = 0; i < 3; i++) {
+      folders.pickRecordingsDir.mockRejectedValueOnce(new NoRecordingsDirError("none"));
+    }
+    const other = fakeInteraction();
+    other.options.getString = () => "campaign-2";
+    db.getCampaignsForGuild.mockResolvedValue([
+      { id: "campaign-1", name: "Tale" },
+      { id: "campaign-2", name: "Storm" },
+    ]);
+    await run(other);
+    expect(waiting.makeWay).not.toHaveBeenCalled();
+    expect(lastReply(other)).toBe(NO_FOLDER_REPLY);
+
+    // A typed name is looked up in the database first.
+    waiting.carryOn.mockClear();
+    const same = fakeInteraction();
+    same.options.getString = () => "Tale";
+    await run(same);
+    expect(waiting.carryOn).toHaveBeenCalledOnce();
+
+    waiting.isWaiting.mockReturnValue(false);
+    const late = fakeInteraction();
+    late.options.getString = () => "Tale";
+    await run(late);
+    expect(lastReply(late)).toBe(ALREADY);
+  });
+
   it("doesn't end the waiting session when the new one was stopped just before", async () => {
     db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-2", name: "Storm" }]);
     const ended = vi.fn();
-    waiting.makeWay.mockImplementation(async (check) => {
+    waiting.makeWay.mockImplementation(async (mayGoOn) => {
       endStarts("guild-1", "stopped");
-      check();
+      mayGoOn();
       ended();
       return true;
     });
