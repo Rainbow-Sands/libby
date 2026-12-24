@@ -66,6 +66,9 @@ function recordHere(sessionId: string) {
     segmentCount: 0,
     startedAt: new Date(),
     voiceChannelId: () => "voice-1",
+    isWaiting: () => false,
+    carryOn: async () => ({ outcome: "ended" as const }),
+    makeWay: async () => false,
     control: {
       record: () => null,
       refresh: async () => {},

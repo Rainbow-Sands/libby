@@ -86,17 +86,25 @@ export class StartAttempt {
   readonly #result = Promise.withResolvers<StartResult>();
   #timeLimit: ReturnType<typeof setTimeout>;
   readonly #deadline = performance.now() + START_WAIT_MS;
-  readonly #channel: VoiceBasedChannel;
+  readonly #guildId: string;
+  readonly #channel: VoiceBasedChannel | null;
   readonly #tellWaiting: () => Promise<void>;
   // Set once tellWaiting was called, and settles with it. It must not reject.
   #telling: Promise<void> | null = null;
 
-  constructor(client: Client, channel: VoiceBasedChannel, tellWaiting: () => Promise<void>) {
+  // Without a voice channel, only something else ends it.
+  constructor(
+    client: Client,
+    guildId: string,
+    channel: VoiceBasedChannel | null,
+    tellWaiting: () => Promise<void>,
+  ) {
+    this.#guildId = guildId;
     this.#channel = channel;
     this.#tellWaiting = tellWaiting;
     this.#timeLimit = setTimeout(() => this.end("away"), START_WAIT_MS);
-    const others = attempts.get(channel.guild.id) ?? new Set();
-    attempts.set(channel.guild.id, others.add(this));
+    const others = attempts.get(guildId) ?? new Set();
+    attempts.set(guildId, others.add(this));
     watchClient(client);
   }
 
@@ -131,7 +139,7 @@ export class StartAttempt {
     this.#result.resolve(session);
     clearTimeout(this.#timeLimit);
     this.#closed.resolve();
-    const guildId = this.#channel.guild.id;
+    const guildId = this.#guildId;
     const others = attempts.get(guildId);
     others?.delete(this);
     if (others?.size === 0) attempts.delete(guildId);
@@ -207,6 +215,7 @@ export class StartAttempt {
 
   #hasPeople(): boolean {
     const channel = this.#channel;
+    if (!channel) return true;
     if (!channel.guild.channels.cache.has(channel.id)) return false;
     return [...channel.members.values()].some((member) => !member.user.bot);
   }

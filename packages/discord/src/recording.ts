@@ -11,6 +11,17 @@ export interface RecordingSession {
   startedAt: Date;
   // The voice channel Libby is in, or goes back to.
   voiceChannelId: () => string;
+  // Whether everyone from the session has left and Libby waits for them, though
+  // others may be there. False while that isn't certain.
+  isWaiting: () => boolean;
+  // Someone who may start this campaign asks for it while she waits: they count
+  // as one of the session's people, and she comes to the channel they are in
+  // (null when Discord shows them in none).
+  carryOn: (userId: string, channelId: string | null) => Promise<CarriedOn>;
+  // Ends the session for another recording, if she still waits. Asks `check`
+  // right before that, which throws when the other one isn't wanted any more.
+  // Resolves once she has left voice, or with false when she doesn't wait.
+  makeWay: (check: () => void) => Promise<boolean>;
   // Who may stop it, for when the database can't be asked.
   control: RememberedControl;
   // How long the session has gone on, up to when it last recorded.
@@ -37,6 +48,14 @@ export interface RecordingSession {
   // messages.
   postTo: (channelId: string) => void;
 }
+
+export type CarriedOn =
+  // She records again. `tell` are the channels where something else was said.
+  | { outcome: "recording"; tell: string[]; othersTold: boolean }
+  // Not yet. "later": voice doesn't connect, and she keeps trying. "unseen":
+  // Discord doesn't show them in voice. "refused": she can't join their channel.
+  // "ended": the session has ended meanwhile.
+  | { outcome: "later" | "unseen" | "refused" | "ended" };
 
 // One session per guild, multiple guilds per process.
 const activeSessions = new Map<string, RecordingSession>();

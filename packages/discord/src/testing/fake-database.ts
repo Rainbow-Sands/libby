@@ -26,6 +26,13 @@ export const database = {
   queued: [] as string[],
   // Who plays in the campaign, whose members may all stop a recording.
   members: [] as string[],
+  // Libby's admins, who may start and stop them too.
+  admins: [] as string[],
+  // Who plays in the server's other campaign, and its sessions by their status.
+  otherMembers: [] as string[],
+  others: new Map<string, string>(),
+  // Refuses to open any.
+  opensNone: false,
   // The open session recovery finds, if the test has one.
   session: null as RecoverableSession | null,
 };
@@ -40,8 +47,12 @@ export function resetDatabase(): void {
     recordingsDisk: null,
     queued: [],
     members: [],
+    admins: [],
+    otherMembers: [],
+    opensNone: false,
     session: null,
   });
+  database.others.clear();
   database.rows.clear();
 }
 
@@ -57,6 +68,7 @@ async function answer<T>(value: T): Promise<T> {
 }
 
 const RUN = "run-1";
+export const OTHER_CAMPAIGN = "campaign-2";
 const isOpen = () => database.status === "recording" || database.status === "closing";
 
 const rowsBut = (...statuses: Row["audioStatus"][]) =>
@@ -97,12 +109,22 @@ export const fakeWorker = {
       database.rows.set(id, { ...(database.rows.get(id) ?? ref), audioStatus: "discarded" });
     }
   },
-  beginSessionShutdown: async () => {
+  startRecordingSession: async ({ id }: { id: string }) => {
     await reach();
+    if (database.opensNone) throw new Error("no");
+    if (database.status === "recording" || [...database.others.values()].includes("recording")) {
+      throw new fakeDb.RecordingAlreadyOpenError();
+    }
+    database.others.set(id, "recording");
+  },
+  beginSessionShutdown: async (session: string) => {
+    await reach();
+    if (database.others.has(session)) return void database.others.set(session, "closing");
     if (database.status === "recording") database.status = "closing";
   },
-  finishSessionShutdown: async (_session: string, _run: string, endedAt = new Date()) => {
+  finishSessionShutdown: async (session: string, _run: string, endedAt = new Date()) => {
     await reach();
+    if (database.others.has(session)) return void database.others.set(session, "transcribing");
     // A session closes once, and keeps that end.
     if (database.status !== "closing") return;
     database.endedAt = endedAt;
@@ -112,6 +134,7 @@ export const fakeWorker = {
 
 export const fakeDb = {
   SessionNotRecordingError: class extends Error {},
+  RecordingAlreadyOpenError: class extends Error {},
   isDataError: () => false,
   isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
   getAudioSegmentsForRecovery: () =>
@@ -171,10 +194,28 @@ export const fakeDb = {
       recordingsDisk: database.recordingsDisk,
     }),
   saveRecordingChannel: () => answer(undefined),
-  isRecordingOpen: () => answer(database.status === "recording"),
+  isRecordingOpen: (id: string) =>
+    answer((database.others.get(id) ?? database.status) === "recording"),
+  isRecordedElsewhere: () => answer(false),
+  setRecordingNoticeMessage: () => answer(undefined),
+  getCampaignDmState: () => answer(null),
+  getCampaignsForGuild: () =>
+    answer([
+      { id: "campaign-1", name: "The Sunken Library" },
+      { id: OTHER_CAMPAIGN, name: "Storm" },
+    ]),
   getProcessingRun: () => answer({ notificationChannelId: TEXT }),
-  getCampaignMeta: () =>
-    answer({ name: "The Sunken Library", dmId: null, recordingControl: "members" }),
-  getCampaignRoleHolders: () => answer({ memberIds: database.members, adminIds: [] }),
-  recordRecordingHeartbeat: () => answer(database.status === "recording"),
+  getCampaignMeta: (id: string) =>
+    answer({
+      name: id === OTHER_CAMPAIGN ? "Storm" : "The Sunken Library",
+      dmId: null,
+      recordingControl: "members",
+    }),
+  getCampaignRoleHolders: (id: string) =>
+    answer({
+      memberIds: id === OTHER_CAMPAIGN ? database.otherMembers : database.members,
+      adminIds: database.admins,
+    }),
+  recordRecordingHeartbeat: (id: string) =>
+    answer((database.others.get(id) ?? database.status) === "recording"),
 };

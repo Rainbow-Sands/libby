@@ -225,6 +225,9 @@ function recordHere(sessionId: string) {
     segmentCount: 0,
     startedAt: new Date(),
     voiceChannelId: () => "voice-1",
+    isWaiting: () => false,
+    carryOn: async () => ({ outcome: "ended" as const }),
+    makeWay: async () => false,
     control: {
       record: () => null,
       refresh: async () => {},
@@ -1309,6 +1312,9 @@ describe("recoverSessions", () => {
         segmentCount: 0,
         startedAt: new Date(),
         voiceChannelId: () => "voice-1",
+        isWaiting: () => false,
+        carryOn: async () => ({ outcome: "ended" as const }),
+        makeWay: async () => false,
         control: {
           record: () => null,
           refresh: async () => {},
@@ -1604,7 +1610,7 @@ describe("a guild whose sessions can't be listed at startup", () => {
       const { retries } = await recoverSessions(client, { retryDelaysMs: [0] });
       const removeHer = () =>
         emit(client, "voiceStateUpdate", { channelId: "channel-s1" }, left("libby"));
-      const attempt = new StartAttempt(client, channel as never, async () => {});
+      const attempt = new StartAttempt(client, "guild-1", channel as never, async () => {});
       try {
         // Discord's word that she left when an earlier recording ended.
         recordHere("earlier");
@@ -1986,7 +1992,7 @@ describe("a session that a /start took over from", () => {
     worker.startRecordingSession.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
     const bot = fakeBot(["guild-1"], [voiceChannel("channel-s4")]);
     const channel = { id: "channel-s4", guild: bot.guilds.cache.get("guild-1") };
-    const attempt = new StartAttempt(bot, channel as never, async () => {});
+    const attempt = new StartAttempt(bot, "guild-1", channel as never, async () => {});
     const input = { id: "newer", runId: "run-newer", guildId: "guild-1", channelId: "channel-s4" };
     const starting = openRecording(
       bot,

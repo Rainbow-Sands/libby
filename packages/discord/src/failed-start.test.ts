@@ -179,6 +179,9 @@ const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
     segmentCount: 0,
     startedAt: new Date(),
     voiceChannelId: () => "voice-1",
+    isWaiting: () => false,
+    carryOn: async () => ({ outcome: "ended" as const }),
+    makeWay: async () => false,
     control: {
       record: () => null,
       refresh: async () => {},

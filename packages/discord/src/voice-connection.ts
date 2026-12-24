@@ -278,6 +278,8 @@ export interface SupervisedVoice {
   awaitPeople: () => boolean;
   // Whether it is unknown who came while the bot was away or couldn't see.
   mustCheck: () => boolean;
+  // Asks Discord to put the bot in another channel, for the same recording.
+  moveTo: (channelId: string) => void;
 }
 
 export const VOICE_LOST_WARNING =
@@ -908,5 +910,8 @@ export function superviseVoiceConnection(
     unsureForGood,
     awaitPeople,
     mustCheck: () => unconfirmed,
+    moveTo: (channelId) => {
+      if (!stopped && !isDestroyed()) rejoin(channelId);
+    },
   };
 }

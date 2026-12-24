@@ -456,6 +456,13 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   she waits and where the others were told, so that recovery goes on waiting with only
   others there. Someone from the session who is heard though Discord shows nobody
   is recorded, and counts as back until a minute after they were last heard (`heardFrom`).
+  While she certainly waits (`isWaiting`: nobody unknown who may be the session's),
+  `/start` isn't refused. For the same campaign (`carryOn`) it goes on with the session:
+  whoever used it becomes one of its people, she comes to their voice channel, and
+  the wait begins anew without changing since when. Others are still not recorded until
+  that person is there or heard. While voice doesn't connect, she goes on trying their channel
+  (`wantedNow`). For another campaign (`makeWay`) the waiting session ends as with
+  `/stop`, within the turn of `openRecording`, and the new one doesn't wait for it to be saved.
   A grace period that runs out while the gateway is down ends nothing; once the
   gateway is back an empty channel gets a new one. A session that ends while the
   channel is empty, `/stop` included, ended when it emptied (`emptySince`): that is

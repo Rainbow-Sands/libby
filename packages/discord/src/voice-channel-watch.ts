@@ -68,6 +68,9 @@ export interface VoiceChannelWatch {
   // Someone from the session was heard whom Discord doesn't show in the channel.
   // The time starts again, as nothing will tell when they leave.
   heard: () => void;
+  // Someone asked for the session to go on. A pending grace period starts again,
+  // which doesn't change when everyone left.
+  extend: () => void;
   // Stops watching and cancels a pending grace period.
   stop: () => void;
 }
@@ -198,6 +201,13 @@ export function watchVoiceChannel(
     check(guild);
   };
 
+  const extend = () => {
+    if (stopped || graceTimer === null) return;
+    clearTimeout(graceTimer);
+    const guild = client.guilds.cache.get(guildId);
+    if (guild) graceTimer = setTimeout(() => expire(guild), graceMs);
+  };
+
   client.on(Events.VoiceStateUpdate, handler);
   client.on(Events.GuildAvailable, onGuildAvailable);
   return {
@@ -205,10 +215,9 @@ export function watchVoiceChannel(
     heard: () => {
       if (stopped || graceTimer === null) return;
       emptySince = Date.now();
-      clearTimeout(graceTimer);
-      const guild = client.guilds.cache.get(guildId);
-      if (guild) graceTimer = setTimeout(() => expire(guild), graceMs);
+      extend();
     },
+    extend,
     get channelId() {
       return watched;
     },

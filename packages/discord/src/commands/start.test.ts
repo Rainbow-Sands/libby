@@ -832,6 +832,7 @@ describe("/start while another campaign is being recorded", () => {
       sessionId: "s1",
       campaignId: "campaign-1",
       voiceChannelId: () => "voice-9",
+      isWaiting: () => false,
       control: { record },
     } as never);
   });

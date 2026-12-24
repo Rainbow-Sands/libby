@@ -11,7 +11,13 @@ import {
 import { beginSessionShutdown, startRecordingSession } from "@rainbot/worker";
 import { tryRecoveryNow } from "./pending-recovery.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
-import { getActiveSession, noteReplaced, setTakenOver, wasRecordedHere } from "./recording.ts";
+import {
+  getActiveSession,
+  noteReplaced,
+  type RecordingSession,
+  setTakenOver,
+  wasRecordedHere,
+} from "./recording.ts";
 import { OvertakenError } from "./start-attempt.ts";
 import { SAVING_NOTE } from "./stop-outcome.ts";
 
@@ -101,9 +107,14 @@ export async function openRecording(
   client: Client,
   input: NewRecording,
   attach: () => void,
+  // Ends what Libby still holds here, if it may give way to the new recording.
+  // Calls `check` right before that. Says whether it did.
+  makeWay: (active: RecordingSession, check: () => void) => Promise<boolean> = async () => false,
 ): Promise<boolean> {
   const turn = await takeTurn(input.guildId);
   try {
+    const active = getActiveSession(input.guildId);
+    if (active && !(await makeWay(active, () => checkTurn(turn)))) return false;
     if (getActiveSession(input.guildId)) return false;
     return await open(client, input, attach, turn);
   } finally {

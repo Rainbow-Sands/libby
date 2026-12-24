@@ -50,6 +50,9 @@ part of the session. `/stop` and the Stop recording button end it at once, also
 while the channel is empty. Until then the bot waits for the session's own people: members
 of the campaign, and anyone who was in the channel while it recorded. It doesn't record
 others who come meanwhile, and tells them so once in the voice channel's own chat.
+While it waits, `/start` for the same campaign carries on with that session, in the
+voice channel of whoever uses it. `/start` for another campaign ends and saves the waiting
+session, and begins a new one.
 If the bot loses its connection instead, it keeps trying to rejoin
 for up to six hours; nothing is recorded meanwhile. If it
 was away for more than a couple of minutes, or can't tell whether someone

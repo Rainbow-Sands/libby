@@ -992,7 +992,7 @@ describe("/stop", () => {
       beginRecovery(recoveringBot());
       const start =
         other === "start"
-          ? new StartAttempt(recoveringBot(), voiceChannel as never, async () => {})
+          ? new StartAttempt(recoveringBot(), "guild-1", voiceChannel as never, async () => {})
           : null;
       if (other === "shutdown") {
         recording.getUnfinishedShutdown.mockReturnValue(shutdownOf(async () => "recap"));
