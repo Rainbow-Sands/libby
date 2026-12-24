@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lte, notInArray, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { CampaignReminderSchedule } from "./schedule.ts";
 import { campaignMembers, campaignReminders, campaigns, users } from "./schema.ts";
@@ -76,6 +76,23 @@ export async function getDueCampaignReminders(until: Date): Promise<DueCampaignR
   return rows.map(toReminder).filter((r): r is DueCampaignReminder => r.schedule !== null);
 }
 
+// Reminders claimed for a session that starts after `now` and not stored as
+// posted. They may be: the bot stores it only after Discord took one.
+export async function getUnpostedCampaignReminders(now: Date): Promise<CampaignReminder[]> {
+  const { recapSessionAt, postedSessionAt } = campaignReminders;
+  const rows = await selectReminders().where(
+    and(gt(recapSessionAt, now), sql`${postedSessionAt} is distinct from ${recapSessionAt}`),
+  );
+  return rows.map(toReminder);
+}
+
+export async function setCampaignReminderPosted(campaignId: string, sessionAt: Date) {
+  await db
+    .update(campaignReminders)
+    .set({ postedSessionAt: sessionAt })
+    .where(eq(campaignReminders.campaignId, campaignId));
+}
+
 export type ClaimedReminder = { claimed: false } | { claimed: true; recapUserId: string | null };
 
 // Advances a reminder past the occurrence it was read at and, when
@@ -129,8 +146,15 @@ export function isRecapAssignmentCurrent(
   );
 }
 
+export interface RecapAssignment {
+  recapUserId: string;
+  recapSessionAt: Date;
+}
+
 export type SkipRecapperResult =
   | { status: "no-recapper" }
+  // Someone else, or nobody, is on duty instead of whom the caller means.
+  | { status: "changed" }
   // The assignment belongs to a session that is already over.
   | { status: "session-over"; recapSessionAt: Date }
   | { status: "skipped"; skippedUserId: string; recapUserId: string | null };
@@ -138,10 +162,14 @@ export type SkipRecapperResult =
 // Takes recap duty away from the current recapper and gives it to whoever
 // recapped least recently among those not yet skipped for that session. The
 // skipped member's previous recap date is restored, so they go first next time.
-// Refuses once the session is over (see isRecapAssignmentCurrent).
+// Refuses once the session is over (see isRecapAssignmentCurrent). With
+// `expected`, the assignment the caller means to skip, one skipped already is
+// answered the same way again and any other is refused, so nobody but that person
+// is skipped: it is safe to repeat when its answer was lost.
 export async function skipCampaignRecapper(
   campaignId: string,
   now: Date = new Date(),
+  expected?: RecapAssignment,
 ): Promise<SkipRecapperResult> {
   return db.transaction(async (tx) => {
     const [reminder] = await tx
@@ -154,6 +182,15 @@ export async function skipCampaignRecapper(
       .from(campaignReminders)
       .where(eq(campaignReminders.campaignId, campaignId))
       .for("update");
+    const sameSession =
+      expected && reminder?.recapSessionAt?.getTime() === expected.recapSessionAt.getTime();
+    if (expected && !(sameSession && reminder?.recapUserId === expected.recapUserId)) {
+      if (!sameSession || !reminder?.recapSkippedUserIds.includes(expected.recapUserId)) {
+        return { status: "changed" };
+      }
+      const { recapUserId } = reminder;
+      return { status: "skipped", skippedUserId: expected.recapUserId, recapUserId };
+    }
     if (!reminder?.recapUserId || !reminder.recapSessionAt) return { status: "no-recapper" };
     if (!isRecapAssignmentCurrent(reminder, now)) {
       return { status: "session-over", recapSessionAt: reminder.recapSessionAt };

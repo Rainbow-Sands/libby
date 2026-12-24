@@ -227,7 +227,10 @@ const managerGates: Gate[] = [
   },
   {
     name: "schedule: skip the recapper",
-    run: (u) => call(schedule.actions.skip, u),
+    run: (u) =>
+      call(schedule.actions.skip, u, {
+        request: () => formRequest({ recapper: PLAYER, sessionAt: "2026-12-18T22:30:00.000Z" }),
+      }),
     signedOut: 401,
     writes: () => [vi.mocked(db.skipCampaignRecapper)],
   },
@@ -385,6 +388,37 @@ describe("campaign home: Get started", () => {
 });
 
 describe("manager actions", () => {
+  it("skips the recapper the page showed", async () => {
+    const sessionAt = "2026-12-18T22:30:00.000Z";
+    await call(schedule.actions.skip, DM, {
+      request: () => formRequest({ recapper: PLAYER, sessionAt }),
+    });
+    const shown = { recapUserId: PLAYER, recapSessionAt: new Date(sessionAt) };
+    expect(db.skipCampaignRecapper).toHaveBeenCalledWith(CAMPAIGN, expect.any(Date), shown);
+  });
+
+  it("skips nobody from a page that was out of date", async () => {
+    const refusal = {
+      kind: "fail",
+      status: 409,
+      data: {
+        message:
+          "This page was out of date, so Libby didn't skip anyone. It now shows who is on recap duty.",
+      },
+    };
+    vi.mocked(db.skipCampaignRecapper).mockResolvedValueOnce({ status: "changed" });
+    const shown = { recapper: PLAYER, sessionAt: "2026-12-11T22:30:00.000Z" };
+    expect(
+      await call(schedule.actions.skip, DM, { request: () => formRequest(shown) }),
+    ).toMatchObject(refusal);
+    // One from before the page said whom it shows.
+    vi.mocked(db.skipCampaignRecapper).mockClear();
+    expect(await call(schedule.actions.skip, DM, { request: () => formRequest({}) })).toMatchObject(
+      refusal,
+    );
+    expect(db.skipCampaignRecapper).not.toHaveBeenCalled();
+  });
+
   it("saves the DM's changes", async () => {
     await call(settings.actions.details, DM, {
       request: () => formRequest({ name: "  The   Drowned Stacks ", description: "" }),

@@ -72,6 +72,8 @@
 
     {#if data.recapper}
       <form class="on-duty" method="POST" action="?/skip">
+        <input type="hidden" name="recapper" value={data.recapper.userId} />
+        <input type="hidden" name="sessionAt" value={data.recapper.sessionAt} />
         <span class="name">
           <strong>{data.recapper.username}</strong> is on recap duty for {data.recapper.session}.
           {#if form?.skipped}<span role="status">Skipped.</span>{/if}

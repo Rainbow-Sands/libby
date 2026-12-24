@@ -70,6 +70,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
             rotation.find((member) => member.userId === reminder.recapUserId)?.username ??
             "A former member",
           session: formatSessionTime(reminder.recapSessionAt, timeZone ?? "UTC"),
+          sessionAt: reminder.recapSessionAt.toISOString(),
         }
       : null;
 
@@ -94,10 +95,25 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
 export const actions: Actions = {
   // The web version of /skip-recapper.
-  skip: async ({ params, locals }) => {
+  skip: async ({ request, params, locals }) => {
     if (!locals.user) throw error(401, "Please log in to manage the schedule.");
     await requireScheduleAccess(params.id, locals.user.id);
-    const result = await skipCampaignRecapper(params.id);
+    // Whom the page showed, so that sending it again after an error, or two
+    // people at once, skip one person.
+    const formData = await request.formData();
+    const recapUserId = String(formData.get("recapper") ?? "");
+    const recapSessionAt = new Date(String(formData.get("sessionAt") ?? ""));
+    // A page from before it said whom it shows doesn't tell either.
+    const result =
+      recapUserId && !Number.isNaN(recapSessionAt.getTime())
+        ? await skipCampaignRecapper(params.id, new Date(), { recapUserId, recapSessionAt })
+        : ({ status: "changed" } as const);
+    if (result.status === "changed") {
+      return fail(409, {
+        message:
+          "This page was out of date, so Libby didn't skip anyone. It now shows who is on recap duty.",
+      });
+    }
     if (result.status === "no-recapper") {
       return fail(400, {
         message: "Nobody is on recap duty yet. A recapper is picked when the reminder goes out.",

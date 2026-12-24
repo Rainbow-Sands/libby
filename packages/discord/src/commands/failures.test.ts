@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   addCampaignMember: vi.fn(),
   removeCampaignMember: vi.fn(),
   getCampaignMeta: vi.fn(),
+  getCampaignReminder: vi.fn(),
   isAdmin: vi.fn(async (_userId: string) => false),
   getCampaignAccess: vi.fn(),
   getCampaignRoleHolders: vi.fn(),
@@ -135,12 +136,6 @@ describe("a failed database write", () => {
       () => db.linkCampaignToGuild.mockRejectedValue(new Error("db down")),
       "Libby couldn't link the campaign and is looking into it. Try `/link-campaign` again in a moment.",
     ],
-    [
-      "skip-recapper",
-      skipRecapper.handler,
-      () => db.skipCampaignRecapper.mockRejectedValue(new Error("db down")),
-      "Libby couldn't skip the recapper and is looking into it. Try `/skip-recapper` again in a moment.",
-    ],
   ])("/%s answers privately with what to do", async (name, handler, fail, content) => {
     fail();
     const interaction = fakeInteraction(name);
@@ -160,7 +155,6 @@ describe("a failed database call before the reply", () => {
     ["add-player", addPlayer.handler, () => db.getCampaignMeta],
     ["remove-player", removePlayer.handler, () => db.getCampaignMeta],
     ["reminder", reminder.handler, () => db.getCampaignMeta],
-    ["skip-recapper", skipRecapper.handler, () => db.getCampaignAccess],
     ["link-campaign", linkCampaign.handler, () => db.getUnlinkedCampaignsForDm],
   ])("/%s gets the private fallback reply", async (name, handler, query) => {
     query().mockRejectedValue(new Error("db down"));
@@ -179,17 +173,21 @@ describe("a failed database call before the reply", () => {
     expect(db.linkCampaignToGuild).not.toHaveBeenCalled();
   });
 
-  it("/skip-recapper without a campaign gets the fallback when the channel lookup fails", async () => {
-    db.getCampaignRemindersForChannel.mockRejectedValue(new Error("db down"));
+  it.each([
+    ["the membership check", () => db.getCampaignAccess],
+    ["the channel lookup", () => db.getCampaignRemindersForChannel],
+  ])("/skip-recapper fills in its deferred reply when %s fails", async (step, query) => {
+    query().mockRejectedValue(new Error("db down"));
     const interaction = fakeInteraction("skip-recapper");
-    interaction.options.getString = () => undefined as unknown as string;
+    if (step === "the channel lookup") {
+      interaction.options.getString = () => undefined as unknown as string;
+    }
 
     await runCommand(interaction, skipRecapper.handler as Handler);
 
-    expect(interaction.reply).toHaveBeenCalledExactlyOnceWith({
-      content: FALLBACK,
-      flags: MessageFlags.Ephemeral,
-    });
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith({ content: FALLBACK });
+    expect(db.skipCampaignRecapper).not.toHaveBeenCalled();
   });
 
   it.each([

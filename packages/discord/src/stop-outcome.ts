@@ -200,7 +200,14 @@ async function read(
 
 // The worker posts its own notice a minute after a run ends (NOTICE_DELAY_SECONDS
 // in @rainbot/db), or once the database is back.
-const SETTLE_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
+// So it is told quickly after a short failure, and a long one doesn't fill the log.
+const SETTLE_RETRY_DELAYS_MS = [
+  2_000,
+  5_000,
+  ...Array<number>(18).fill(10_000),
+  ...Array<number>(10).fill(60_000),
+  5 * 60_000,
+];
 
 // What each session's message says while the database isn't told yet.
 const telling = new Map<string, StopOutcome>();

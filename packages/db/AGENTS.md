@@ -18,6 +18,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `isRecapAssignmentCurrent` is the one rule for whether the stored recapper
   is still on duty (until 4 hours after their session starts); readers and
   `skipCampaignRecapper` check it rather than trusting `recapUserId` alone.
+  `skipCampaignRecapper` takes the assignment its caller means to skip: one
+  skipped already is answered the same way again, so repeating it is safe, and
+  any other than the current one is refused. `posted_session_at` is the session
+  whose reminder was posted last.
 - `schedule.ts` — pure, time-zone-aware weekly schedule math shared by the bot
   and the web app.
 - `queries.ts` — read queries used by web and workers.
