@@ -157,7 +157,8 @@ export interface StuckUpload extends WaitingUpload {
 export interface StuckUploads {
   uploads: StuckUpload[];
   // Why storage didn't list them: then nobody knows whether any are waiting.
-  error: string | null;
+  // "refused": Libby may not list the bucket.
+  error: { kind: "refused" | "slow" | "other"; said: string } | null;
 }
 
 // Stored uploads that still have no session after an hour, for the failures
@@ -165,17 +166,26 @@ export interface StuckUploads {
 export async function listStuckUploads(now: Date): Promise<StuckUploads> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_resolve, reject) => {
-    const error = new Error(`no answer within ${LIST_PATIENCE_MS / 1000} seconds`);
+    const error = new ListTimeoutError(`no answer within ${LIST_PATIENCE_MS / 1000} seconds`);
     timer = setTimeout(reject, LIST_PATIENCE_MS, error);
   });
   try {
     return { uploads: await Promise.race([findStuckUploads(now), late]), error: null };
   } catch (error) {
     console.error("[ingest] could not look for uploads without a session:", error);
-    return { uploads: [], error: String(error) };
+    return { uploads: [], error: { kind: listFailure(error), said: String(error) } };
   } finally {
     clearTimeout(timer);
   }
+}
+
+class ListTimeoutError extends Error {}
+
+function listFailure(error: unknown): "refused" | "slow" | "other" {
+  if (error instanceof ListTimeoutError) return "slow";
+  const status = (error as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata
+    ?.httpStatusCode;
+  return status === 401 || status === 403 ? "refused" : "other";
 }
 
 async function findStuckUploads(now: Date): Promise<StuckUpload[]> {
@@ -190,7 +200,12 @@ async function findStuckUploads(now: Date): Promise<StuckUpload[]> {
       ),
     ),
   );
-  const names = await getUploadCampaignNames(campaignIds.filter((id) => id !== null));
+  const names = await getUploadCampaignNames(campaignIds.filter((id) => id !== null)).catch(
+    (error: unknown) => {
+      console.error("[ingest] could not name the campaigns of waiting uploads:", error);
+      return new Map<string, string>();
+    },
+  );
   return stuck.map((upload, index) => {
     const id = campaignIds[index];
     const name = id && names.get(id);

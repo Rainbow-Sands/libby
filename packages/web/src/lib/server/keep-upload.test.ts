@@ -170,6 +170,9 @@ describe("uploadState", () => {
   });
 });
 
+const failure = (name: string, status?: number) =>
+  Object.assign(new Error(name), { name, $metadata: { httpStatusCode: status } });
+
 describe("listStuckUploads", () => {
   const now = new Date("2026-12-23T18:00:00Z");
   it("lists those that have waited over an hour, with their campaign", async () => {
@@ -190,12 +193,38 @@ describe("listStuckUploads", () => {
     });
   });
 
-  it("says so when storage refuses or doesn't answer, without holding up the page", async () => {
-    storage.listStoredUploads.mockRejectedValue(new Error("AccessDenied"));
-    expect(await listStuckUploads(now)).toEqual({ uploads: [], error: "Error: AccessDenied" });
+  it.each([
+    ["refused", failure("AccessDenied", 403)],
+    ["refused", failure("InvalidAccessKeyId", 401)],
+    ["other", failure("NoSuchBucket", 404)],
+    ["other", failure("InternalError", 500)],
+    ["other", new Error("connect ECONNREFUSED")],
+  ])("tells a listing that was %s: %s", async (kind, error) => {
+    storage.listStoredUploads.mockRejectedValue(error);
+    expect(await listStuckUploads(now)).toEqual({
+      uploads: [],
+      error: { kind, said: String(error) },
+    });
+  });
+
+  it("doesn't hold the page up for storage that is slow", async () => {
     storage.listStoredUploads.mockReturnValue(new Promise(() => undefined));
     const answer = listStuckUploads(now);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(await answer).toEqual({ uploads: [], error: "Error: no answer within 5 seconds" });
+    expect(await answer).toEqual({
+      uploads: [],
+      error: { kind: "slow", said: "Error: no answer within 5 seconds" },
+    });
+  });
+
+  it("lists them without their campaigns when the names can't be read", async () => {
+    const old = { sessionId: "room-old", since: new Date("2026-12-23T16:59:00Z") };
+    storage.listStoredUploads.mockResolvedValue([old]);
+    storage.readStoredUpload.mockResolvedValue(upload);
+    db.getUploadCampaignNames.mockRejectedValueOnce(new Error("database down"));
+    expect(await listStuckUploads(now)).toEqual({
+      uploads: [{ ...old, campaign: null }],
+      error: null,
+    });
   });
 });

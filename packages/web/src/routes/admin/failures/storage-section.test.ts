@@ -1,6 +1,6 @@
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
-import type { StuckUpload } from "$lib/server/keep-upload";
+import type { StuckUpload, StuckUploads } from "$lib/server/keep-upload";
 import { NO_OUTAGES, toFailureViews, toStorageOutageView } from "$lib/server/session-problems";
 
 vi.mock("$app/forms", () => ({ enhance: () => {} }));
@@ -39,7 +39,7 @@ function shown(
   waits: (typeof wait)[],
   outages: (typeof outage)[],
   uploads: StuckUpload[] = [],
-  uploadsError: string | null = null,
+  uploadsError: StuckUploads["error"] = null,
 ): string {
   const { body } = render(Page, {
     props: {
@@ -123,8 +123,12 @@ it("lists stored uploads that still have no session", () => {
   expect(shown([], [])).not.toContain("Uploads without a session");
 });
 
-it("says that nobody knows of waiting uploads when storage won't list them", () => {
-  const text = shown([], [], [], "AccessDenied");
-  expect(text).toMatch(/Uploads without a session Libby can't list the audio bucket.*AccessDenied/);
+it.each([
+  ["refused", "Libby can't list the audio bucket, .* are allowed to list it\\."],
+  ["slow", "Storage took too long to list .* Reload this page to check again\\. .* overloaded\\."],
+  ["other", "Libby couldn't list the audio bucket, .* can reach the storage"],
+] as const)("says that nobody knows of waiting uploads: %s", (kind, words) => {
+  const text = shown([], [], [], { kind, said: "what storage said" });
+  expect(text).toMatch(new RegExp(`Uploads without a session ${words}.*what storage said`));
   expect(text).not.toContain("Nothing needs a look.");
 });

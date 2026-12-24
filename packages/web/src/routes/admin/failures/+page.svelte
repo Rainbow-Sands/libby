@@ -158,12 +158,22 @@
       <h2 id="unlisted-heading">Uploads without a session</h2>
       <div class="problem kind-outage">
         <p class="reason first">
-          Libby can't list the audio bucket, so she can't tell whether any uploads are still waiting
-          for their session. Check that the web app and the worker are allowed to list it.
+          {#if data.uploadsError.kind === "slow"}
+            Storage took too long to list the audio bucket, so Libby can't tell whether any uploads
+            are still waiting for their session. Reload this page to check again. If it keeps
+            happening, check that storage isn't overloaded.
+          {:else if data.uploadsError.kind === "refused"}
+            Libby can't list the audio bucket, so she can't tell whether any uploads are still
+            waiting for their session. Check that the web app and the worker are allowed to list it.
+          {:else}
+            Libby couldn't list the audio bucket, so she can't tell whether any uploads are still
+            waiting for their session. Check that the web app can reach the storage and that the
+            bucket's name is right.
+          {/if}
         </p>
         <details class="raw">
           <summary>Raw error</summary>
-          <code>{data.uploadsError}</code>
+          <code>{data.uploadsError.said}</code>
         </details>
       </div>
     </section>

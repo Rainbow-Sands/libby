@@ -1220,9 +1220,10 @@ it("lists and counts uploads that still have no session, which nobody can mark h
 });
 
 it("says when storage won't list the uploads, unless it is known to be away", async () => {
-  uploads.listStuckUploads.mockResolvedValue({ uploads: [], error: "AccessDenied" });
+  const error = { kind: "refused", said: "AccessDenied" };
+  uploads.listStuckUploads.mockResolvedValue({ uploads: [], error });
   expect(await load(event(ADMIN))).toMatchObject({
-    uploadsError: "AccessDenied",
+    uploadsError: error,
     counts: { open: 1, all: 1 },
   });
   expect(await load(event(ADMIN, {}, "?show=handled"))).toMatchObject({ uploadsError: null });
