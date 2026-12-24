@@ -299,11 +299,12 @@ it("keeps the name of an upload sent again with another speaker", async () => {
 });
 
 const WRONG = "If those details were wrong, delete the session and upload it again.";
+const ASK = "If those details were wrong, ask the DM to delete the session, then upload it again.";
 const SAVED = { state: "saved", url: "/campaigns/c1/sessions/s1" };
 it.each([
   [SAVED, true, `${EARLIER} ${WRONG} Open the session`],
   // Players can't delete a session.
-  [SAVED, false, `${EARLIER} Open the session`],
+  [SAVED, false, `${EARLIER} ${ASK} Open the session`],
   [{ state: "pending" }, true, `${PENDING} ${EARLIER} Back to The Drowned Index`],
 ])("says that an earlier try arrived with other details (%j, %s)", async (state, may, text) => {
   await reopen(may);

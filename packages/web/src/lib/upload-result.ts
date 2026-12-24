@@ -36,6 +36,9 @@ export const EARLIER_DETAILS_KEPT =
 // For who may delete a session.
 export const EARLIER_DETAILS_WRONG =
   "If those details were wrong, delete the session and upload it again.";
+// For everyone else.
+export const EARLIER_DETAILS_WRONG_ASK =
+  "If those details were wrong, ask the DM to delete the session, then upload it again.";
 export const UPLOAD_NOT_SAVED =
   "Libby couldn't save the upload and is looking into it. Nothing was added to the campaign, so please try again in a moment.";
 export const UPLOAD_INTERRUPTED =
