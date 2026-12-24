@@ -58,6 +58,8 @@ import { warnAboutMissingFolders } from "./clip-folder.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createDatabaseFaults, createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
+import { noteRemovedClips } from "./removed-clips.ts";
+import { clipsToRemove } from "./stranger-clips.ts";
 import { readWaiting } from "./waiting-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
@@ -487,7 +489,7 @@ async function recoverSession(
     return;
   }
 
-  const [{ people, complete, noteError, lastClipAt }, control] = await Promise.all([
+  const [{ people, complete, note, noteError, lastClipAt }, control] = await Promise.all([
     listEarlierPeople(session.id, session.sessionDir),
     loadRecordingControl(session.campaignId).catch((error: unknown) => {
       console.error(`[recovery] could not read who may stop session ${session.id}:`, error);
@@ -555,6 +557,9 @@ async function recoverSession(
       throw new UnsurePeopleError("can't tell yet who was in the session");
     }
     console.log(`[recovery] ending session ${session.id}: only other people are there`);
+    // As the last process would have, had it lived to see that.
+    const strangersClips = note ? clipsToRemove(note, people) : [];
+    if (strangersClips.length > 0) noteRemovedClips(session.sessionDir, strangersClips, people);
     await close();
     void explainStrangers(bot, session);
     return;

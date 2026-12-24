@@ -801,6 +801,7 @@ export function attachRecordingSession(
     // Already ending: let that finish (recovery completes it if cut short).
     if (stopping && !suspending) return endSession().then(() => undefined);
     suspending ??= (async () => {
+      strangerClips.stillHere();
       stopListening();
       await Promise.allSettled(registrations);
       // Without abort, which kills ffmpeg and cuts the clip short: a clip still
@@ -1506,10 +1507,13 @@ export function attachRecordingSession(
   });
   // The campaign's members belong to the session whether or not they were there.
   let metRecord: RecordingControlRecord | null = null;
+  // Also those taken out of the campaign since.
+  const membersOnce = new Set<string>();
   const meetMembers = () => {
     const record = remembered.record();
     if (!record || record === metRecord) return;
     metRecord = record;
+    for (const id of [...record.memberIds, record.dmId]) if (id) membersOnce.add(id);
     company.meet(record.memberIds);
     if (record.dmId) company.meet([record.dmId]);
   };
@@ -1524,7 +1528,17 @@ export function attachRecordingSession(
   };
 
   const unseen = trackUnseenClips(company.knows);
-  const strangerClips = trackStrangerClips(sessionDir, company.knows);
+  const strangerClips = trackStrangerClips(sessionDir, {
+    knows: company.knows,
+    // Nobody can tell guests from members before those are known. A session that
+    // was never in voice isn't resumed, and its folder goes at once.
+    guests: () => {
+      if (!session.inVoice) return [];
+      meetMembers();
+      return metRecord && [...company.people()].filter((id) => !membersOnce.has(id));
+    },
+    removable: () => (everyoneKnown ? unseen.ofStrangers() : []),
+  });
 
   // A clip the last process left may not say yet whose it is. That is asked
   // again, also while recording: later it decides about people whom nobody saw
@@ -1664,6 +1678,7 @@ export function attachRecordingSession(
           forgetStartUnderway(sessionDir);
           session.inVoice = true;
           session.startedAt = unsavedStart ?? new Date();
+          strangerClips.update();
           markJoined(null);
         },
     onLost: (reason) => {
@@ -1701,6 +1716,7 @@ export function attachRecordingSession(
     label: `${guildId}:${sessionId}`,
     inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
     beat: async () => {
+      strangerClips.stillHere();
       const joinedAt = unsavedStart;
       const recording = await recordRecordingHeartbeat(sessionId, runId, {
         channelId: channelWatch.channelId,
@@ -1724,7 +1740,10 @@ export function attachRecordingSession(
 
   // After the channel watch, which follows the bot if it was moved meanwhile.
   const stopWatchingGateway = watchGatewaySessions(client, guildId, {
-    onLost: () => unseen.gatewayLost(),
+    onLost: () => {
+      unseen.gatewayLost();
+      strangerClips.update();
+    },
     onReplayed: unseen.gatewayBack,
     onGuildGone: voice.guildGone,
     onVoiceReplaced: (inChannel, lostAt) => {

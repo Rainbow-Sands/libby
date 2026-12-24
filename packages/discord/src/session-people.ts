@@ -1,7 +1,7 @@
 import { getSessionPeople } from "@rainbot/db";
 import { listSidecarSpeakers } from "./clip-files.ts";
 import { isRecordingsDiskMissing } from "./clip-folder.ts";
-import { readStrangerClips } from "./stranger-clips.ts";
+import { readStrangerNote, type StrangerNote } from "./stranger-clips.ts";
 
 // How often, and how many times, it is tried again to find out who was in a
 // session before a restart, while someone waits whom nobody knows: about 13
@@ -22,12 +22,14 @@ export interface EarlierPeople {
   // Why the note of strangers' clips couldn't be read: then nobody counts for
   // having a clip.
   noteError?: unknown;
+  note: StrangerNote | null;
   // In ms since 1970, 0 without a clip.
   lastClipAt: number;
 }
 
 // The people of a session from before this process: everyone who has a clip,
-// in Postgres or only on disk so far, and the campaign's members. `own` are the
+// in Postgres or only on disk so far, the campaign's members, and the guests the
+// last process saw there. `own` are the
 // clips this process began, which may be a stranger's. Their times can't tell, as
 // the clock may have been set since. Nor does someone count whose clips the last
 // process began without knowing who they were (stranger-clips.ts).
@@ -36,20 +38,21 @@ export async function listEarlierPeople(
   sessionDir: string,
   own: ReadonlySet<string> = new Set(),
 ): Promise<EarlierPeople> {
-  let strangers: { has: (segmentId: string) => boolean };
+  let note: StrangerNote | null = null;
   let noteError: unknown = null;
   try {
-    strangers = readStrangerClips(sessionDir);
+    note = readStrangerNote(sessionDir);
   } catch (error) {
     console.error(`[session] could not read whose clips in ${sessionDir} are a stranger's:`, error);
-    strangers = { has: () => true };
     noteError = error;
   }
+  const strangers = note?.strangers ?? { has: () => true };
   // The files first: a clip registered meanwhile is then in the database.
   const unregistered = await listSidecarSpeakers(sessionDir, own, strangers);
   const { userIds, lastClipAt, recordingsDisk } = await getSessionPeople(sessionId, own, strangers);
   return {
-    people: new Set([...userIds, ...unregistered.userIds]),
+    people: new Set([...userIds, ...unregistered.userIds, ...(note?.guests ?? [])]),
+    note,
     ...(noteError !== null && { noteError }),
     complete: noteError === null && unregistered.complete && !lacksDisk(sessionDir, recordingsDisk),
     lastClipAt: Math.max(lastClipAt?.getTime() ?? 0, unregistered.lastClipAt?.getTime() ?? 0),
