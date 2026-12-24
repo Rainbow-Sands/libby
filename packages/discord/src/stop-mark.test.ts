@@ -150,6 +150,29 @@ it("goes by the good one of two marks", () => {
   expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
 });
 
+// Otherwise a stranger's clip that only the unread list names would be kept.
+it("waits for a list of clips to remove that went to the other folder", () => {
+  const inTheWay = path.join(dir("s1"), "removed-clips.json.tmp");
+  mkdirSync(inTheWay, { recursive: true });
+  noteRemovedClips(dir("s1"), ["c1"], ["al"]);
+  rmSync(inTheWay, { recursive: true });
+  expect(readdirSync(dir("s1"))).toEqual([]);
+  chmodSync(other(), 0o000);
+  try {
+    expect(() => readRemovedClips(dir("s1"))).toThrow("EACCES");
+  } finally {
+    chmodSync(other(), 0o700);
+  }
+  expect(readRemovedClips(dir("s1"))).toEqual(["c1"]);
+});
+
+it("waits for the session's own list, though the other folder has one", () => {
+  mkdirSync(path.join(dir("s1"), "removed-clips.json"), { recursive: true });
+  mkdirSync(other(), { recursive: true });
+  writeFileSync(path.join(other(), "removed-clips.json"), '["c1"]');
+  expect(() => readRemovedClips(dir("s1"))).toThrow("EISDIR");
+});
+
 it("counts a list of clips to remove as damaged when one of two is", () => {
   noteRemovedClips(dir("s1"), ["c1"], ["al"]);
   for (const [bad, good] of [
