@@ -105,16 +105,13 @@ export async function listOrphanedAudioObjects(
     insert into ${orphanedObjects} (kind, object_key)
     select 'audio', listed.object_key
     from jsonb_array_elements_text(${JSON.stringify(objectKeys)}::jsonb) as listed(object_key)
-    where not exists (
-      select 1 from ${orphanedObjects}
-      where ${orphanedObjects.kind} = 'audio' and ${orphanedObjects.bucket} is null
-        and ${orphanedObjects.objectKey} = listed.object_key
-    )
   `);
 }
 
-// Lists an audio object for removal, once: a key already waiting is left as
-// it is. Takes the caller's transaction when there is one.
+// Lists an audio object for removal, also when its key is listed already: the sweep
+// may be about to drop that entry, since the object was in use or has just been
+// deleted, and this request would be lost with it. Deleting one twice does no harm.
+// Takes the caller's transaction when there is one.
 export async function listOrphanedAudioObject(
   objectKey: string,
   tx: DatabaseTransaction | typeof db = db,

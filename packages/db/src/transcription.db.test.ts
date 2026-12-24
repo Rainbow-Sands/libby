@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { setTimeout as pause } from "node:timers/promises";
+import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { parkSegment } from "./billing-waits.ts";
 import { db } from "./client.ts";
@@ -15,6 +16,7 @@ import {
   finishClosingSession,
   markSegmentAudioFailed,
   registerRecordingSegment,
+  removeRecordedSegments,
 } from "./recording.ts";
 import { clearProcessingRunWait, interruptProcessingRunWait } from "./run-waiting.ts";
 import { sessionArtifacts, processingRuns, sessions, sessionSegments } from "./schema.ts";
@@ -630,6 +632,72 @@ describe("re-transcribing a session", () => {
     await expect(
       startTranscriptRegeneration(recording.sessionId, [clipRef("clip-1")]),
     ).rejects.toThrow("already being processed");
+  });
+});
+
+async function expectRemoved(sessionId: string, runId: string) {
+  expect(await segment(sessionId, "stranger")).toMatchObject({
+    audioStatus: "discarded",
+    transcriptionStatus: null,
+    transcriptionJobId: null,
+    transcript: null,
+  });
+  const queued = (await jobs(JOB_QUEUES.transcribeSegment)).filter(
+    (job) => job.data.runId === runId,
+  );
+  expect(queued.map((job) => job.data.segmentId)).toEqual(["kept"]);
+}
+
+describe("transcribing again while clips are removed", () => {
+  async function finished() {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    for (const id of ["kept", "stranger"]) {
+      await recordClip(recording, id);
+      await transcribeClip(sessionId, id);
+    }
+    await closeSession(recording);
+    await failProcessingRun(runId, "the recap failed");
+    return { sessionId, refs: await getAudioSegmentRefs(sessionId) };
+  }
+
+  it("leaves out one removed since the list was read", async () => {
+    const { sessionId, refs } = await finished();
+    expect(refs).toHaveLength(2);
+    await removeRecordedSegments(sessionId, [clipRef("stranger")], "a stranger");
+    await expectRemoved(sessionId, await startTranscriptRegeneration(sessionId, refs));
+  });
+
+  it("leaves out one that is being removed as it starts", async () => {
+    const { sessionId, refs } = await finished();
+    let started: Promise<string>;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`update session_segments
+        set audio_status = 'discarded', transcription_status = null,
+          transcription_job_id = null, transcript = null
+        where session_id = ${sessionId} and segment_id = 'stranger'`);
+      started = startTranscriptRegeneration(sessionId, refs);
+      await pause(200);
+    });
+    await expectRemoved(sessionId, await started!);
+  });
+
+  it("transcribes only the clips it was given", async () => {
+    const { sessionId, refs } = await finished();
+    const kept = refs.filter((ref) => ref.segmentId === "kept");
+    const runId = await startTranscriptRegeneration(sessionId, kept);
+    expect((await segment(sessionId, "kept"))!.transcriptionRunId).toBe(runId);
+    expect((await segment(sessionId, "stranger"))!.transcriptionStatus).toBe("completed");
+  });
+
+  it("starts nothing when all of them were removed", async () => {
+    const { sessionId, refs } = await finished();
+    await removeRecordedSegments(sessionId, refs, "strangers");
+    await expect(startTranscriptRegeneration(sessionId, refs)).rejects.toThrow(
+      "has no recorded audio metadata",
+    );
+    expect(await session(sessionId)).toMatchObject({ status: "failed", activeRunId: null });
+    expect(await runsOf(sessionId)).toHaveLength(1);
   });
 });
 

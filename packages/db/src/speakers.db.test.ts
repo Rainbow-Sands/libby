@@ -238,10 +238,13 @@ describe("room recordings", () => {
       { kind: "artifact", objectKey: sample("turn-00001") },
       { kind: "artifact", objectKey: sample("turn-00003") },
       { kind: "artifact", objectKey: sample("turn-00001", "deleted") },
+      // In a bucket of its own it is another file.
+      { kind: "audio", bucket: "old", objectKey: clips[0]!.audioObjectKey },
+      { kind: "artifact", bucket: "old", objectKey: sample("turn-00001") },
     ]);
 
     const listed = await listOrphanedObjects();
-    expect(listed).toHaveLength(7);
+    expect(listed).toHaveLength(9);
     const unused = await forgetUsedObjects(listed);
     expect(unused.map((object) => object.objectKey).toSorted()).toEqual(
       [
@@ -249,8 +252,11 @@ describe("room recordings", () => {
         audio("activations/turn-00009.ogg"),
         sample("turn-00003"),
         sample("turn-00001", "deleted"),
+        clips[0]!.audioObjectKey,
+        sample("turn-00001"),
       ].toSorted(),
     );
+    expect(unused.filter((object) => object.bucket === "old")).toHaveLength(2);
     expect(await listOrphanedObjects()).toEqual(unused);
   });
 

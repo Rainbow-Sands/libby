@@ -1420,7 +1420,6 @@ export async function startTranscriptRegeneration(
       .for("update");
     if (!session) throw new Error(`Session ${sessionId} was not found`);
     if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
-    if (refs.length === 0) throw new Error(`Session ${sessionId} has no recorded audio metadata`);
 
     await tx.insert(processingRuns).values({
       id: runId,
@@ -1431,49 +1430,44 @@ export async function startTranscriptRegeneration(
     });
 
     await noteGapsBeforeRun(tx, sessionId);
-    // Every clip is written and enqueued in a few statements rather than two
-    // per clip, which matters for long sessions on a distant database.
-    const segments = refs.map((ref) => ({
-      sessionId,
-      segmentId: ref.segmentId,
-      audioObjectKey: ref.audioObjectKey,
-      recordedAt: ref.timestamp,
-      userId: ref.userId,
-      username: ref.username,
-      audioStatus: "ready" as const,
-      transcriptionRunId: runId,
-      transcriptionStatus: "pending" as const,
-      transcriptionJobId: randomUUID(),
-    }));
-    for (let start = 0; start < segments.length; start += 500) {
-      await tx
-        .insert(sessionSegments)
-        .values(segments.slice(start, start + 500))
-        .onConflictDoUpdate({
-          target: [sessionSegments.sessionId, sessionSegments.segmentId],
-          set: {
-            audioObjectKey: sql`excluded.audio_object_key`,
-            recordedAt: sql`excluded.recorded_at`,
-            userId: sql`excluded.user_id`,
-            // A clip without a username keeps the one it has.
-            username: sql`coalesce(excluded.username, ${sessionSegments.username})`,
-            audioStatus: "ready",
-            transcriptionRunId: runId,
-            transcriptionStatus: "pending",
-            transcriptionJobId: sql`excluded.transcription_job_id`,
-            transcribedAt: earlierTranscribedAt(),
-            error: null,
-            updatedAt: new Date(),
-          },
-        });
+    // In one statement, as a long session has thousands of clips. One that was
+    // removed since the caller read them (removeRecordedSegments) stays removed.
+    const ids = JSON.stringify(refs.map((ref) => ref.segmentId));
+    const segments = await tx
+      .update(sessionSegments)
+      .set({
+        transcriptionRunId: runId,
+        transcriptionStatus: "pending",
+        transcriptionJobId: sql`gen_random_uuid()`,
+        transcribedAt: earlierTranscribedAt(),
+        error: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          eq(sessionSegments.audioStatus, "ready"),
+          sql`${sessionSegments.segmentId} in (select jsonb_array_elements_text(${ids}::jsonb))`,
+        ),
+      )
+      .returning({
+        segmentId: sessionSegments.segmentId,
+        jobId: sessionSegments.transcriptionJobId,
+        recordedAt: sessionSegments.recordedAt,
+      });
+    // Throwing rolls back the run inserted above.
+    if (segments.length === 0) {
+      throw new Error(`Session ${sessionId} has no recorded audio metadata`);
     }
     await enqueueJobs(
       tx,
       JOB_QUEUES.transcribeSegment,
-      segments.map(({ segmentId, transcriptionJobId: jobId }) => ({
-        id: jobId,
-        data: { jobId, sessionId, runId, segmentId },
-      })),
+      segments
+        .toSorted((one, two) => one.recordedAt.localeCompare(two.recordedAt))
+        .map(({ segmentId, jobId }) => ({
+          id: jobId!,
+          data: { jobId: jobId!, sessionId, runId, segmentId },
+        })),
     );
 
     await tx

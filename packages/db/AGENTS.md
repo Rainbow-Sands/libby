@@ -44,7 +44,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   doesn't restart)
   (`LATE_CLIP_MESSAGE`), a gap an admin's "Transcribe N failed clips" picks up. Only a
   discarded clip, one of another run, or one whose row is gone is
-  `refused`; its object is listed in `orphaned_objects` once
+  `refused`; its object is listed in `orphaned_objects`
   (`listOrphanedAudioObject`; for a row that is gone, by the worker when
   storage won't delete the upload) and the recorder deletes its copies. A clip already `ready` is `saved`, never
   refused, so a retried call never deletes accepted audio.
@@ -71,7 +71,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   attempt takes over 10 seconds; the bot's other queries may take 30, so
   hung clips would otherwise use up the connections heartbeats need.
   `removeRecordedSegments` discards clips that should not have been recorded,
-  whatever their state, and lists their audio in `orphaned_objects`.
+  whatever their state, and lists their audio in `orphaned_objects`. A discarded
+  clip never comes back: whatever changes a clip's status asks for the status it had
+  in the same statement, or locks the clip first.
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
