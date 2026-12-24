@@ -345,6 +345,39 @@ describe("the gaps of a published transcript", () => {
     expect(await running()).toEqual([null]);
   });
 
+  it.each([
+    ["is unknown", null],
+    ["doesn't name it", []],
+  ])("include a clip whose audio was lost when the list %s", async (_list, gapSegmentIds) => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    await recordClip(recording, "clip-1", 1);
+    await transcribeClip(sessionId, "clip-1");
+    await registerRecordingSegment(sessionId, runId, clipRef("clip-2", 2));
+    await markSegmentAudioFailed(sessionId, runId, "clip-2", "disk away", clipEnd(2));
+    await beginClosingSession(sessionId, runId);
+    await finishClosingSession(sessionId, runId);
+    await publish(sessionId, runId);
+    await db.update(sessionArtifacts).set({ gapSegmentIds });
+    expect(await gaps(sessionId)).toMatchObject({ clips: 1, transcribed: 0 });
+  });
+
+  // Its transcription never failed, unlike a lost clip's: only its audio says so.
+  it.each([
+    ["is unknown", null],
+    ["doesn't name it", []],
+  ])("include a track that was gone when the list %s", async (_list, gapSegmentIds) => {
+    const { sessionId, first } = await uploadWithoutPip();
+    await publish(sessionId, first);
+    expect((await segment(sessionId, "track-02"))!).toMatchObject({
+      audioStatus: "failed",
+      transcriptionStatus: null,
+    });
+    await db.update(sessionArtifacts).set({ gapSegmentIds });
+    expect(await listSessionProblems()).toMatchObject([{ kind: "partial", unsplitTracks: 1 }]);
+    expect(await countOpenSessionProblems()).toBe(1);
+  });
+
   it("include a clip that was saved too late, until a run has published it", async () => {
     const recording = await startRecording();
     const { sessionId, runId } = recording;
