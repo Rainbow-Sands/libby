@@ -384,6 +384,15 @@ export {
   type UnusedClipsProblem,
 } from "./unused-clips.ts";
 export {
+  getSessionsWithUndeletedClips,
+  listUndeletedClips,
+  markUndeletedClipsHandled,
+  reopenUndeletedClips,
+  saveUndeletedClips,
+  type FoundUndeletedClips,
+  type UndeletedClipsProblem,
+} from "./undeleted-clips.ts";
+export {
   restartStuckRun,
   restartStuckWorldUpdate,
   stopLostRecording,

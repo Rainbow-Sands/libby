@@ -18,6 +18,8 @@ const db = vi.hoisted(() => ({
   getOverdueClips: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(),
   saveUnusedClips: vi.fn(),
+  getSessionsWithUndeletedClips: vi.fn(async () => []),
+  saveUndeletedClips: vi.fn(),
   LOST_CLIP_MESSAGE: "lost",
   markSegmentAudioFailed: vi.fn(),
   startLateClipTranscription: vi.fn(),

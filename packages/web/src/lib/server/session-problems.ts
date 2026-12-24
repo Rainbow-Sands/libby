@@ -9,6 +9,7 @@ import {
   type StorageOutage,
   type StoppedCampaignWork,
   type StuckWorldUpdate,
+  type UndeletedClipsProblem,
   type UnusedClipsProblem,
 } from "@rainbot/db";
 import { keptUntil } from "$lib/audio-kept";
@@ -78,6 +79,8 @@ export interface ProblemView {
   // (listStuckWorldUpdates). Restarting it is the fix, so it is never marked
   // handled.
   // "unused": the Discord bot keeps clips it couldn't use (listUnusedClips).
+  // "undeleted": the Discord bot can't delete clips that may be of somebody from
+  // outside the session (listUndeletedClips).
   // "links-stopped", "backfill-stopped": the campaign's recap links or recap
   // rewrites gave up (listStoppedWork), at this session. Starting them again
   // is the fix, so they are never marked handled.
@@ -88,9 +91,10 @@ export interface ProblemView {
     | "world"
     | "world-stuck"
     | "unused"
+    | "undeleted"
     | "links-stopped"
     | "backfill-stopped";
-  // A "names" problem's own label, when it is more than old names.
+  // This entry's own label, instead of its kind's.
   label?: string;
   runId: string;
   campaignId: string;
@@ -111,11 +115,13 @@ export interface ProblemView {
   worldRetry: boolean;
   // What to change before running a real failure again.
   fix: FailureFix | null;
-  // Where an "unused" entry's clips are, on the bot's computer.
+  // Where an "unused" or "undeleted" entry's clips are, on the bot's computer.
   folder?: string;
   // How long the audio a retry needs is there, or that it is gone, while there
   // is a limit on audio.
   audio?: string | null;
+  // What the names of an "undeleted" entry's files start with, to end its fix with.
+  clipIds?: string[];
   // A hold's "Fix in AI providers" link: the hold clears itself once the
   // setting is fixed, so it has no other action.
   fixHref: string | null;
@@ -761,6 +767,50 @@ export function toUnusedClipsView(unused: UnusedClipsProblem): ProblemView {
   };
 }
 
+// Clips the Discord bot can't delete, of people who may not have been part of the
+// session. Their ids are listed, as other people's clips may lie beside them.
+export function toUndeletedClipsView(undeleted: UndeletedClipsProblem): ProblemView {
+  const { segmentIds } = undeleted;
+  const one = segmentIds.length === 1;
+  return {
+    key: `undeleted:${undeleted.sessionId}`,
+    kind: "undeleted",
+    ...(one ? {} : { label: "Clips not deleted" }),
+    runId: "",
+    campaignId: undeleted.campaignId,
+    campaignName: undeleted.campaignName,
+    sessionId: undeleted.sessionId,
+    session: {
+      title: undeleted.sessionTitle,
+      number: undeleted.sessionNumber,
+      startedAt: undeleted.sessionStartedAt,
+    },
+    sessionHref: `/campaigns/${undeleted.campaignId}/sessions/${undeleted.sessionId}`,
+    sessionStartedAt: undeleted.sessionStartedAt,
+    at: undeleted.since,
+    step: null,
+    reason: one
+      ? "Libby can't delete 1 clip from this session. It may hold the voice of someone who wasn't part of the session, so she left it out, but the file is still on her disk."
+      : `Libby can't delete ${segmentIds.length} clips from this session. They may hold the voice of someone who wasn't part of the session, so she left them out, but the files are still on her disk.`,
+    error: null,
+    retry: null,
+    worldRetry: false,
+    fix: {
+      text: "Check that the disk on the computer Libby's Discord bot runs on isn't damaged or read-only, and that the bot is allowed to delete files in the folder below. If the bot runs in Docker, the folder is inside its container.",
+      href: null,
+      label: null,
+      also: one
+        ? "Libby keeps trying, and this entry goes away once the file is gone. If it still won't go, delete the file yourself. Its name starts with:"
+        : "Libby keeps trying, and this entry goes away once the files are gone. If they still won't go, delete the files yourself. Their names start with:",
+    },
+    folder: undeleted.sessionDir,
+    clipIds: segmentIds,
+    fixHref: null,
+    handledAt: undeleted.handledAt,
+    handledBy: undeleted.handledBy,
+  };
+}
+
 const rewriteConfirm = (campaign: string) =>
   `Have Libby rewrite ${campaign}'s older recaps, oldest first, so those sessions can join the world? Every session from before session notes gets a new recap in place of its old one.`;
 
@@ -881,7 +931,7 @@ function heldSessions(
 }
 
 // Every problem, failed or stuck world update, settings hold and session with
-// unused clips for the failures page,
+// unused or undeleted clips for the failures page,
 // newest first. A session held once per stage is listed once, and not at all
 // when it is listed as failed or stuck. Holds for an outage are listed under the outage
 // instead (toOutageViews).
@@ -897,6 +947,7 @@ export function toFailureViews(
   maxHold: string,
   unused: UnusedClipsProblem[] = [],
   stoppedWork: StoppedCampaignWork[] = [],
+  undeleted: UndeletedClipsProblem[] = [],
 ): ProblemView[] {
   const handled = new Map(worldUpdates.handled.map((entry) => [entry.sessionId, entry]));
   const stuck = worldUpdates.stuck ?? [];
@@ -908,6 +959,7 @@ export function toFailureViews(
     ),
     ...stuck.map((update) => toStuckWorldUpdateView(update, now)),
     ...unused.map(toUnusedClipsView),
+    ...undeleted.map(toUndeletedClipsView),
     ...stoppedWork.map(toStoppedWorkView),
     ...heldSessions(waits, "settings", listed).map((wait) => toHoldView(wait, now)),
     ...heldSessions(waits, "storage-object", listed).map((wait) =>

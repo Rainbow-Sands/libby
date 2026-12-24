@@ -20,6 +20,7 @@
     world: "World update failed",
     "world-stuck": "World update stuck",
     unused: "Unused clips",
+    undeleted: "Clip not deleted",
     "links-stopped": "Recap links stopped",
     "backfill-stopped": "Recap rewrite stopped",
   } as const;
@@ -402,7 +403,7 @@
                   ? "Waiting since"
                   : problem.kind === "partial"
                     ? "Finished"
-                    : problem.kind === "unused"
+                    : problem.kind === "unused" || problem.kind === "undeleted"
                       ? "Found"
                       : "Failed"}
               <LocalTime value={problem.at} format={ago} /></span
@@ -424,6 +425,11 @@
               {#if problem.fix.href}<a href={problem.fix.href}>{problem.fix.label}</a>{/if}
             </p>
             {#each problem.fix.also?.split("\n\n") ?? [] as paragraph}<p class="fix">{paragraph}</p>{/each}
+            {#if problem.clipIds}
+              <ul class="clip-ids">
+                {#each problem.clipIds as id (id)}<li><code class="url">{id}</code></li>{/each}
+              </ul>
+            {/if}
           {/if}
           {#if problem.folder && !problem.handledAt}
             <p class="fix"><strong>Folder:</strong> <code class="url">{problem.folder}</code></p>
@@ -574,6 +580,11 @@
     font-family: var(--font-mono);
     font-size: 0.85rem;
     overflow-wrap: anywhere;
+  }
+  .clip-ids {
+    margin: 0.25rem 0 0;
+    padding: 0;
+    list-style: none;
   }
   .next-check {
     margin: 0.4rem 0 0;
