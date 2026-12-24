@@ -1,7 +1,7 @@
-import { getSessionPeople } from "@rainbot/db";
-import { listSidecarSpeakers } from "./clip-files.ts";
+import { getClipStarts, getSessionPeople } from "@rainbot/db";
+import { listSidecarSpeakers, listSidecarStarts } from "./clip-files.ts";
 import { isRecordingsDiskMissing } from "./clip-folder.ts";
-import { readStrangerNote, type StrangerNote } from "./stranger-clips.ts";
+import { clipsToRemove, readStrangerNote, type StrangerNote } from "./stranger-clips.ts";
 
 // How often, and how many times, it is tried again to find out who was in a
 // session before a restart, while someone waits whom nobody knows: about 13
@@ -57,6 +57,29 @@ export async function listEarlierPeople(
     complete: noteError === null && unregistered.complete && !lacksDisk(sessionDir, recordingsDisk),
     lastClipAt: Math.max(lastClipAt?.getTime() ?? 0, unregistered.lastClipAt?.getTime() ?? 0),
   };
+}
+
+// Which clips of the last process go, now that only other people than `people` are
+// there. The note may be older than the last clip, when the disk didn't take a newer
+// one. So a clip that somebody of the session talked after stays whatever it says.
+export async function listStrangersClips(
+  sessionId: string,
+  sessionDir: string,
+  note: StrangerNote,
+  people: ReadonlySet<string>,
+): Promise<string[]> {
+  const named = clipsToRemove(note, people);
+  if (named.length === 0) return [];
+  // The files first: a clip registered meanwhile is then in the database.
+  const unregistered = await listSidecarStarts(sessionDir);
+  if (!unregistered) return [];
+  const starts = [...unregistered, ...(await getClipStarts(sessionId))];
+  const startOf = new Map(starts.map((clip) => [clip.segmentId, Date.parse(clip.recordedAt)]));
+  const lastOfPeople = Math.max(
+    ...starts.filter(({ userId }) => people.has(userId)).map((clip) => Date.parse(clip.recordedAt)),
+  );
+  // Never true without both times.
+  return named.filter((segmentId) => (startOf.get(segmentId) ?? NaN) > lastOfPeople);
 }
 
 // Also with a folder for clips there: it may be one left on the mount point. A

@@ -211,6 +211,14 @@ export const fakeDb = {
       lastClipAt: null,
       recordingsDisk: database.recordingsDisk,
     }),
+  getClipStarts: () =>
+    answer(
+      [...database.rows.values()].map(({ segmentId, userId, timestamp }) => ({
+        segmentId,
+        userId,
+        recordedAt: timestamp,
+      })),
+    ),
   saveRecordingChannel: () => answer(undefined),
   isRecordingOpen: (id: string) => answer(statusOf(id) === "recording"),
   isRecordedElsewhere: () => answer(false),

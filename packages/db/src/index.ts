@@ -283,6 +283,8 @@ export {
   getRecordingNotice,
   setRecordingNoticeMessage,
   getSessionPeople,
+  getClipStarts,
+  type ClipStart,
   isRecordingOpen,
   isRecordedElsewhere,
   saveRecordingChannel,

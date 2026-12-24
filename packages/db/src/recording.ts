@@ -974,6 +974,25 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
   }));
 }
 
+export interface ClipStart {
+  segmentId: string;
+  userId: string;
+  // ISO, by the recorder's clock.
+  recordedAt: string;
+}
+
+/** Who began each of the session's clips, and when, empty ones too. */
+export async function getClipStarts(sessionId: string): Promise<ClipStart[]> {
+  return db
+    .select({
+      segmentId: sessionSegments.segmentId,
+      userId: sessionSegments.userId,
+      recordedAt: sessionSegments.recordedAt,
+    })
+    .from(sessionSegments)
+    .where(eq(sessionSegments.sessionId, sessionId));
+}
+
 // Every clip's audio status, so the recorder can tell which local clip files
 // are safe to delete, and the reason a clip was discarded or failed.
 export async function getSegmentAudioStatuses(

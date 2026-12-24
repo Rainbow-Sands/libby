@@ -414,7 +414,10 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   passed. Once her own leave was heard, `join()`, after which people are told that she
   records, waits until Discord has put her back. When
   5s pass before she was ever in voice, she only says that she couldn't get in
-  (`NO_ANSWER_REASON`), as nobody may have disconnected her. A removal
+  (`NO_ANSWER_REASON`), as nobody may have disconnected her. One removal goes unnoticed:
+  one that Discord handles before her own leave from the last recording, when a new one has
+  been asked for already. That leave then changes nothing, so she hears the same as without
+  a removal, and records. A removal after she was let in for the new recording ends it. A removal
   during a gateway outage is heard only if the gateway resumes its session.
   Even a drop of seconds can start a new session instead, which lists who is in
   voice but not what was missed (`watchGatewaySessions`). If the server isn't
@@ -483,7 +486,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   members, past ones included), who count as the session's people, and the clips that go
   if only strangers are found (`ofStrangers`). Recovery removes those when it finds only
   strangers within 2 minutes of the last process, measured by the computer's uptime
-  (the clock can only make it longer); otherwise they stay. While the campaign's members can't
+  (the clock can only make it longer); otherwise they stay. So does a clip that began before
+  the last clip of one of the session's people, whatever the note says, since the disk may
+  have refused a newer one (`listStrangersClips`). While the campaign's members can't
   be read, the guests noted before stay and no clip may go, and an old note that names
   a clip which stays by now is deleted when the disk takes no new one. The message after a restart names the campaign, and is
   posted once in a crash loop: a file beside the clips (`restart-note.ts`)

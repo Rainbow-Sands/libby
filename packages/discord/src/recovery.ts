@@ -59,9 +59,8 @@ import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createDatabaseFaults, createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
 import { noteRemovedClips } from "./removed-clips.ts";
-import { clipsToRemove } from "./stranger-clips.ts";
 import { readWaiting } from "./waiting-note.ts";
-import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
+import { listEarlierPeople, listStrangersClips, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 import { loadRecordingControl, recordingControlCheck } from "./commands/recording-control.ts";
 import { noteUnusedClips, type ClosedSessionDir } from "./unused-clips.ts";
@@ -558,7 +557,9 @@ async function recoverSession(
     }
     console.log(`[recovery] ending session ${session.id}: only other people are there`);
     // As the last process would have, had it lived to see that.
-    const strangersClips = note ? clipsToRemove(note, people) : [];
+    const strangersClips = note
+      ? await listStrangersClips(session.id, session.sessionDir, note, people)
+      : [];
     if (strangersClips.length > 0) noteRemovedClips(session.sessionDir, strangersClips, people);
     await close();
     void explainStrangers(bot, session);
