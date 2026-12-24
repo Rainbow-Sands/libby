@@ -9,6 +9,7 @@ const recording = vi.hoisted(() => ({ getActiveSessions: vi.fn() }));
 vi.mock("./recording.ts", () => recording);
 
 const { nameRecordingsDisk } = await import("./clip-folder.ts");
+const { noteRemovedClips } = await import("./removed-clips.ts");
 const { noteAllUnusedClips } = await import("./unused-clips.ts");
 
 let root: string;
@@ -52,6 +53,20 @@ describe("noteAllUnusedClips", () => {
     recording.getActiveSessions.mockReturnValue([{ sessionId: "live" }]);
     await noteAllUnusedClips(root);
     expect(saved()).toEqual({ s1: ["a", "b", "b-1234"], s2: ["c"] });
+  });
+
+  it("leaves out a stranger's that is still to be deleted, and nobody else's", async () => {
+    const files = ["stranger.ogg", "stranger-7.ogg", "stranger2.ogg", "player.ogg", "player-7.ogg"];
+    await setAside("s1", ...files);
+    noteRemovedClips(dir("s1"), ["stranger", "deleted"], ["alice"]);
+    // Nobody knows whose these are, and they are kept.
+    await setAside("damaged", "a.ogg");
+    await writeFile(path.join(dir("damaged"), "removed-clips.json"), '["a');
+    // It may name some, once it can be read.
+    await setAside("unreadable", "a.ogg");
+    await mkdir(path.join(dir("unreadable"), "removed-clips.json"));
+    await noteAllUnusedClips(root);
+    expect(saved()).toEqual({ s1: ["player", "player-7", "stranger2"], damaged: ["a"] });
   });
 
   it("says that none are left once the folder is empty or gone", async () => {

@@ -403,7 +403,7 @@ describe("failed sessions", () => {
       problem({
         ...partial,
         unsplitTracks: 1,
-        clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
+        clipFailures: { goneTracks: [{ username: "Morgan", player: "track-01", hasMore: false }] },
       }),
       now,
     );
@@ -420,7 +420,7 @@ describe("failed sessions", () => {
         ...partial,
         failedClips: 2,
         gaps,
-        clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
+        clipFailures: { goneTracks: [{ username: "Morgan", player: "track-01", hasMore: false }] },
       }),
       now,
     );

@@ -22,7 +22,7 @@ const fixFor = (storageClips: number, retryableClips = storageClips) =>
 const nothingLeft = (players: (string | null)[]) =>
   describeSessionFailure("No clip could be transcribed", {
     retryableClips: 0,
-    goneTracks: players.map((username) => ({ username, hasMore: false })),
+    goneTracks: players.map((username, i) => ({ username, player: `${i}`, hasMore: false })),
   });
 const notFoundFix = (bucket: string) =>
   `The storage answered, but the audio isn't in ${bucket}. Check that S3_BUCKET_AUDIO names the right bucket. If it does, a rule there may have deleted the audio because of its age, and then it can't be brought back. If the name was wrong, correct it and run this again.`;
@@ -285,7 +285,7 @@ describe("describeSessionFailure", () => {
   });
 
   it("names whose recording is gone, whatever else failed", () => {
-    const goneTracks = [{ username: "Pip", hasMore: false }];
+    const goneTracks = [{ username: "Pip", player: "track-01", hasMore: false }];
     const gone = "Libby no longer has Pip's recording.";
     // Running it again asks storage for the recording once more.
     expect(nothingLeft(["Pip"])).toMatchObject({

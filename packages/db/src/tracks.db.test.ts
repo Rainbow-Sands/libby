@@ -403,7 +403,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect((await run(second)).status).toBe("failed");
     expect(await session(sessionId)).toMatchObject({ status: "done", activeRunId: null });
     expect((await getTranscriptGapSummary(sessionId)).goneTracks).toEqual([
-      { username: "PIP", hasMore: false },
+      { username: "PIP", player: "track-02", hasMore: false },
     ]);
 
     // It is back.
@@ -444,7 +444,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       storageClips: 1,
       storageHeldFor: "1.5 days",
       lostClips: 1,
-      goneTracks: [{ username: "PIP", hasMore: false }],
+      goneTracks: [{ username: "PIP", player: "track-02", hasMore: false }],
     };
     expect(await getClipFailures(sessionId)).toEqual(failures);
     expect(await getTranscriptGapSummary(sessionId)).toMatchObject({
@@ -466,7 +466,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     await failTrackSplit(job("track-02"), TRACK_RECORDING_GONE);
     await failTrackSplit(job("track-03"), TRACK_RECORDING_GONE);
     const goneTracks = [
-      { username: "LYRA", hasMore: true },
+      { username: "LYRA", player: "track-01", hasMore: true },
       { username: "PIP", hasMore: false },
     ];
     expect(await getClipFailures(sessionId)).toMatchObject({ goneTracks });
@@ -501,6 +501,21 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       .set({ transcript: { text: "I open the door." } as never })
       .where(eq(sessionSegments.segmentId, "track-01-00001"));
     expect(await hasMore()).toBe(true);
+  });
+
+  it("tells players apart whose name isn't known, without saying who they are", async () => {
+    const { sessionId, job } = await upload(["lyra", "lyra", "pip", "quill"]);
+    for (const track of ["track-01", "track-02", "track-03"]) {
+      await failTrackSplit(job(track), TRACK_RECORDING_GONE);
+    }
+    await db.update(sessionSegments).set({ username: null });
+    const goneTracks = ["track-01", "track-01", "track-03"].map((player) => ({
+      username: null,
+      player,
+      hasMore: false,
+    }));
+    expect((await getClipFailures(sessionId)).goneTracks).toEqual(goneTracks);
+    expect((await getTranscriptGapSummary(sessionId)).goneTracks).toEqual(goneTracks);
   });
 
   it("goes on with one track transcribed, one gone and one not cut yet", async () => {

@@ -41,7 +41,12 @@ import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
-import { TRACK_RECORDING_GONE, goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
+import {
+  TRACK_RECORDING_GONE,
+  goneTrackSql,
+  playerTrackSql,
+  unsplitTrackSql,
+} from "./unsplit-tracks.ts";
 import { rejoinWorldAfter } from "./world-requeue.ts";
 import { transcriptHasLinesSql } from "./silent-transcript.ts";
 
@@ -873,6 +878,8 @@ export interface SessionGapSummary extends TranscriptGapSummary {
 export interface GoneTrack {
   // The player's, null when it isn't known.
   username: string | null;
+  // The same for each track of one player, and not who it is: a page gets this.
+  player: string;
   // Something else of the player can still be in the transcript.
   hasMore: boolean;
 }
@@ -886,6 +893,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       endedAt: sessionSegments.endedAt,
       username: sessionSegments.username,
       gone: sql<boolean>`${goneTrackSql()}`,
+      player: sql<string>`case when ${goneTrackSql()} then ${playerTrackSql()} end`,
       hasMore: sql<boolean>`(${goneTrackSql()} and ${playerHasMoreSql()})`,
       notFound: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioNotFoundSql()}`,
     })
@@ -906,7 +914,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
     notFound: clips.filter(({ notFound }) => notFound).length,
     goneTracks: rows
       .filter(({ gone }) => gone)
-      .map(({ username, hasMore }) => ({ username, hasMore })),
+      .map(({ username, player, hasMore }) => ({ username, player, hasMore })),
   };
 }
 
@@ -952,7 +960,8 @@ export function clipFailuresSql(): SQL<ClipFailures> {
     'lostClips', count(*) filter (where ${seg.audioStatus} = 'failed'
       and not ${goneTrackSql()} and not ${unsplitTrackSql()}),
     'goneTracks', coalesce(jsonb_agg(
-      jsonb_build_object('username', ${seg.username}, 'hasMore', ${playerHasMoreSql()}) order by ${seg.segmentId})
+      jsonb_build_object('username', ${seg.username}, 'player', ${playerTrackSql()},
+        'hasMore', ${playerHasMoreSql()}) order by ${seg.segmentId})
       filter (where ${goneTrackSql()}), '[]')
   )`;
 }

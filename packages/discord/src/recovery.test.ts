@@ -2395,6 +2395,11 @@ describe("a session whose /start reported a problem before the restart", () => {
     await recover();
     expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", stoppedAt);
     expect(posted()).toEqual([]);
+    // Nothing was recorded until then, so no length is told.
+    expect(notice.closeRecordingNotice).toHaveBeenCalled();
+    for (const [, , , told] of notice.closeRecordingNotice.mock.calls) {
+      expect(told?.durationMs).toBeUndefined();
+    }
   });
 
   it("is closed without a word when its server couldn't be loaded for long", async () => {

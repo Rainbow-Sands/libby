@@ -20,7 +20,12 @@ import {
   isClipFolderMissing,
   isRecordingsDiskMissing,
 } from "./clip-folder.ts";
-import { forgetRemovedClips, readRemovedClips, readSessionPeople } from "./removed-clips.ts";
+import {
+  forgetRemovedClips,
+  isSetAsideOf,
+  readRemovedClips,
+  readSessionPeople,
+} from "./removed-clips.ts";
 import { removeRestartNote } from "./restart-note.ts";
 import { DOUBTFUL_CLIP_REASON, STRANGERS_CLIP_REASON } from "./stop-outcome.ts";
 import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts";
@@ -309,9 +314,7 @@ export async function removeClip(sessionDir: string, segmentId: string): Promise
   return (await removeFile(clip)) && (await removeFile(sidecarPath(clip)));
 }
 
-// Deletes what was set aside of a clip: the clip itself (setAside), or what a
-// cut left out of it, named after it (truncateClip in @rainbot/worker). Returns
-// whether all of it is gone.
+// Deletes what was set aside of a clip. Returns whether all of it is gone.
 async function removeSetAside(sessionDir: string, segmentId: string): Promise<boolean> {
   const unusable = unusableDir(sessionDir);
   let files: string[];
@@ -322,9 +325,7 @@ async function removeSetAside(sessionDir: string, segmentId: string): Promise<bo
     console.error(`[session] could not look for clip ${segmentId} in ${unusable}:`, error);
     return false;
   }
-  const own = files.filter(
-    (file) => file.startsWith(segmentId) && /^[-.]/.test(file.slice(segmentId.length)),
-  );
+  const own = files.filter((file) => isSetAsideOf(file, segmentId));
   if (own.length === 0) return true;
   const gone = await Promise.all(own.map((file) => removeFile(path.join(unusable, file))));
   // Only when nothing else is in it. An empty one would keep the session's

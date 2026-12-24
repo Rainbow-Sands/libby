@@ -7,10 +7,14 @@ import {
 } from "./transcript-gaps.ts";
 
 const gone = (...names: (string | null)[]) =>
-  names.map((username) => ({ username, hasMore: false }));
+  names.map((username, i) => ({ username, player: username ?? `${i}`, hasMore: false }));
 // One of whose recordings is gone, of several.
 const partly = (...names: (string | null)[]) =>
-  names.map((username) => ({ username, hasMore: true }));
+  names.map((username, i) => ({ username, player: username ?? `${i}`, hasMore: true }));
+
+// Two recordings of one player without a name.
+const twice = (hasMore: boolean) =>
+  Array.from({ length: 2 }, () => ({ username: null, player: "track-01", hasMore }));
 
 const both = { hasTranscript: true, hasRecap: true };
 
@@ -76,6 +80,15 @@ describe("partial transcript notice", () => {
     expect(goneTracksNote([...gone("Pip"), ...partly("Morgan", "Quill")], neither)).toBe(
       "Libby no longer has Pip's recording. Libby no longer has one of Morgan's recordings. Libby no longer has one of Quill's recordings.",
     );
+  });
+
+  test("tells how many players without a name miss a recording, not how many recordings", () => {
+    const several =
+      "Libby no longer has some of the players' recordings, so the transcript and recap may miss some of what they said.";
+    expect(goneTracksNote(gone(null, null), both)).toBe(several);
+    expect(goneTracksNote([gone(null)[0]!, partly(null, null)[1]!], both)).toBe(several);
+    expect(goneTracksNote(twice(false), both)).toBe(goneTracksNote(gone(null), both));
+    expect(goneTracksNote(twice(true), both)).toBe(goneTracksNote(partly(null), both));
   });
 
   test("tells a gone recording apart from clips that couldn't be transcribed", () => {
