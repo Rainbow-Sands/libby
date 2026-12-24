@@ -967,8 +967,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   handled, keyed by run and kind (`failed`, `partial`, `stuck`, `names`), so a later
   run that fails again is a new problem. A mark also stops counting when the
   trouble comes back under the same run: a stall counts as the one that was
-  marked only while the run hasn't moved since, and gaps only while no retry
-  of their clips failed since (`problemsQuery`). `handled_world_updates` does the
+  marked only while the run hasn't moved since, and gaps only while none of them
+  came in, was saved or was tried again since (`gapsChangedSinceMarkSql`). `handled_world_updates` does the
   same for failed world updates, keyed by session with the update's
   `updated_at` at the time (`failed_at`): a retry that fails again moves
   `updated_at`, so it is open again. `handled_world_heads` holds the world

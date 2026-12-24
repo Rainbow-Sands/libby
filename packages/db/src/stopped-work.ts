@@ -6,6 +6,7 @@ import { enqueueCampaignBackfill, enqueueRecapLinks, startJobQueue } from "./job
 import { needsRecapLinksSql } from "./recap-link-store.ts";
 import {
   campaigns,
+  handledWorldHeads,
   sessions,
   stoppedCampaignWork,
   worldRecapLinkRuns,
@@ -57,7 +58,11 @@ export async function restartStoppedWork(
     if (rows.length === 0) return false;
     // Nothing is sent when a job is already queued, which does as well.
     if (work === "links") await enqueueRecapLinks({ campaignId }, 0, tx);
-    else await enqueueCampaignBackfill({ campaignId }, 0, tx);
+    else {
+      await enqueueCampaignBackfill({ campaignId }, 0, tx);
+      // As in restartWorldHead: should the rewriting be lost, no older mark hides it.
+      await tx.delete(handledWorldHeads).where(eq(handledWorldHeads.campaignId, campaignId));
+    }
     return true;
   });
 }
