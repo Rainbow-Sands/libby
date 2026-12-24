@@ -14,7 +14,7 @@ type Overrides = Partial<Omit<SessionProblem, "clipFailures">> & {
   clipFailures?: Partial<SessionProblem["clipFailures"]>;
 };
 
-const NO_GAPS = { lost: 0, breaking: 0, failed: 0, seconds: 0 };
+const NO_GAPS = { lost: 0, breaking: 0, failed: 0, transcribed: 0, seconds: 0 };
 
 function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
   return {
@@ -39,7 +39,8 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
     audioKept: null,
     audioBucket: null,
     transcribedClips: 3,
-    gaps: { lost: 0, breaking: 0, failed: 0, seconds: 0 },
+    gaps: { lost: 0, breaking: 0, failed: 0, transcribed: 0, seconds: 0 },
+    running: null,
     leftOut: 0,
     notesLost: false,
     noRecap: false,
@@ -110,7 +111,7 @@ describe("toProblemView", () => {
           failedClips: 2,
           clipFailures: { notFoundClips },
           audioBucket: "libby-audio",
-          gaps: { lost: 0, breaking: 0, failed: 2, seconds: 0 },
+          gaps: { lost: 0, breaking: 0, failed: 2, transcribed: 0, seconds: 0 },
         }),
         now,
       );
@@ -132,7 +133,7 @@ describe("toProblemView", () => {
       problem({
         kind: "partial",
         sessionStatus: "done",
-        gaps: { lost: 2, breaking: 0, failed: 0, seconds: 330 },
+        gaps: { lost: 2, breaking: 0, failed: 0, transcribed: 0, seconds: 330 },
       }),
       now,
     );
@@ -150,12 +151,71 @@ describe("toProblemView", () => {
         kind: "partial",
         sessionStatus: "done",
         failedClips: 3,
-        gaps: { lost: 1, breaking: 0, failed: 1, seconds: 0 },
+        gaps: { lost: 1, breaking: 0, failed: 1, transcribed: 0, seconds: 0 },
       }),
       now,
     );
     expect(retryable.retry?.label).toBe("Run again");
     expect(retryable.fix?.href).toBe("/admin/ai");
+  });
+
+  it("runs again for clips that have words by now, but are in no transcript", () => {
+    const unwritten = problem({
+      kind: "partial",
+      sessionStatus: "done",
+      gaps: { lost: 0, breaking: 0, failed: 0, transcribed: 2, seconds: 130 },
+    });
+    const view = toProblemView(unwritten, now);
+    expect(view.reason).toBe(
+      "Libby finished this session with 2 gaps in the transcript, about 2 minutes: 2 clips not in the transcript yet.",
+    );
+    expect(view.fix?.text).toBe(
+      "Libby has now transcribed what was missing, but couldn't finish the new transcript and recap. Run it again to add the missing part.",
+    );
+    expect(view.retry).toMatchObject({
+      action: "retryFailedTranscriptions",
+      label: "Run again",
+      confirm:
+        'Add the newly transcribed clips to the transcript of "The Drowned Bell", and write its recap and title again?',
+    });
+
+    const single = { ...unwritten, gaps: { ...NO_GAPS, transcribed: 1 } };
+    expect(toProblemView(single, now).retry?.confirm).toBe(
+      'Add the newly transcribed clip to the transcript of "The Drowned Bell", and write its recap and title again?',
+    );
+
+    const gaps = { lost: 1, breaking: 0, failed: 1, transcribed: 1, seconds: 0 };
+    const mixed = toProblemView({ ...unwritten, failedClips: 1, gaps }, now);
+    expect(mixed.reason).toBe(
+      "Libby finished this session with 3 gaps in the transcript: 1 clip never saved, 1 clip Libby couldn't transcribe and 1 clip not in the transcript yet.",
+    );
+    expect(mixed.retry?.confirm).toContain("Re-transcribe 1 failed clip");
+    expect(mixed.fix?.href).toBe("/admin/ai");
+  });
+
+  it("offers nothing to run for gaps while a run is under way", () => {
+    const reason =
+      "Libby finished this session with 2 gaps in the transcript: 1 clip Libby couldn't transcribe and 1 clip not in the transcript yet.";
+    // One that is held or stuck has an entry that says so.
+    for (const [running, said] of [
+      [
+        "working",
+        `${reason} Libby is already set to run it again. It can take a while if other recordings are ahead of it.`,
+      ],
+      ["waiting", reason],
+    ] as const) {
+      const view = toProblemView(
+        problem({
+          kind: "partial",
+          sessionStatus: "done",
+          failedClips: 1,
+          gaps: { lost: 0, breaking: 0, failed: 1, transcribed: 1, seconds: 0 },
+          running,
+        }),
+        now,
+      );
+      expect(view).toMatchObject({ reason: said, retry: null, fix: null });
+    }
   });
 
   it("says a finished session never got its new names, why, and runs its recap again", () => {
@@ -464,7 +524,7 @@ describe("failed sessions", () => {
       expect(nothingYet).toContain("If it's back, she transcribes it");
       expect(nothingYet).not.toContain("nothing changes");
     }
-    const gaps = { lost: 0, breaking: 0, failed: 2, seconds: 0 };
+    const gaps = { lost: 0, breaking: 0, failed: 2, transcribed: 0, seconds: 0 };
     const both = toProblemView(
       problem({
         ...partial,
@@ -493,7 +553,7 @@ describe("failed sessions", () => {
         kind: "partial",
         sessionStatus: "done",
         failedClips: 1,
-        gaps: { lost: 0, breaking: 0, failed: 1, seconds: 0 },
+        gaps: { lost: 0, breaking: 0, failed: 1, transcribed: 0, seconds: 0 },
         clipFailures: { storageClips: 1, storageHeldFor: "7 days" },
       }),
       now,

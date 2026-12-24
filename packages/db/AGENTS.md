@@ -110,7 +110,18 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   runs that wait for clips of an earlier run, at worker startup and in
   `restartStuckRun`. `publishedGapSql` is the one rule for which clips are gaps
   in the published transcript: the session page and the failures page both
-  list and count by it. A failures entry's `failedClips` is another number:
+  list and count by it. A clip is one until people can read its words there,
+  whatever a later run did with it: `storeAggregatedTranscript` notes the clips
+  its transcript was made without (`session_artifacts.gap_segment_ids`), and any
+  clip that came in later counts too, unless a run finds that nobody speaks in
+  it. So never judge gaps by a clip's own status, which every run changes.
+  `gapWithTextSql` tells those Libby has words of by now, from a run that failed
+  before it published them: `startFailedTranscriptionRetry` then writes them with
+  nothing to transcribe. Transcripts from before the column have null there. The
+  next run notes them before it takes the clips over (`noteGapsBeforeRun`), and
+  the worker reads their files once at startup (`listTranscriptsWithoutGaps`,
+  `noteTranscriptGaps`); until then they go by the clips' status.
+  A failures entry's `failedClips` is another number:
   every clip a retry would transcribe.
   A clip whose audio isn't in the bucket has `clipAudioNotFound` as its error,
   and a run whose clips without text all have it fails with the same said of
@@ -963,7 +974,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   count as speech there (`hasTranscribedLines`), and with every voice left out
   no clip is missed at all: such a session ends without a recap
   (`silent-transcript.ts`). The transcript artifact lists
-  its gaps (`Transcript.gaps`), `session_segments.ended_at` gives their
+  its gaps (`Transcript.gaps`, and by id in `gap_segment_ids`),
+  `session_segments.ended_at` gives their
   length, and the session page says how much is missing. A failed-clip retry
   re-transcribes clips whose audio was saved (also those storage didn't have the
   last time) and leaves audio that never was as gaps.
@@ -976,7 +988,7 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   run that fails again is a new problem. A mark also stops counting when the
   trouble comes back under the same run: a stall counts as the one that was
   marked only while the run, or the queue its tracks wait in, hasn't moved since, and gaps only while none of them
-  came in, was saved or was tried again since (`gapsChangedSinceMarkSql`). `handled_world_updates` does the
+  came in, was saved, was tried again or was left waiting by a failed run since (`gapsChangedSinceMarkSql`). `handled_world_updates` does the
   same for failed world updates, keyed by session with the update's
   `updated_at` at the time (`failed_at`): a retry that fails again moves
   `updated_at`, so it is open again. `handled_world_heads` holds the world

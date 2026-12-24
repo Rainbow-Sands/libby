@@ -61,6 +61,7 @@ import {
   clipAudioNotFoundSql,
   clipFailuresSql,
   unpublishedTextSql,
+  gapWithTextSql,
   publishedGapSql,
   type ClipFailures,
 } from "./transcription.ts";
@@ -111,7 +112,11 @@ export interface SessionProblem {
   transcribedClips: number;
   // The gaps in the published transcript, as the session page counts them
   // (publishedGapSql), and their seconds, for clips whose end is known.
-  gaps: { lost: number; breaking: number; failed: number; seconds: number };
+  // Those transcribed since, by a run that failed, are not among the failed.
+  gaps: { lost: number; breaking: number; failed: number; transcribed: number; seconds: number };
+  // The session has a run under way, so no other can be started: it is "working",
+  // or "waiting" while it is held or stuck, which has an entry of its own.
+  running: "working" | "waiting" | null;
   // Its goneTracks are gaps too, which those counts leave out.
   clipFailures: ClipFailures;
   // Some clip has text that no published transcript has yet: another run
@@ -156,6 +161,8 @@ interface ProblemRow extends Record<string, unknown> {
   gaps_lost: number;
   gaps_breaking: number;
   gaps_failed: number;
+  gaps_transcribed: number;
+  running: SessionProblem["running"];
   gaps_seconds: number;
   clip_failures: ClipFailures;
   unpublished_text: boolean;
@@ -174,8 +181,8 @@ function epochMs(column: unknown) {
 // Every problem, open or handled, newest first, in one query:
 // - failed: the session is failed; its newest run is the one that failed.
 // - partial: the session is done and its current transcript has gaps: a clip
-//   whose audio was never saved, or one Whisper gave up on by the time the
-//   transcript was made (publishedGapSql, as the session page reports).
+//   whose audio was never saved, or whose words are not in that transcript
+//   (publishedGapSql, as the session page reports), whatever failed since.
 // - stuck: the session's active run is past recording and neither it nor any
 //   of its clips has changed for STUCK_PROCESSING_MS (a regeneration of a
 //   finished session included; a room recording still finding its speakers,
@@ -283,7 +290,14 @@ function problemsQuery(options: { openOnly: boolean }) {
       clips.lost_clips, clips.unsplit_tracks, clips.failed_clips, clips.transcribed_clips,
       clips.audio_bucket,
       case when p.kind in ('failed', 'partial') then ${epochMs(audioKeptFromSql(retryNeedsAudioSql()))} end as audio_from_ms,
-      clips.gaps_lost, clips.gaps_breaking, clips.gaps_failed, clips.gaps_seconds,
+      clips.gaps_lost, clips.gaps_breaking, clips.gaps_failed, clips.gaps_transcribed, clips.gaps_seconds,
+      case when ${s.activeRunId} is null then null
+        when exists (select 1 from problems stopped
+          where stopped.session_id = p.session_id and stopped.kind = 'stuck')
+          or exists (select 1 from ${processingRuns} active where active.id = ${s.activeRunId}
+            and (active.waiting_for is not null or active.billing_waiting_since is not null))
+          then 'waiting'
+        else 'working' end as running,
       clips.clip_failures, clips.unpublished_text,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
       names.notes_lost, names.no_recap,
@@ -322,7 +336,9 @@ function problemsQuery(options: { openOnly: boolean }) {
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'
           and not gone.is_gone and not ${breakingTrackSql()}))::int as gaps_lost,
         (count(*) filter (where gap.counts and ${breakingTrackSql()}))::int as gaps_breaking,
-        (count(*) filter (where gap.counts and ${seg.audioStatus} = 'ready'))::int as gaps_failed,
+        (count(*) filter (where gap.counts and ${seg.audioStatus} <> 'failed'
+          and not ${gapWithTextSql()}))::int as gaps_failed,
+        (count(*) filter (where gap.counts and ${gapWithTextSql()}))::int as gaps_transcribed,
         coalesce(sum(extract(epoch from ${seg.endedAt}::timestamptz - ${seg.recordedAt}::timestamptz))
           filter (where gap.counts), 0)::float8 as gaps_seconds,
         coalesce(bool_or(${unpublishedTextSql()}), false) as unpublished_text,
@@ -385,8 +401,10 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
       lost: row.gaps_lost,
       breaking: row.gaps_breaking,
       failed: row.gaps_failed,
+      transcribed: row.gaps_transcribed,
       seconds: row.gaps_seconds,
     },
+    running: row.running,
     clipFailures: row.clip_failures,
     unpublishedText: row.unpublished_text,
     leftOut: row.left_out,
@@ -855,21 +873,27 @@ export async function reopenWorldUpdate(sessionId: string): Promise<void> {
   await db.delete(handledWorldUpdates).where(eq(handledWorldUpdates.sessionId, sessionId));
 }
 
-// Whether a clip of the session without text is newer than the mark in scope as
-// handled_session_problems: one that came in or was saved late, or that a retry
-// gave up on again, or a track it couldn't cut. Lost audio that the recorder
-// still tries to save is no news: it fails again every few minutes.
+// Whether a gap of the session's transcript is newer than the mark in scope as
+// handled_session_problems: a clip that came in or was saved late, or that a retry
+// gave up on again or got words of without publishing them, a track it couldn't
+// cut, or either that was still waiting when the retry failed. Lost audio that the
+// recorder still tries to save is no news: it fails again every few minutes.
 function gapsChangedSinceMarkSql(sessionId: SQL): SQL {
   const seg = sessionSegments;
+  const a = sessionArtifacts;
   return sql`exists (
     select 1 from ${seg}
-    where ${seg.sessionId} = ${sessionId}
-      and (${seg.audioStatus} = 'failed'
-        or (${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'))
+    join ${a} on ${a.sessionId} = ${seg.sessionId} and ${a.kind} = 'transcript' and ${a.isCurrent}
+    where ${seg.sessionId} = ${sessionId} and ${publishedGapSql()}
       and greatest(${seg.createdAt}, case
         when ${seg.audioStatus} = 'ready' then ${seg.transcribedAt}
         when ${unsplitTrackSql()} then ${seg.updatedAt}
-      end) > ${handledSessionProblems.handledAt}
+      end, (
+        select waited.finished_at from ${processingRuns} waited
+        where waited.id = ${seg.transcriptionRunId} and waited.status = 'failed'
+          and (${seg.audioStatus} = 'recording' or (${seg.audioStatus} = 'ready'
+            and ${seg.transcriptionStatus} in ('pending', 'processing')))
+      )) > ${handledSessionProblems.handledAt}
   )`;
 }
 

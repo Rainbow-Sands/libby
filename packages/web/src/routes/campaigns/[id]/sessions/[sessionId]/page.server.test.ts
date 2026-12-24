@@ -498,6 +498,20 @@ describe("the session page", () => {
   });
 });
 
+it("tells the gaps of a finished session also while its clips are transcribed again", async () => {
+  // Not what this is about.
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  db.getCampaignDmState.mockRejectedValue(new Error("no billing here"));
+  const gaps = { clips: 2, seconds: 60, unknownLength: 0, goneTracks: [], breakingTracks: 0 };
+  db.getTranscriptGapSummary.mockResolvedValue(gaps);
+  db.getSessionDetail.mockResolvedValue({
+    ...(await db.getSessionDetail()),
+    status: "done",
+    regeneration: { kind: "retranscription", step: "transcribing", startedAt: new Date() },
+  });
+  expect(await load(event(PLAYER))).toMatchObject({ transcriptGaps: gaps });
+});
+
 describe("clips Libby couldn't use", () => {
   const unusedFor = async (userId: string | null, session: Record<string, unknown>) => {
     db.getSessionDetail.mockResolvedValue({ ...(await db.getSessionDetail()), ...session });

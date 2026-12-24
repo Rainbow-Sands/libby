@@ -470,6 +470,13 @@
       "when": 1798080056517,
       "tag": "0066_audio_keep_days",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798080377543,
+      "tag": "0067_transcript_gaps",
+      "breakpoints": true
     }
   ]
 }

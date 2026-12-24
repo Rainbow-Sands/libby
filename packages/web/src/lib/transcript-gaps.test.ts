@@ -182,6 +182,19 @@ describe("the note on what is missing", () => {
       `${sentence}, so the transcript may miss what was said then.`,
     );
   });
+
+  test("doesn't say that Libby couldn't transcribe clips whose words she has by now", () => {
+    const some = { ...gaps, transcribed: 1 };
+    const missing = "3 clips (about 4 minutes) aren't in the transcript yet";
+    expect(missingAudioNote(some, null, LINES)).toBe(missing + MISS);
+    expect(missingAudioNote(some, null, NOTHING)).toBe(`${missing}.`);
+    expect(missingAudioNote({ ...one, transcribed: 1 }, null, LINES)).toBe(
+      `1 clip (about 1 minute) isn't in the transcript yet${MISS}`,
+    );
+    expect(missingAudioNote(some, 2, LINES)).toBe(
+      `${missing}${MISS} Libby couldn't use 2 clips from this session${MISS}`,
+    );
+  });
 });
 
 describe("the question before tracks are cut again", () => {
@@ -325,9 +338,9 @@ it.each([
   [true, 0, 0, 3, false, "nothing"],
   [true, 0, 0, 3, true, "writes"],
   [true, 2, 1, 0, false, "writes"],
-  // Its words are written up again, though nothing is new.
-  [true, 2, 2, 3, false, "writes"],
-  // One of the clips may be back, though the track isn't.
+  // One of the clips may be back, though the track isn't. The words she has are
+  // in the transcript already.
+  [true, 2, 2, 3, false, null],
   [true, 2, 2, 0, false, null],
   [false, 0, 0, 1, false, "writes"],
   [false, 2, 1, 0, false, "writes"],

@@ -285,6 +285,25 @@ describe("a problem marked handled that comes back", () => {
     expect(await listed()).toEqual([["partial", runId, false]]);
   });
 
+  it("lists gaps again when the retry failed while its clips still waited", async () => {
+    const { sessionId, runId } = await markedGaps();
+    const retry = await startFailedTranscriptionRetry(sessionId);
+    expect(await listed()).toEqual([["partial", runId, true]]);
+    // As when storage stays away for too long.
+    await failProcessingRun(retry, "storage gave up");
+    expect(await listed()).toEqual([["partial", runId, false]]);
+    await markSessionProblemHandled(runId, "partial", ADMIN);
+    expect(await listed()).toEqual([["partial", runId, true]]);
+  });
+
+  it("lists gaps again when a retry got their words but couldn't publish them", async () => {
+    const { sessionId, runId } = await markedGaps();
+    const retry = await startFailedTranscriptionRetry(sessionId);
+    await transcribeClip(sessionId, "clip-2");
+    await failProcessingRun(retry, "the model said no");
+    expect(await listed()).toEqual([["partial", runId, false]]);
+  });
+
   it("leaves gaps handled when a run failed that didn't try them again", async () => {
     const { sessionId, runId } = await markedGaps();
     const rewrite = randomUUID();

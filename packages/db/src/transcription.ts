@@ -4,6 +4,7 @@ import {
   count,
   eq,
   exists,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -427,6 +428,7 @@ export async function takeOverClips(
   sessionId: string,
   runId: string,
 ): Promise<void> {
+  await noteGapsBeforeRun(tx, sessionId);
   const completed = sql`${sessionSegments.transcriptionStatus} is not distinct from 'completed'`;
   const heard = hasEarlierResult();
   await tx
@@ -510,6 +512,11 @@ export async function advanceTranscriptionBarrier(
       ownJob: sql<boolean>`${sessionSegments.transcriptionJobId} is not null`,
       hasText: sql<boolean>`${sessionSegments.transcript} is not null`,
       error: sessionSegments.error,
+      isPublished: sql<boolean>`coalesce(${sessionSegments.transcribedAt} <= (
+        select ${sessionArtifacts.createdAt} from ${sessionArtifacts}
+        where ${sessionArtifacts.sessionId} = ${run.sessionId}
+          and ${sessionArtifacts.kind} = 'transcript' and ${sessionArtifacts.isCurrent}
+      ), false)`,
     })
     .from(sessionSegments)
     .where(eq(sessionSegments.sessionId, run.sessionId));
@@ -554,10 +561,17 @@ interface TerminalClip {
   ownJob: boolean;
   hasText: boolean;
   error: string | null;
+  // From before the transcript people read was made.
+  isPublished: boolean;
 }
 
+// Its words are news to the session: this run got them, or an earlier one that
+// failed before it published them.
 function hasNewText(clip: TerminalClip): boolean {
-  return clip.transcriptionStatus === "completed" && clip.hasText && clip.error === null;
+  const { transcriptionStatus, hasText, error, ownJob, isPublished } = clip;
+  return (
+    transcriptionStatus === "completed" && hasText && error === null && (ownJob || !isPublished)
+  );
 }
 
 // Decides about the clips in which the run heard nothing although they had
@@ -912,21 +926,85 @@ export async function getTranscriptGaps(
   return speakers.length > 0 ? applySpeakerAssignments(gaps, speakers) : gaps;
 }
 
+// The clips of a session that a run's transcript has no words of, as it is put
+// together (getTranscriptSegments). The run transcribed all others, or found them
+// silent.
+export async function clipsLeftOut(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  runId: string,
+): Promise<string[]> {
+  const rows = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .where(
+      and(
+        eq(sessionSegments.sessionId, sessionId),
+        inArray(sessionSegments.audioStatus, ["recording", "ready", "failed"]),
+        sql`(${sessionSegments.transcriptionRunId} = ${runId}
+          and ${sessionSegments.audioStatus} = 'ready'
+          and ${sessionSegments.transcriptionStatus} = 'completed') is not true`,
+      ),
+    )
+    .orderBy(sessionSegments.segmentId);
+  return rows.map(({ segmentId }) => segmentId);
+}
+
+// Before a run takes the session's clips over: the gaps of a published transcript
+// from before they were noted, while each clip still is as the run that made it
+// left it. If a clip isn't, only the transcript's file tells (noteTranscriptGaps).
+async function noteGapsBeforeRun(tx: DatabaseTransaction, sessionId: string): Promise<void> {
+  const a = sessionArtifacts;
+  const [transcript] = await tx
+    .select({ id: a.id, runId: a.generatedByRunId })
+    .from(a)
+    .where(
+      and(
+        eq(a.sessionId, sessionId),
+        eq(a.kind, "transcript"),
+        eq(a.isCurrent, true),
+        isNull(a.gapSegmentIds),
+        sql`not exists (
+          select 1 from ${sessionSegments}
+          where ${sessionSegments.sessionId} = ${sessionId}
+            and ${sessionSegments.audioStatus} in ('ready', 'recording')
+            and ${sessionSegments.transcriptionRunId} is distinct from ${a.generatedByRunId}
+        )`,
+      ),
+    );
+  if (!transcript?.runId) return;
+  await tx
+    .update(a)
+    .set({ gapSegmentIds: await clipsLeftOut(tx, sessionId, transcript.runId) })
+    .where(and(eq(a.id, transcript.id), isNull(a.gapSegmentIds)));
+}
+
 // Whether the clip in scope is a gap in the published transcript in scope as
-// session_artifacts: its audio was lost, or it was given up on in the run that
-// made that transcript or before it was made. A later run that puts it
-// together again takes its gaps over, and may fail. Clips only a later
-// re-transcription lost still have their lines, and a voice that is not part
-// of the game leaves no gap.
+// session_artifacts: people can't read there what was said in it. Its audio was
+// lost, or that transcript was made without it (gap_segment_ids), or it came in
+// later, as clips cut from a track do. It stays a gap until its words are
+// published, whatever a later run did with it: that run may have failed. It
+// ends too when a later run finds that nobody speaks in it. Clips only a later
+// re-transcription lost still have their lines, and a voice that is not part of
+// the game leaves no gap.
+//
+// A transcript whose file the worker hasn't read yet (noteTranscriptGaps) is
+// judged by what became of the clip, which misses one that a later run took.
 export function publishedGapSql(): SQL<boolean> {
   const seg = sessionSegments;
   const a = sessionArtifacts;
-  return sql<boolean>`((${seg.audioStatus} = 'failed'
-      or (${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'
-        and ${a.id} is not null
+  return sql<boolean>`((case
+      when ${seg.audioStatus} = 'failed' then true
+      when ${a.id} is null or ${seg.audioStatus} not in ('ready', 'recording') then false
+      when ${a.gapSegmentIds} is not null then
+        (${seg.segmentId} = any(${a.gapSegmentIds}) or ${seg.createdAt} > ${a.createdAt})
+        and not (${seg.transcriptionStatus} is not distinct from 'completed'
+          and ${seg.transcript} is null and not ${undecidedWithoutText()})
+      else ${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'
         and (${seg.transcriptionRunId} = ${a.generatedByRunId}
           or ${seg.transcribedAt} <= ${a.createdAt}
-          or ${seg.error} = ${LATE_CLIP_MESSAGE})))
+          or ${seg.error} = ${LATE_CLIP_MESSAGE})
+    end)
     and not exists (
       select 1 from ${sessionSpeakers}
       where ${sessionSpeakers.sessionId} = ${seg.sessionId}
@@ -934,14 +1012,74 @@ export function publishedGapSql(): SQL<boolean> {
     ))`;
 }
 
-// Whether the clip in scope has text newer than the published transcript in scope
-// as session_artifacts: a run got it, but failed before it was published.
-// Text that a clip kept because its last transcription gave none may be too:
-// nothing says when it was got.
+// Whether the clip in scope has text that people can't read in the published
+// transcript in scope as session_artifacts: a run got it, but failed before it was
+// published. That is any text of a gap, and new words for a clip that has a line
+// there. Text that a clip only kept, since its last transcription gave none, is no
+// news then: a broken service must not have the same recap written again. Where the
+// transcript's gaps aren't known yet nobody can tell, so it counts.
 export function unpublishedTextSql(): SQL<boolean> {
   const seg = sessionSegments;
+  const a = sessionArtifacts;
   return sql<boolean>`coalesce(${seg.audioStatus} = 'ready' and ${seg.transcript} is not null
-    and ${seg.transcribedAt} > ${sessionArtifacts.createdAt}, false)`;
+    and (${publishedGapSql()} or (${seg.transcribedAt} > ${a.createdAt}
+      and (${a.gapSegmentIds} is null or ${seg.error} is null))), false)`;
+}
+
+// Whether the clip in scope, a gap (publishedGapSql), has text by now: Libby
+// transcribed it, but the run that did failed before it was published.
+export function gapWithTextSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  return sql<boolean>`(${seg.audioStatus} = 'ready' and ${seg.transcript} is not null)`;
+}
+
+// Published transcripts whose gaps nobody noted, from before gap_segment_ids: a
+// later run may hide one.
+export async function listTranscriptsWithoutGaps(
+  limit: number,
+  after?: string,
+): Promise<SessionArtifactRef[]> {
+  const a = sessionArtifacts;
+  return db
+    .select({
+      id: a.id,
+      kind: a.kind,
+      bucket: a.bucket,
+      objectKey: a.objectKey,
+      contentType: a.contentType,
+      formatVersion: a.formatVersion,
+      byteSize: a.byteSize,
+      sha256: a.sha256,
+    })
+    .from(a)
+    .where(
+      and(
+        eq(a.kind, "transcript"),
+        eq(a.isCurrent, true),
+        isNull(a.gapSegmentIds),
+        after === undefined ? undefined : gt(a.id, after),
+      ),
+    )
+    .orderBy(a.id)
+    .limit(limit);
+}
+
+// What the file of such a transcript says about its gaps. Older files say nothing,
+// so what counts as a gap until now stays one. Noted once: another worker that
+// read the same file changes nothing.
+export async function noteTranscriptGaps(artifactId: string, segmentIds: string[]): Promise<void> {
+  const seg = sessionSegments;
+  await db
+    .update(sessionArtifacts)
+    .set({
+      gapSegmentIds: sql`array(
+        select ${seg.segmentId} from ${seg}
+        where ${seg.sessionId} = ${sessionArtifacts.sessionId}
+          and (${segmentIds.length > 0 ? inArray(seg.segmentId, segmentIds) : sql`false`}
+            or ${publishedGapSql()})
+        order by 1)`,
+    })
+    .where(and(eq(sessionArtifacts.id, artifactId), isNull(sessionArtifacts.gapSegmentIds)));
 }
 
 // Whether any clip has: then another run is worth it, whatever audio is gone.
@@ -971,6 +1109,8 @@ export interface SessionGapSummary extends TranscriptGapSummary {
   goneTracks: GoneTrack[];
   // How many tracks ffmpeg broke on, left out of the clips and seconds too.
   breakingTracks: number;
+  // Those of the clips that Libby has transcribed since (gapWithTextSql).
+  transcribed?: number;
 }
 
 export interface GoneTrack {
@@ -996,6 +1136,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       notFound: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioNotFoundSql()}`,
       expired: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioExpiredSql()}`,
       breaks: breakingTrackSql(),
+      transcribed: sql<boolean>`${gapWithTextSql()}`,
     })
     .from(sessionSegments)
     .leftJoin(
@@ -1013,6 +1154,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
     ...summarizeTranscriptGaps(clips),
     notFound: clips.filter(({ notFound }) => notFound).length,
     expired: clips.filter((clip) => clip.expired).length,
+    transcribed: clips.filter((clip) => clip.transcribed).length,
     goneTracks: rows
       .filter(({ gone }) => gone)
       .map(({ username, player, hasMore }) => ({ username, player, hasMore })),
@@ -1280,6 +1422,7 @@ export async function startTranscriptRegeneration(
       ...(await laterRunNotification(tx, sessionId)),
     });
 
+    await noteGapsBeforeRun(tx, sessionId);
     // Every clip is written and enqueued in a few statements rather than two
     // per clip, which matters for long sessions on a distant database.
     const segments = refs.map((ref) => ({
@@ -1733,6 +1876,7 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
       ...(await laterRunNotification(tx, sessionId)),
     });
 
+    await noteGapsBeforeRun(tx, sessionId);
     await tx
       .update(sessionSegments)
       // Without its job: this run doesn't transcribe it.
@@ -1791,6 +1935,11 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
         })
         .from(sql`(select 1) as probe`);
       nothingToTranscribe = Boolean((row?.lost || row?.unwritten) && row.completed);
+    }
+    // A finished session whose clips all have text by now, some of it unpublished:
+    // the run only writes it.
+    if (failed.length === 0 && uncut.length === 0 && session.status === "done") {
+      nothingToTranscribe = await hasUnpublishedText(sessionId, tx);
     }
     // Throwing rolls back the run inserted above.
     if (failed.length === 0 && uncut.length === 0 && !nothingToTranscribe) {

@@ -596,6 +596,11 @@ export const sessionArtifacts = pgTable(
     byteSize: bigint("byte_size", { mode: "number" }).notNull(),
     sha256: varchar("sha256", { length: 64 }).notNull(),
     isCurrent: boolean("is_current").default(false).notNull(),
+    // Of a transcript, the clips the session had whose words are not in it, also
+    // of voices left out in Who's who. What becomes of them later changes nothing
+    // here (publishedGapSql). Null for one from before this was kept, until the
+    // worker has read its file (noteTranscriptGaps).
+    gapSegmentIds: text("gap_segment_ids").array(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [

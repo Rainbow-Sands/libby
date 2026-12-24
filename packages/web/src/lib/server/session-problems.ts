@@ -179,6 +179,11 @@ function namesReason(leftOut: number): string {
   return `${who} left out in Who's who after Libby wrote this recap, so it may still contain ${said}. She couldn't finish rewriting it.`;
 }
 
+const RUNNING_AGAIN =
+  " Libby is already set to run it again. It can take a while if other recordings are ahead of it.";
+
+const PARTS = new Intl.ListFormat("en-GB", { type: "conjunction" });
+
 // Why Libby has no text of the failed clips, when one reason holds for all.
 function clipsMissedFor({ failedClips, clipFailures }: SessionProblem): string {
   const { notFoundClips, expiredClips } = clipFailures;
@@ -212,18 +217,19 @@ function problemReason(
     case "failed":
       return failure?.reason ?? "";
     case "partial": {
-      const { lost, breaking, failed, seconds } = problem.gaps;
-      const gaps = lost + breaking + failed;
+      const { lost, breaking, failed, transcribed, seconds } = problem.gaps;
+      const gaps = lost + breaking + failed + transcribed;
       const gone = goneTracksNote(problem.clipFailures.goneTracks, problem);
-      if (gone && gaps === 0) return gone;
+      if (gone && gaps === 0) return gone + (problem.running === "working" ? RUNNING_AGAIN : "");
       const missing = seconds > 0 ? `, ${gapsLength(seconds)}` : "";
       const parts = [
         lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
         breaking > 0 &&
           `${plural(breaking, "recording", "recordings")} she couldn't prepare for transcribing`,
         failed > 0 && `${plural(failed, "clip", "clips")} ${clipsMissedFor(problem)}`,
-      ].filter(Boolean);
-      return `Libby finished this session with ${plural(gaps, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.${gone ? ` ${gone}` : ""}`;
+        transcribed > 0 && `${plural(transcribed, "clip", "clips")} not in the transcript yet`,
+      ].filter((part) => part !== false);
+      return `Libby finished this session with ${plural(gaps, "gap", "gaps")} in the transcript${missing}: ${PARTS.format(parts)}.${gone ? ` ${gone}` : ""}${problem.running === "working" ? RUNNING_AGAIN : ""}`;
     }
     case "stuck":
       // Listed only once no clip and no bot heartbeat has arrived for a
@@ -303,6 +309,8 @@ function problemRetry(
     fields: {},
   });
   const session = `"${title}"`;
+  // Its gaps stay listed until a run has published them.
+  if (problem.kind === "partial" && problem.running) return null;
   // Running it again can't fix this failure, whatever clips it left.
   if (failure && !failure.recoverable) return null;
   // Names need no transcription, so clips that can never have one don't stop them.
@@ -336,6 +344,13 @@ function problemRetry(
       ...sessionAction("retryFailedTranscriptions"),
       label: "Run again",
       confirm: `Re-transcribe ${clips} in ${session} and rewrite its recap and title?`,
+    };
+  }
+  if (problem.kind === "partial" && problem.gaps.transcribed > 0) {
+    return {
+      ...sessionAction("retryFailedTranscriptions"),
+      label: "Run again",
+      confirm: `Add the newly transcribed ${problem.gaps.transcribed === 1 ? "clip" : "clips"} to the transcript of ${session}, and write its recap and title again?`,
     };
   }
   if (problem.kind === "partial" || !failure?.recoverable) return null;
@@ -376,11 +391,17 @@ function problemRetry(
   };
 }
 
+const UNWRITTEN_FIX: FailureFix = {
+  text: "Libby has now transcribed what was missing, but couldn't finish the new transcript and recap. Run it again to add the missing part.",
+  href: null,
+  label: null,
+};
+
 // A failed session's fix, or for gaps Libby couldn't transcribe, what to check
 // before running the failed clips again. Lost audio and stuck runs have none.
 function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
   if (failure) return failure.fix;
-  if (problem.kind !== "partial") return null;
+  if (problem.kind !== "partial" || problem.running) return null;
   const { breakingTracks } = problem.clipFailures;
   const others = missingAudioFix(problem);
   return breakingTracks.length > 0
@@ -392,7 +413,10 @@ function problemFix(problem: SessionProblem, failure: SessionFailureReason | nul
 function missingAudioFix(problem: SessionProblem): FailureFix | null {
   const { failedClips, audioBucket, audioKept } = problem;
   const { goneTracks, notFoundClips, expiredClips } = problem.clipFailures;
-  if (failedClips === 0) return goneTracks.length > 0 ? audioNotFoundFix(null, audioKept) : null;
+  if (failedClips === 0) {
+    const unwritten = problem.gaps.transcribed > 0 ? UNWRITTEN_FIX : null;
+    return goneTracks.length > 0 ? audioNotFoundFix(null, audioKept) : unwritten;
+  }
   if (notFoundClips < failedClips) {
     const fix = clipFailureFix({ ...problem.clipFailures, audioKept });
     return alsoFindTracks(fix, goneTracks, audioKept);

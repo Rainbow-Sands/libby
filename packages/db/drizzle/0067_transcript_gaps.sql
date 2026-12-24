@@ -1,0 +1,1 @@
+ALTER TABLE "session_artifacts" ADD COLUMN "gap_segment_ids" text[];

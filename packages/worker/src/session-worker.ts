@@ -52,8 +52,10 @@ import {
   hasTranscribedLines,
   keepPublishedLines,
   getTranscriptSegments,
+  listTranscriptsWithoutGaps,
   markNotificationComplete,
   markNotificationFailed,
+  noteTranscriptGaps,
   reconcilePendingJobs,
   releaseActiveJobs,
   startJobQueue,
@@ -1390,6 +1392,44 @@ export async function sweepOrphans(sweep?: typeof sweepOrphanedObjects): Promise
   }
 }
 
+// How many transcripts one round of noteOldTranscriptGaps reads.
+const OLD_TRANSCRIPTS = 50;
+
+// Which clips a published transcript lacks stands in the database, but for one
+// from before that was kept only in its file. The worker reads those once, after
+// it starts, so that no page misses a gap that a later run hides. Nothing waits for
+// it, and it never throws: until a file is read its transcript goes by the old
+// rule, and one that can't be read is tried again at the next start.
+export async function noteOldTranscriptGaps(signal: AbortSignal): Promise<void> {
+  let noted = 0;
+  let after: string | undefined;
+  try {
+    while (!signal.aborted) {
+      const transcripts = await listTranscriptsWithoutGaps(OLD_TRANSCRIPTS, after);
+      for (const artifact of transcripts) {
+        if (signal.aborted) return;
+        try {
+          const { gaps = [] } = await readArtifact(artifact, loadTranscriptArtifact);
+          await noteTranscriptGaps(
+            artifact.id,
+            gaps.map((gap) => gap.segmentId),
+          );
+          noted++;
+        } catch (error) {
+          console.error(`[worker] could not read the gaps of ${artifact.objectKey}:`, error);
+          // Neither can it read the others now.
+          if (error instanceof StorageUnavailableError && error.outage) return;
+        }
+      }
+      after = transcripts.at(-1)?.id;
+      if (transcripts.length < OLD_TRANSCRIPTS) break;
+    }
+  } catch (error) {
+    console.error("[worker] could not look for transcripts without their gaps:", error);
+  }
+  if (noted > 0) console.log(`[worker] noted the gaps of ${noted} older transcripts`);
+}
+
 // How often the worker makes the sessions of uploads that are stored and have
 // none, because the database was away or the web app stopped just then. People
 // were told that theirs appears, so soon.
@@ -1639,6 +1679,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   void sweepOrphans();
   const orphanSweep = setInterval(() => void sweepOrphans(), ORPHAN_SWEEP_MS);
   orphanSweep.unref();
+  void noteOldTranscriptGaps(signal);
   void sweepUploads();
   const uploadSweep = setInterval(() => void sweepUploads(), UPLOAD_SWEEP_MS);
   uploadSweep.unref();

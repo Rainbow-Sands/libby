@@ -255,11 +255,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failed ? getLatestRunError(session.id) : null,
     // For what admins read about running it again.
     canRegenerate && failed ? getAudioKept(session.id) : null,
-    // A re-transcription moves the clips onto its own run until it publishes,
-    // so the old transcript's gaps can't be counted meanwhile.
-    session.status === "done" && session.regeneration?.kind !== "retranscription"
-      ? getTranscriptGapSummary(session.id)
-      : null,
+    // Also while a run is under way: they stay gaps until it publishes.
+    session.status === "done" ? getTranscriptGapSummary(session.id) : null,
     finished ? getUnusedClips(session.id) : null,
     recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
     recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
