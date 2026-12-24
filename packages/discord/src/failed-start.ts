@@ -77,9 +77,14 @@ function readNote(sessionDir: string): string | "damaged" | null {
   }
 }
 
+// The directories of those this process still waits for (closeFailedStart). It
+// removes their notes itself.
+const waitedFor = new Set<string>();
+
 // Clears what a failed /start left on disk when its session never reached the
 // database and the bot restarted before closeFailedStart was sure of that.
 export async function forgetUnsavedStart(sessionDir: string): Promise<void> {
+  if (waitedFor.has(sessionDir)) return;
   const runId = readNote(sessionDir);
   if (runId === null || runId === "damaged") return;
   // This process wrote it, and takes it away itself once it is done with that.
@@ -91,6 +96,7 @@ export async function forgetUnsavedStart(sessionDir: string): Promise<void> {
 // Only once the session is closed. Takes the directory along when nothing else
 // is in it. Does nothing for a session without the note.
 export function forgetFailedStart(sessionDir: string): void {
+  waitedFor.delete(sessionDir);
   if (!existsSync(noteFile(sessionDir))) return;
   try {
     rmSync(noteFile(sessionDir), { force: true });
@@ -113,6 +119,7 @@ export function forgetFailedStart(sessionDir: string): void {
 // can't close another recording. Never rejects.
 export function closeFailedStart(start: FailedStart): void {
   const { guildId, sessionId, runId, sessionDir } = start;
+  waitedFor.add(sessionDir);
   noteFailedStart(start);
   // Joined, but nothing that would leave again was set up.
   if (!getActiveSession(guildId)) {

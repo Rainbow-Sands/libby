@@ -197,6 +197,8 @@ vi.mock("./voice-connection.ts", async (importOriginal) => ({
   },
   superviseVoiceConnection: () => ({
     mayRecord: () => true,
+    awaitPeople: () => true,
+    mustCheck: () => false,
     awaySince: () => null,
     stop: () => {},
   }),

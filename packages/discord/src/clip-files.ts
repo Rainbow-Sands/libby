@@ -27,6 +27,7 @@ import {
   readSessionPeople,
 } from "./removed-clips.ts";
 import { removeRestartNote } from "./restart-note.ts";
+import { forgetWaiting } from "./waiting-note.ts";
 import { DOUBTFUL_CLIP_REASON, STRANGERS_CLIP_REASON } from "./stop-outcome.ts";
 import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts";
 
@@ -701,6 +702,7 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
   // whose disk is missing. saveUnsavedClips settles it first.
   if ([...statuses.values()].includes("recording")) return;
   removeRestartNote(sessionDir);
+  forgetWaiting(sessionDir);
   try {
     forgetFolderMadeAgain(sessionDir);
   } catch (error) {

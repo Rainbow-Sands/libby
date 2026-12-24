@@ -26,6 +26,10 @@ export class FakeGateway {
   joins: (string | null)[] = [];
   // Messages posted to a channel, as they read after any edits.
   posts: string[] = [];
+  // The channel of each of them.
+  postedIn: string[] = [];
+  // Channels that refuse messages.
+  closedTo = new Set<string>();
   // How many of the next messages Discord fails to take.
   failPosts = 0;
   // How many of the next messages it takes without the bot hearing of it.
@@ -248,6 +252,10 @@ export class FakeGateway {
       this.failPosts--;
       return { status: 500, json: {} };
     }
+    const [, channelId] = /\/channels\/(\d+)\/messages$/.exec(url) ?? [];
+    if (method === "POST" && channelId && this.closedTo.has(channelId)) {
+      return { status: 403, json: { code: 50001, message: "Missing Access" } };
+    }
     const json = this.#ok(method, url, body);
     if (method === "POST" && url.endsWith("/messages") && this.loseAnswers > 0) {
       this.loseAnswers--;
@@ -274,6 +282,7 @@ export class FakeGateway {
       // One it has already is answered as it was, and not posted again.
       const known = once ? this.#nonces.get(nonce) : undefined;
       const id = known ?? this.posts.push(content);
+      this.postedIn[id - 1] = /\/channels\/(\d+)\//.exec(url)![1]!;
       this.#nonces.set(nonce, id);
       return this.#message(id);
     }

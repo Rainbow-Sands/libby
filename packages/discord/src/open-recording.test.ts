@@ -313,3 +313,23 @@ it("gives a second /start its turn when the first one fails", async () => {
   await expect(openRecording(client, input, attach)).resolves.toBe(false);
   expect(attach).toHaveBeenCalledOnce();
 });
+
+it("doesn't end what Libby waits for once a later /start went ahead", async () => {
+  vi.useFakeTimers();
+  record("1");
+  const names = Promise.withResolvers<void>();
+  const ended = vi.fn();
+  const late = openRecording(client, input, attach, async (_waiting, check) => {
+    await names.promise;
+    check();
+    ended();
+    return true;
+  });
+  const refused = expect(late).rejects.toThrow();
+  const next = openRecording(client, { ...input, id: "3" }, attach);
+  await vi.advanceTimersByTimeAsync(TURN_LIMIT_MS);
+  await expect(next).resolves.toBe(false);
+  names.resolve();
+  await refused;
+  expect(ended).not.toHaveBeenCalled();
+});

@@ -253,7 +253,7 @@ All optional; blank uses the default.
 
 | Variable                           | Used by      | Default           | Description                                                                           |
 | ---------------------------------- | ------------ | ----------------- | ------------------------------------------------------------------------------------- |
-| `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `120`             | Seconds the voice channel may stay empty before recording ends; `0` ends at once      |
+| `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `900`             | Seconds the voice channel may stay empty before recording ends; `0` ends at once      |
 | `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot` | Where clips wait to be uploaded; must last (see [above](#the-recordings-folder))      |
 | `RECORDING_STALL_MINUTES`          | web          | `30`              | Minutes with no clip and no bot heartbeat before a recording shows as Stalled (≥ 15)  |
 | `TRANSCRIPTION_CONCURRENCY`        | worker       | `4`               | Clips transcribed at once                                                             |

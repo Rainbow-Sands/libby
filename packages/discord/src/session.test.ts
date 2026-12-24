@@ -78,6 +78,7 @@ const voice = vi.hoisted(() => ({
     unsureForGood: ReturnType<typeof vi.fn>;
   }[],
   watches: [] as {
+    heard: ReturnType<typeof vi.fn>;
     options: {
       onEmpty: () => void;
       onGraceStart?: (graceMs: number) => void;
@@ -85,6 +86,7 @@ const voice = vi.hoisted(() => ({
       onGraceCancel?: () => void;
       graceMs?: number;
     };
+    emptySince: number | null;
     stop: ReturnType<typeof vi.fn>;
     checkNow: ReturnType<typeof vi.fn>;
   }[],
@@ -168,7 +170,14 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
       label: string,
       handlers: Omit<
         (typeof voice.supervisors)[number],
-        "stop" | "mayRecord" | "awaySince" | "voiceReplaced" | "guildGone" | "unsureForGood"
+        | "stop"
+        | "mayRecord"
+        | "awaySince"
+        | "voiceReplaced"
+        | "guildGone"
+        | "unsureForGood"
+        | "awaitPeople"
+        | "mustCheck"
       >,
     ) => {
       if (voice.real) {
@@ -188,6 +197,8 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
         voiceReplaced: vi.fn(),
         guildGone: vi.fn(),
         unsureForGood: vi.fn(),
+        awaitPeople: vi.fn(),
+        mustCheck: vi.fn(() => !mayRecord()),
       };
       voice.supervisors.push({ ...handlers, ...supervised });
       return supervised;
@@ -205,6 +216,8 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
     const watch = {
       options,
       channelId,
+      emptySince: null as number | null,
+      heard: vi.fn(),
       stop: vi.fn(() => events.push("stopped watching")),
       checkNow: vi.fn(() => {
         if (voice.emptyAtFirst) options.onGraceStart!(120_000);
@@ -278,6 +291,7 @@ function fakeClient() {
     shard: { status: Status.Ready as Status },
     shardId: 0,
     id: GUILD,
+    voiceStates: { cache: new Map() },
     channels: {
       cache: new Map([
         [
@@ -339,6 +353,13 @@ function attach(
         }
       : null,
     new Date("2026-12-18T20:00:00Z"),
+    {
+      campaignName: "The Sunken Library",
+      control: "members",
+      dmId: null,
+      memberIds: new Set(),
+      adminIds: new Set(),
+    },
   );
   return {
     connection: voice.connections.at(-1)!,
@@ -1782,8 +1803,8 @@ describe("ending a session", () => {
     await settle();
 
     expect(sent).toEqual([
-      "Everyone left the voice channel, so Libby will stop recording in 2 minutes unless someone rejoins.",
-      "Someone's back, so Libby is still recording.",
+      "Everyone left the voice channel, so Libby will stop recording **The Sunken Library** in 2 minutes unless someone from the session comes back.",
+      "Someone from **The Sunken Library** is back, so Libby is still recording it.",
     ]);
   });
 
@@ -1814,6 +1835,64 @@ describe("ending a session", () => {
     watch.options.onGraceStart!(120_000);
     await settle();
     expect(sent).toEqual([expect.stringMatching("^Everyone left the voice channel")]);
+  });
+
+  describe("that ends while the channel is empty", () => {
+    const ended = () => worker.finishSessionShutdown.mock.calls.at(-1)![2] as Date;
+
+    it.each(["the time runs out", "/stop"])("ended when everyone left: %s", async (how) => {
+      const { watch, session } = attach();
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      const leftAt = Date.now();
+      watch.emptySince = leftAt;
+      watch.options.onGraceStart!(15 * MINUTE);
+      await vi.advanceTimersByTimeAsync(10 * MINUTE);
+      expect(session.lastedMs()).toBe(65 * MINUTE);
+      if (how === "/stop") await session.end();
+      else watch.options.onEmpty();
+      await settle();
+      expect(ended()).toEqual(new Date(leftAt));
+      expect(notice.closeRecordingNotice).toHaveBeenCalledWith(expect.anything(), RUN, SAVING, {
+        durationMs: 65 * MINUTE,
+      });
+    });
+
+    it("ended where the last clip ends of someone Discord didn't tell of", async () => {
+      const { receiver, watch, session } = attach();
+      watch.emptySince = Date.now();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      receiver.speak("alice", packet("hello"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      // For as long as they talk, it isn't over.
+      expect(session.lastedMs()).toBe(61 * MINUTE + 20_000);
+      const quietAt = Date.now();
+      receiver.fallSilent("alice");
+      await settle();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await session.end();
+      // The stream only ends after 2 seconds of silence, which this one didn't wait.
+      expect(ended()).toEqual(new Date(quietAt - 2_000 + 1));
+    });
+
+    it("counts again once someone is back", async () => {
+      const { watch, session } = attach();
+      watch.emptySince = Date.now();
+      await vi.advanceTimersByTimeAsync(10 * MINUTE);
+      watch.emptySince = null;
+      expect(session.lastedMs()).toBe(70 * MINUTE);
+    });
+  });
+
+  it("ended when everyone left when it doesn't wait for anyone", async () => {
+    const { watch } = attach();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    const leftAt = Date.now();
+    // As the watch does when the wait is set to 0.
+    watch.emptySince = leftAt;
+    watch.options.onEmpty();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(worker.finishSessionShutdown.mock.calls.at(-1)![2]).toEqual(new Date(leftAt));
+    expect(sent).toEqual([]);
   });
 
   it("saves the channel it is moved to at once", async () => {
@@ -2527,7 +2606,7 @@ describe("a stop holds while the database is down", () => {
 
   it("no longer asks who may stop it once it has ended", async () => {
     const { session } = attach();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(db.getCampaignRoleHolders).toHaveBeenCalledOnce();
     await runUntilSettled(session.end());
     await vi.advanceTimersByTimeAsync(10 * 60_000);
@@ -2783,6 +2862,74 @@ describe("someone nobody knows, while a clip doesn't say yet whose it is", () =>
   });
 });
 
+describe("someone from the session whom Discord doesn't show in the channel", () => {
+  const LEFT = expect.stringMatching("^Everyone left the voice channel");
+  const BACK = "Someone from **The Sunken Library** is back, so Libby is still recording it.";
+  const spokenBy = () => worker.registerAudioSegment.mock.calls.map(([, , ref]) => ref.userId);
+
+  // They were there, and then the last of them left.
+  async function everyoneLeft() {
+    voice.real = true;
+    db.isRecordingOpen.mockResolvedValue(true);
+    const attached = attach();
+    const present = attached.guild.channels.cache.get("voice-1")!.members;
+    present.clear();
+    attached.watch.emptySince = Date.now();
+    attached.watch.options.onGraceStart!(15 * MINUTE);
+    await settle();
+    return { ...attached, present };
+  }
+
+  it("is recorded as soon as they are heard, and counts as back", async () => {
+    const { receiver, watch } = await everyoneLeft();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    receiver.speak("alice", packet("hello"));
+    await settle();
+    expect(spokenBy()).toEqual(["alice"]);
+    expect(watch.heard).toHaveBeenCalled();
+    expect(sent).toEqual([LEFT, BACK]);
+    // A guest who speaks along with them is recorded as usual.
+    receiver.speak("guest", packet("hi"));
+    await settle();
+    expect(spokenBy()).toEqual(["alice", "guest"]);
+  });
+
+  it("doesn't count for what arrives just after they left", async () => {
+    const { receiver } = await everyoneLeft();
+    await vi.advanceTimersByTimeAsync(1_000);
+    receiver.speak("alice", packet("bye"));
+    await settle();
+    expect(spokenBy()).toEqual([]);
+    expect(sent).toEqual([LEFT]);
+  });
+
+  it("counts no longer once they have been quiet for a minute, until they are heard again", async () => {
+    const { receiver } = await everyoneLeft();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    receiver.speak("alice", packet("hello"));
+    receiver.fallSilent("alice");
+    await settle();
+    await vi.advanceTimersByTimeAsync(MINUTE + 10_000);
+    receiver.speak("mallory", packet("who is this?"));
+    await settle();
+    expect(spokenBy()).toEqual(["alice"]);
+
+    receiver.speak("alice", packet("still here"));
+    await settle();
+    expect(spokenBy()).toEqual(["alice", "alice"]);
+    expect(sent).toEqual([LEFT, BACK]);
+  });
+
+  it("isn't recorded when the session doesn't know them", async () => {
+    const { receiver } = await everyoneLeft();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    receiver.speak("mallory", packet("hello?"));
+    await settle();
+    expect(spokenBy()).toEqual([]);
+    expect(receiver.subscriptions.size).toBe(0);
+  });
+});
+
 describe("the message after a restart", () => {
   const back = restartedMessage("The Sunken Library");
 
@@ -2866,7 +3013,10 @@ describe("the message after a restart", () => {
     const { watch } = attach(true);
     watch.options.onGraceCancel!();
     await settle();
-    expect(sent).toEqual([back, "Someone's back, so Libby is still recording."]);
+    expect(sent).toEqual([
+      back,
+      "Someone from **The Sunken Library** is back, so Libby is still recording it.",
+    ]);
   });
 });
 
@@ -3265,4 +3415,14 @@ describe("the recording heartbeat", () => {
     ]);
     expect(getActiveSession(GUILD)).toBeNull();
   });
+});
+
+it("has left voice before another recording takes over", async () => {
+  const { session, watch, guild } = attach();
+  guild.channels.cache.get("voice-1")!.members.clear();
+  watch.emptySince = Date.now();
+  await expect(session.makeWay(() => {})).resolves.toBe(true);
+  expect(events).toContain("left voice");
+  // Or it would still be in the way.
+  expect(getActiveSession(GUILD)).toBeNull();
 });

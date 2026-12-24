@@ -168,6 +168,26 @@ describe("trackSessionCompany", () => {
     });
   });
 
+  it("counts who came during a wait only once they are recorded", () => {
+    const { company, state, set } = setup({ "voice-1": ["alice"] });
+    state.recording = false;
+    set("voice-1", ["mallory", "bot-music"]);
+    company.noteOutsiders();
+    expect(company.onlyOutsiders()).toBe(true);
+    state.recording = true;
+    set("voice-1", ["mallory", "alice", "bob"]);
+    expect(company.onlyOutsiders()).toBe(false);
+    company.admit();
+    expect([company.knows("bob"), company.knows("mallory")]).toEqual([true, false]);
+    company.recorded("mallory");
+    expect(company.knows("mallory")).toBe(true);
+    // Nobody else is met by that.
+    company.recorded("carol");
+    expect(company.knows("carol")).toBe(false);
+    set("voice-1", []);
+    expect(company.onlyOutsiders()).toBe(false);
+  });
+
   it("stops listening once stopped", () => {
     const { client, company } = setup({ "voice-1": ["alice"] });
     company.stop();

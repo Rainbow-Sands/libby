@@ -4,7 +4,7 @@ import { isGatewayUp } from "./gateway.ts";
 // How long the recorded channel may stay empty of humans before the session
 // ends. Everyone dropping at once (a Discord hiccup, a channel hop, a break)
 // shouldn't end the session or split it in two.
-export const DEFAULT_EMPTY_CHANNEL_GRACE_MS = 2 * 60_000;
+export const DEFAULT_EMPTY_CHANNEL_GRACE_MS = 15 * 60_000;
 
 // setTimeout fires at once for a longer delay.
 const MAX_GRACE_SECONDS = Math.floor(2 ** 31 / 1000) - 1;
@@ -37,6 +37,12 @@ export function describeDuration(ms: number): string {
 const GATEWAY_POLL_MS = 1_000;
 
 export interface VoiceChannelWatchOptions {
+  // Whether those who are there now count. People who don't belong to the
+  // session neither end a wait nor, when they came during one, keep the next
+  // from beginning. By default everyone counts.
+  counts?: (waiting: boolean) => boolean;
+  // When the last of them left, if that was before a restart.
+  emptySince?: number | null;
   // Called once the channel stays empty of humans for the whole grace period.
   onEmpty: () => void;
   // Called when the grace period starts, with its length.
@@ -51,17 +57,28 @@ export interface VoiceChannelWatchOptions {
 export interface VoiceChannelWatch {
   // The voice channel the bot is recording in right now.
   readonly channelId: string;
+  // When the last one left, in ms since 1970; null unless she waits for someone
+  // to come back.
+  // Kept once the watch has stopped.
+  readonly emptySince: number | null;
   // Checks the channel now rather than on the next voice update. A session
   // resumed after a restart may come back to a channel everyone already left,
   // and no voice update would ever arrive to end it.
   checkNow: () => void;
+  // Someone from the session was heard whom Discord doesn't show in the channel.
+  // The time starts again, as nothing will tell when they leave.
+  heard: () => void;
+  // Someone asked for the session to go on. A pending grace period starts again,
+  // which doesn't change when everyone left.
+  extend: () => void;
   // Stops watching and cancels a pending grace period.
   stop: () => void;
 }
 
 /**
  * Calls `onEmpty` when the channel the bot is recording in has had no humans
- * for `graceMs`. A human joining during the grace period cancels it. The bot
+ * for `graceMs`. A human joining during the grace period cancels it if `counts`
+ * says so. The bot
  * can be moved to another channel, and its voice connection follows the move,
  * so the watched channel follows the bot's own voice state. A bot voice state
  * without a channel (kicked or disconnected) is left to the connection
@@ -80,18 +97,22 @@ export function watchVoiceChannel(
     onGraceStart,
     onGraceCancel,
     onMoved,
+    counts = () => true,
+    emptySince: emptyBefore = null,
     graceMs = DEFAULT_EMPTY_CHANNEL_GRACE_MS,
   }: VoiceChannelWatchOptions,
 ): VoiceChannelWatch {
   let watched = channelId;
   let stopped = false;
+  let emptySince = emptyBefore;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
   // null when the channel isn't in the cache, so its state is unknown.
   const isEmpty = (guild: Guild): boolean | null => {
     const channel = guild.channels.cache.get(watched);
     if (!channel?.isVoiceBased()) return null;
-    return ![...channel.members.values()].some((m) => !m.user.bot);
+    if (![...channel.members.values()].some((m) => !m.user.bot)) return true;
+    return !counts(emptySince !== null);
   };
 
   const follow = (movedTo: string) => {
@@ -133,6 +154,8 @@ export function watchVoiceChannel(
   const check = (guild: Guild) => {
     const empty = isEmpty(guild);
     if (empty === null) return;
+    // A new grace period doesn't change when they left.
+    emptySince = empty ? (emptySince ?? Date.now()) : null;
     if (!empty) {
       if (clearGrace()) {
         console.log(`[session] someone rejoined, not ending — ${guildId}`);
@@ -178,12 +201,28 @@ export function watchVoiceChannel(
     check(guild);
   };
 
+  const extend = () => {
+    if (stopped || graceTimer === null) return;
+    clearTimeout(graceTimer);
+    const guild = client.guilds.cache.get(guildId);
+    if (guild) graceTimer = setTimeout(() => expire(guild), graceMs);
+  };
+
   client.on(Events.VoiceStateUpdate, handler);
   client.on(Events.GuildAvailable, onGuildAvailable);
   return {
     checkNow,
+    heard: () => {
+      if (stopped || graceTimer === null) return;
+      emptySince = Date.now();
+      extend();
+    },
+    extend,
     get channelId() {
       return watched;
+    },
+    get emptySince() {
+      return emptySince;
     },
     stop: () => {
       stopped = true;

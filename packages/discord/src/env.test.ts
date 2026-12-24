@@ -74,7 +74,7 @@ it.each([
 
 it("uses the default for a bad EMPTY_CHANNEL_GRACE_SECONDS", async () => {
   vi.stubEnv("EMPTY_CHANNEL_GRACE_SECONDS", "soon");
-  expect((await import("./env.ts")).EMPTY_CHANNEL_GRACE_MS).toBe(120_000);
+  expect((await import("./env.ts")).EMPTY_CHANNEL_GRACE_MS).toBe(900_000);
   expect(errors).toHaveBeenCalledExactlyOnceWith(
     expect.stringContaining("EMPTY_CHANNEL_GRACE_SECONDS"),
   );

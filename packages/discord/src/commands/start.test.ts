@@ -727,7 +727,12 @@ describe("/start while the database is away", () => {
   it("tells a second /start the same while the first one waits, and starts one", async () => {
     const first = await wait();
     const second = await wait();
-    const running = { sessionId: "1", lastedMs: () => 0 } as never;
+    const running = {
+      sessionId: "1",
+      lastedMs: () => 0,
+      isWaiting: () => false,
+      control: { record: () => null },
+    } as never;
     session.attachRecordingSession.mockImplementation(() => setActiveSession("guild-1", running));
     back();
     await vi.advanceTimersByTimeAsync(10_000);
@@ -779,5 +784,224 @@ describe("/start while the database is away", () => {
     expect(failedStart.closeFailedStart).toHaveBeenCalledOnce();
     expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES.stopped);
     expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+});
+
+const ask = (people: string) =>
+  `Libby is already recording **Tale** in this server. To record **Storm**, ask ${people} of **Tale** to use \`/stop\` first.`;
+
+describe("/start while another campaign is being recorded", () => {
+  const STORM = "campaign-2";
+  let holders: Record<string, string[]>;
+  let control: "members" | "dm";
+  let sees: boolean | null;
+
+  async function tryStart(campaignId: string | null = STORM) {
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => campaignId as never;
+    interaction.guild.channels.cache.set("voice-9", {
+      id: "voice-9",
+      name: "Cellar",
+      permissionsFor: () => (sees === null ? null : { has: () => sees }),
+    } as never);
+    await start.handler(interaction as unknown as StartInteraction);
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    const reply: unknown = interaction.editReply.mock.calls.at(-1)![0];
+    return (reply as { content?: string }).content ?? reply;
+  }
+
+  beforeEach(() => {
+    holders = { "campaign-1": ["alice"], [STORM]: ["user-1"] };
+    control = "members";
+    sees = true;
+    db.getCampaignsForGuild.mockResolvedValue([
+      { id: "campaign-1", name: "Tale" },
+      { id: STORM, name: "Storm" },
+    ]);
+    db.getCampaignMeta.mockResolvedValue({
+      name: "Storm",
+      dmId: null,
+      recordingControl: "members",
+    });
+    db.getCampaignRoleHolders.mockImplementation(async (id: string) => ({
+      memberIds: holders[id],
+      adminIds: [],
+    }));
+    const record = () => ({
+      campaignName: "Tale",
+      control,
+      dmId: "dm-1",
+      memberIds: new Set(holders["campaign-1"]),
+      adminIds: new Set<string>(),
+    });
+    setActiveSession("guild-1", {
+      sessionId: "s1",
+      campaignId: "campaign-1",
+      voiceChannelId: () => "voice-9",
+      isWaiting: () => false,
+      control: { record },
+    } as never);
+  });
+  afterEach(() => setActiveSession("guild-1", null));
+
+  it("says which one, and that they can stop it, whether or not they see the channel", async () => {
+    holders["campaign-1"]!.push("user-1");
+    sees = false;
+    expect(await tryStart()).toBe(
+      "Libby is already recording **Tale** in this server. To record **Storm**, use `/stop` first.",
+    );
+  });
+
+  it("says who can stop it", async () => {
+    expect(await tryStart()).toBe(ask("the DM or a player"));
+    // A player may not then.
+    control = "dm";
+    holders["campaign-1"]!.push("user-1");
+    expect(await tryStart()).toBe(ask("the DM"));
+  });
+
+  // Which campaign was meant makes no difference then.
+  it.each([null, "Strom", "campaign-9"])(
+    "says only that there is one for campaign %s",
+    async (asked) => {
+      expect(await tryStart(asked)).toBe(
+        "A recording has already started in this server. To record something else, use `/stop` first.",
+      );
+    },
+  );
+
+  it.each([false, null])(
+    "doesn't name it to someone who may not see the channel: %s",
+    async (seen) => {
+      sees = seen;
+      expect(await tryStart()).toBe(
+        "Libby is already recording another campaign in this server. She can record **Storm** once that recording has stopped.",
+      );
+    },
+  );
+
+  it("refuses for other reasons first, and names nothing", async () => {
+    holders[STORM] = [];
+    expect(await tryStart()).toBe(
+      "Libby only lets the DM and players of **Storm** start recording.",
+    );
+  });
+
+  it.each(["the same campaign", "a database that is down"])(
+    "says only that there is one for %s",
+    async (why) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      if (why !== "the same campaign") db.getCampaignsForGuild.mockRejectedValue(new Error("down"));
+      expect(await tryStart(why === "the same campaign" ? "campaign-1" : STORM)).toBe(
+        "A recording has already started in this server. To record something else, use `/stop` first.",
+      );
+    },
+  );
+});
+
+const lastReply = (interaction: ReturnType<typeof fakeInteraction>) => {
+  const reply = interaction.editReply.mock.lastCall![0];
+  return (reply as { content?: string }).content ?? reply;
+};
+
+describe("/start while Libby waits for a session's people", () => {
+  const ALREADY =
+    "A recording has already started in this server. To record something else, use `/stop` first.";
+  const waiting = {
+    sessionId: "s1",
+    campaignId: "campaign-1",
+    voiceChannelId: () => "voice-1",
+    isWaiting: vi.fn(() => true),
+    carryOn: vi.fn(async () => ({ outcome: "unseen" })),
+    makeWay: vi.fn(async (_check: () => void) => true),
+    control: { record: vi.fn(), refresh: vi.fn(async () => {}) },
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    waiting.isWaiting.mockReturnValue(true);
+    waiting.makeWay.mockResolvedValue(true);
+    waiting.control.refresh.mockResolvedValue(undefined);
+    waiting.control.record.mockReturnValue({
+      campaignName: "Tale",
+      control: "members",
+      dmId: null,
+      memberIds: new Set(["user-1"]),
+      adminIds: new Set(),
+    });
+    setActiveSession("guild-1", waiting as never);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    failedStart.noteFailedStart.mockReset();
+    setActiveSession("guild-1", null);
+  });
+
+  const run = (interaction: ReturnType<typeof fakeInteraction>) =>
+    start.handler(interaction as unknown as StartInteraction);
+
+  it("goes on without the database only for someone the last list allows", async () => {
+    vi.useFakeTimers();
+    const away = Object.assign(new Error("connect"), { code: "ECONNREFUSED" });
+    waiting.control.refresh.mockRejectedValue(away);
+    db.getCampaignsForGuild.mockRejectedValue(away);
+    const allowed = fakeInteraction();
+    await run(allowed);
+    expect(waiting.carryOn).toHaveBeenCalledOnce();
+
+    waiting.carryOn.mockClear();
+    const stranger = fakeInteraction();
+    stranger.user.id = "stranger";
+    stranger.guild.voiceStates.cache.set("stranger", { channelId: "voice-1" });
+    const refused = run(stranger);
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS);
+    await refused;
+    expect(waiting.carryOn).not.toHaveBeenCalled();
+    expect(stranger.followUp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: ENDED_REPLIES.away }),
+    );
+  });
+
+  it("looks again whether she still waits once it is known who may", async () => {
+    waiting.control.refresh.mockImplementation(
+      async () => void waiting.isWaiting.mockReturnValue(false),
+    );
+    const interaction = fakeInteraction();
+    await run(interaction);
+    expect(waiting.carryOn).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe(ALREADY);
+  });
+
+  it("never ends a session of the same campaign for a new one", async () => {
+    // Another /start began it, and everyone left again, before this one's turn.
+    setActiveSession("guild-1", null);
+    failedStart.noteFailedStart.mockImplementation(() =>
+      setActiveSession("guild-1", waiting as never),
+    );
+    const interaction = fakeInteraction();
+    await run(interaction);
+    expect(waiting.makeWay).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe(ALREADY);
+  });
+
+  it("doesn't end the waiting session when the new one was stopped just before", async () => {
+    db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-2", name: "Storm" }]);
+    const ended = vi.fn();
+    waiting.makeWay.mockImplementation(async (check) => {
+      endStarts("guild-1", "stopped");
+      check();
+      ended();
+      return true;
+    });
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => "campaign-2";
+    await run(interaction);
+    expect(waiting.makeWay).toHaveBeenCalledOnce();
+    // The handler answers before the step that asked is over.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ended).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe(ENDED_REPLIES.stopped);
   });
 });

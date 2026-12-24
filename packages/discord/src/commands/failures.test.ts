@@ -245,7 +245,11 @@ describe("/start when joining voice fails", () => {
 
 describe("/start validation", () => {
   it("refuses privately while Libby is recording", async () => {
-    setActiveSession("guild-1", { sessionId: "live" } as never);
+    setActiveSession("guild-1", {
+      sessionId: "live",
+      isWaiting: () => false,
+      control: { record: () => null },
+    } as never);
     const interaction = fakeInteraction("start");
 
     await start.handler(interaction as never);

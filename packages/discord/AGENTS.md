@@ -382,7 +382,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   bot lost View Channel or Connect. So after an outage of 2 minutes or more, or
   a new gateway session, the bot records only once someone who was in the channel
   during the session, speaking or not, is there
-  (`session-company.ts`): it waits outside an empty channel,
+  (`session-company.ts`): it waits outside an empty channel, also when others come into it,
   and ends the session if only other people are there. An outage of 6 hours ends
   it too. `mayRecord()` is the gate: ask it before recording anyone. When it
   lets recording go on, everyone already talking gets a clip from their next
@@ -441,11 +441,40 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   is being recorded. It is still repeated
   after a warning or a new gateway session since that restart.
   The empty-channel auto-end (`voice-channel-watch.ts`) follows the bot when it
-  is moved to another channel. It waits a grace period (2 minutes,
+  is moved to another channel. It waits a grace period (15 minutes,
   `EMPTY_CHANNEL_GRACE_SECONDS`) after the last human leaves, posting a notice
-  to the session's notification channel, and a human rejoining cancels it.
+  to the session's notification channel.
+  Meanwhile nobody is recorded (`awaitPeople`) until someone from the session is back:
+  a member of the campaign (the last list read, asked again before anyone is turned
+  away), or anyone who was in the channel while she recorded. The same rule decides
+  after a long outage. Others don't stop the wait, and are told once per wait that she
+  isn't recording them, in the voice channel's own chat, or where `/start` was run if
+  that refuses messages. Those who were there, silent, while
+  she still recorded are told that she has stopped recording them. When she records again, that is said in both places.
+  Whoever came during a wait becomes part of the session only by being recorded
+  (`noteOutsiders`). `waiting.json` beside the clips (`waiting-note.ts`) says since when
+  she waits and where the others were told, so that recovery goes on waiting with only
+  others there. Someone from the session who is heard though Discord shows nobody
+  is recorded, and counts as back until a minute after they were last heard (`heardFrom`).
+  While she certainly waits (`isWaiting`: nobody unknown who may be the session's),
+  `/start` isn't refused. For the same campaign (`carryOn`) it goes on with the session:
+  whoever used it becomes one of its people, she comes to their voice channel, and
+  the wait begins anew without changing since when. Others are still not recorded until
+  that person is there or heard. While voice doesn't connect, she goes on trying their channel
+  (`wantedNow`). For another campaign (`makeWay`) the waiting session ends as with
+  `/stop`, within the turn of `openRecording`, and the new one doesn't wait for it to be saved.
+  That is only done once the database said who may start the new one, so an outage leaves the
+  waiting session alone. Going on with the waiting one doesn't need the database when its
+  suggestion was picked (`findWaiting`). A `/start` that still waits for the
+  database looks at what Libby records on every try.
+  When she changes channels, Discord says so before her voice connection changes, which
+  still carries the channel she left. So nobody whom Discord shows in another channel is
+  recorded (`isElsewhere`), except while the gateway is down, as that may be out of date.
   A grace period that runs out while the gateway is down ends nothing; once the
-  gateway is back an empty channel gets a new one.
+  gateway is back an empty channel gets a new one. A session that ends while the
+  channel is empty, `/stop` included, ended when it emptied (`emptySince`): that is
+  the length people are told and `sessions.ended_at`, and what
+  `stopped.json` says. It is never before the start of a clip.
   Every way of ending stops the watch, which clears the timer. The channel is
   also checked once on attach, so a session resumed into an empty channel
   still ends.
@@ -497,7 +526,8 @@ repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. It rejoins the channel the bot was last in (a move is saved
 at once, without a heartbeat; one Discord still shows her in goes before it) under the rules for a new gateway session: only if one of the
 session's people is there, or into an empty channel, where the normal grace
-period applies and the first to come is checked. The channel is only told that
+period applies and the first to come is checked. If she was waiting for them already
+(`waiting.json`), she goes back whoever is there, and waits on. The channel is only told that
 everyone left once somebody has been there again. The return message is posted.
 The bot rejoins first and the session then saves the clips the last process left
 in the background (`resumed` in `attachRecordingSession`). It passes

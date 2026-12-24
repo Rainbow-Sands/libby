@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { MessageFlags, type Client } from "discord.js";
+import { DiscordAPIError, MessageFlags, RESTJSONErrorCodes, type Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StopOutcome } from "../stop-outcome.ts";
 
@@ -332,13 +332,37 @@ describe("/stop", () => {
         ]);
       });
 
-      it("tells everyone anew when that message is gone", async () => {
+      it("keeps what was true when Discord refuses that message only then", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const [post, end] = [
+          Promise.withResolvers<{ id: string }>(),
+          Promise.withResolvers<StopOutcome>(),
+        ];
+        const first = fakeInteraction();
+        first.followUp.mockReturnValue(post.promise);
+        const { late, done } = await lateStop(first, () => end.promise);
+        expect(late.editReply.mock.calls).toEqual([[FOLLOW]]);
+        post.reject(new Error("Unknown Webhook"));
+        await vi.advanceTimersByTimeAsync(15);
+        expect(late.editReply.mock.calls).toEqual([[FOLLOW]]);
+        end.reject(new Error("boom"));
+        await done;
+        expect(late.editReply.mock.calls).toEqual([[FOLLOW]]);
+        expect(publicly(late)).toEqual([[{ content: UNFINISHED, flags: MessageFlags.Ephemeral }]]);
+      });
+
+      it.each([
+        ["is gone", RESTJSONErrorCodes.UnknownMessage, 1],
+        ["can't be edited for a while", 0, 0],
+      ])("tells everyone anew only when that message is gone: it %s", async (_, code, messages) => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const first = fakeInteraction();
         first.editReply.mockImplementation((async (reply: unknown) => {
           if (typeof reply === "object") throw new Error("Unknown Message");
         }) as never);
-        channel.messages.edit.mockRejectedValueOnce(new Error("Unknown Message"));
+        channel.messages.edit.mockRejectedValueOnce(
+          new DiscordAPIError({ code, message: "Unknown Message" }, code, 404, "PATCH", "", {}),
+        );
         activeSession(async () => {
           throw new Error("boom");
         });
@@ -347,7 +371,7 @@ describe("/stop", () => {
         recording.getUnfinishedShutdown.mockReturnValue(shutdownOf(async () => "recap"));
         const late = fakeInteraction();
         await run(late);
-        expect(publicly(late)).toHaveLength(1);
+        expect(publicly(late)).toHaveLength(messages);
       });
 
       it("isn't answered by the message about another session", async () => {
@@ -968,7 +992,7 @@ describe("/stop", () => {
       beginRecovery(recoveringBot());
       const start =
         other === "start"
-          ? new StartAttempt(recoveringBot(), voiceChannel as never, async () => {})
+          ? new StartAttempt(recoveringBot(), "guild-1", voiceChannel as never, async () => {})
           : null;
       if (other === "shutdown") {
         recording.getUnfinishedShutdown.mockReturnValue(shutdownOf(async () => "recap"));

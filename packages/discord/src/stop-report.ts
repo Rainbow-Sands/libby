@@ -40,7 +40,12 @@ export function postStopped(
   guildId: string,
   sessionId: string,
   findChannelId: () => Promise<string | null>,
-  { durationMs, outcome = null }: { durationMs?: number; outcome?: StopOutcome | null } = {},
+  {
+    durationMs,
+    outcome = null,
+    // Said instead, when another recording made it stop.
+    madeWay = null,
+  }: { durationMs?: number; outcome?: StopOutcome | null; madeWay?: string | null } = {},
 ): { tell: (outcome: StopOutcome) => void } {
   const lasted =
     durationMs === undefined ? "" : ` The session lasted ${formatDuration(durationMs)}.`;
@@ -51,7 +56,7 @@ export function postStopped(
   const say = async () => {
     const saying = latest;
     const { note } = saying ? await readStopNote(saying, sessionId) : { note: SAVING_NOTE };
-    const content = `Recording stopped.${lasted}${note ? ` ${note}` : ""}`;
+    const content = `${madeWay ?? "Recording stopped."}${lasted}${note ? ` ${note}` : ""}`;
     const allowedMentions = { parse: [] };
     if (!message) {
       const channelId = await findChannelId();
@@ -66,7 +71,7 @@ export function postStopped(
   const sayUntilSent = () =>
     postUntilSent(`the stop of ${sessionId}`, say, {
       // Not anew about an old recording once another began.
-      wanted: () => message !== null || !getActiveSession(guildId),
+      wanted: () => message !== null || madeWay !== null || !getActiveSession(guildId),
       hopeless: isRefusedByDiscord,
     });
   // One at a time, so the last word stays.

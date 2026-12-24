@@ -220,6 +220,9 @@ export interface VoiceConnectionSupervisor {
   onClosed: () => void;
   // Who is in the voice channel now, set against who was during the session.
   company: () => CompanyFound;
+  // Whether the bot waits for someone from the session to come back, so that
+  // finding only other people doesn't end it.
+  waitsForPeople?: () => boolean;
   // Nobody may be recorded from now on, until onResumed: who is there has to be
   // checked first. Clips still open must end.
   onUnconfirmed: () => void;
@@ -269,6 +272,14 @@ export interface SupervisedVoice {
   guildGone: () => void;
   // Whether the people there belong to the session can't be found out: ends it.
   unsureForGood: () => void;
+  // Everyone has left the channel: records nobody until `company` says that
+  // someone from the session is back. Voice itself is kept up as usual. Returns
+  // whether it was recording until now.
+  awaitPeople: () => boolean;
+  // Whether it is unknown who came while the bot was away or couldn't see.
+  mustCheck: () => boolean;
+  // Asks Discord to put the bot in another channel, for the same recording.
+  moveTo: (channelId: string) => void;
 }
 
 export const VOICE_LOST_WARNING =
@@ -360,6 +371,7 @@ export function superviseVoiceConnection(
     stillOpen,
     onClosed,
     company,
+    waitsForPeople = () => false,
     onUnconfirmed,
     onResumed,
     onAway,
@@ -383,6 +395,8 @@ export function superviseVoiceConnection(
   // After a long outage, or when the bot may have been removed unseen, until
   // someone from the session is in the channel.
   let unconfirmed = restart !== undefined;
+  // The same while everyone has left, though nothing was missed.
+  let awaiting = false;
   // Whether a /stop or a removal since the bot last recorded may have gone
   // unseen.
   let missed = restart !== undefined;
@@ -480,7 +494,15 @@ export function superviseVoiceConnection(
   const unconfirm = () => {
     if (unconfirmed) return;
     unconfirmed = true;
-    onUnconfirmed();
+    if (!awaiting) onUnconfirmed();
+  };
+  // Everyone has left. Nobody is recorded until someone from the session is back.
+  const awaitPeople = () => {
+    if (stopped || awaiting) return false;
+    const recorded = isRecording();
+    awaiting = true;
+    if (!unconfirmed) onUnconfirmed();
+    return recorded;
   };
   const outageIsTooLong = () => outageSince !== null && msSince(outageBegan) >= t.maxOutageMs;
   const outageIsLong = () => outageSince !== null && msSince(outageBegan) >= t.longOutageMs;
@@ -490,17 +512,17 @@ export function superviseVoiceConnection(
   };
   const mayRecord = () => {
     if (stopped) return false;
-    if (!unconfirmed) return true;
+    if (!unconfirmed && !awaiting) return true;
     // Away, or it can't be told who is there.
-    if (!isReady() || !gatewayUp()) return false;
+    if (!isReady() || (unconfirmed && !gatewayUp())) return false;
     if (outageIsTooLong()) {
       giveUp(TOO_LONG_REASON);
       return false;
     }
     const who = company();
-    if (who === "strangers") giveUp(STRANGERS_REASON);
+    if (who === "strangers" && !waitsForPeople()) giveUp(STRANGERS_REASON);
     if (who !== "known") return false;
-    unconfirmed = false;
+    unconfirmed = awaiting = false;
     resumed();
     return true;
   };
@@ -508,7 +530,8 @@ export function superviseVoiceConnection(
   // Asks until it is settled who is there: a check that comes before the gateway
   // is up can't tell.
   const confirm = async () => {
-    const waiting = () => !stopped && unconfirmed && isReady();
+    const waiting = () =>
+      !stopped && isReady() && (unconfirmed || (awaiting && outageSince !== null));
     while (waiting() && !mayRecord()) {
       nowAway();
       await sleep(t.gatewayPollMs);
@@ -518,12 +541,11 @@ export function superviseVoiceConnection(
   const resumed = () => {
     console.log(`[session] recording again — ${label}`);
     // A warning that Libby is away always gets its answer, and a long gap is
-    // always told.
+    // always told. When she only waited for people to come back, onResumed does it.
     const silent =
-      onlyRestarted &&
       warning === "none" &&
       !outageIsLong() &&
-      restart?.alreadyAnnounced() === true;
+      (onlyRestarted ? restart?.alreadyAnnounced() === true : !missed);
     if (!silent) {
       owed = missed || owed === "note" ? "note" : "plain";
       owedForRestart ||= restarting;
@@ -539,7 +561,7 @@ export function superviseVoiceConnection(
     void sayBack();
   };
 
-  const isRecording = () => !stopped && outageSince === null && !unconfirmed;
+  const isRecording = () => !stopped && outageSince === null && !unconfirmed && !awaiting;
   // Posts the return message that is owed. If the bot is away again before
   // Discord takes it, it is posted on the next return.
   const sayBack = async () => {
@@ -593,8 +615,12 @@ export function superviseVoiceConnection(
       giveUp(TOO_LONG_REASON);
       return;
     }
-    if (unconfirmed) {
+    if (unconfirmed || (awaiting && warning !== "none")) {
       void confirm();
+    } else if (awaiting) {
+      // Mended, but still nobody to record.
+      outageSince = null;
+      away = saidAway = false;
     } else if (warning !== "none") {
       resumed();
     } else {
@@ -682,11 +708,11 @@ export function superviseVoiceConnection(
       noteLongOutage();
       if (unconfirmed) {
         const who = company();
-        if (who === "strangers") {
+        if (who === "strangers" && !waitsForPeople()) {
           giveUp(STRANGERS_REASON);
           return;
         }
-        if (who === "empty" || who === "unsure") {
+        if (who !== "known") {
           // The empty-channel watch ends the session if nobody comes, and the
           // session asks again who belongs to it.
           attempt = 0;
@@ -882,5 +908,10 @@ export function superviseVoiceConnection(
     voiceReplaced,
     guildGone: onRemoved,
     unsureForGood,
+    awaitPeople,
+    mustCheck: () => unconfirmed,
+    moveTo: (channelId) => {
+      if (!stopped && !isDestroyed()) rejoin(channelId);
+    },
   };
 }

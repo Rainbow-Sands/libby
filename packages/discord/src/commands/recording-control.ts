@@ -4,6 +4,7 @@ import {
   getCampaignRoleHolders,
   type RecordingControl,
 } from "@rainbot/db";
+import { escapeMarkdown } from "discord.js";
 import { within } from "../within.ts";
 
 // Who may start and stop a campaign's recording. Libby decides from its own
@@ -88,6 +89,25 @@ export function allows(record: RecordingControlRecord, userId: string): boolean 
   });
 }
 
+// For whoever wants to record another campaign while this one is being recorded.
+// It is named only to those who may stop it or see where it is recorded.
+export function otherRecordingReply(
+  record: RecordingControlRecord,
+  userId: string,
+  seesChannel: boolean,
+  wanted: string,
+): string {
+  const [recorded, other] = [record.campaignName, wanted].map((name) => escapeMarkdown(name));
+  if (allows(record, userId)) {
+    return `Libby is already recording **${recorded}** in this server. To record **${other}**, use \`/stop\` first.`;
+  }
+  if (!seesChannel) {
+    return `Libby is already recording another campaign in this server. She can record **${other}** once that recording has stopped.`;
+  }
+  const who = record.control === "dm" ? "the DM" : "the DM or a player";
+  return `Libby is already recording **${recorded}** in this server. To record **${other}**, ask ${who} of **${recorded}** to use \`/stop\` first.`;
+}
+
 export type RecordingControlCheck =
   | { allowed: true; record: RecordingControlRecord }
   | { allowed: false; reply: string };
@@ -168,6 +188,8 @@ function uncheckedRefusal(record: RecordingControlRecord | null, noted: boolean)
 export interface RememberedControl {
   // The last record read, or null if none could be read yet.
   record: () => RecordingControlRecord | null;
+  // Reads the record again, however long that takes.
+  refresh: () => Promise<void>;
   // Asks the database whether they may stop it, however long that takes.
   check: (userId: string) => Promise<RecordingControlCheck>;
   // Notes on disk that someone wants the recording stopped, while it is checked
@@ -188,6 +210,8 @@ export interface AskedToStop {
   keep: (userIds: string[]) => void;
   // One of them may.
   stop: () => void;
+  // The record was read again.
+  onRead?: () => void;
 }
 
 export const CONTROL_REFRESH_MS = 60_000;
@@ -229,7 +253,10 @@ export function rememberRecordingControl(
     try {
       const found = await loadRecordingControl(campaignId);
       record = found ?? record;
-      if (!stopped) answer(found, nth);
+      if (!stopped) {
+        answer(found, nth);
+        asked.onRead?.();
+      }
       return { found, nth };
     } catch (error) {
       console.error("[control] could not read who may stop, keeping the last answer:", error);
@@ -255,6 +282,10 @@ export function rememberRecordingControl(
   schedule();
   return {
     record: () => record,
+    refresh: async () => {
+      const before = begun;
+      while ((await read()).nth <= before);
+    },
     check: async (userId) => {
       const before = begun;
       for (;;) {

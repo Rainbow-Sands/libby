@@ -178,7 +178,18 @@ const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
     campaignId: "campaign-1",
     segmentCount: 0,
     startedAt: new Date(),
-    control: { record: () => null, check: vi.fn(), hold: vi.fn(), ask: () => true, stop: () => {} },
+    voiceChannelId: () => "voice-1",
+    isWaiting: () => false,
+    carryOn: async () => ({ outcome: "ended" as const }),
+    makeWay: async () => false,
+    control: {
+      record: () => null,
+      refresh: async () => {},
+      check: vi.fn(),
+      hold: vi.fn(),
+      ask: () => true,
+      stop: () => {},
+    },
     end,
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
@@ -379,9 +390,13 @@ describe("a /start whose answer from the database is lost", () => {
     goDownWhileSaving();
     await giveUpStart();
     database.down = false;
-    vi.setSystemTime(Date.now() + LATE_COMMIT_MS);
+    vi.setSystemTime(Date.now() + LATE_COMMIT_MS + 60_000);
     await pass();
+    const { id, runId } = worker.startRecordingSession.mock.calls[0][0];
+    // As the pass over unsaved clips does.
+    await forgetUnsavedStart(path.join(root, GUILD, id));
     expect(getUnfinishedShutdowns()).toHaveLength(1);
+    expect(startFailed(path.join(root, GUILD, id), runId)).toBe(true);
   });
 
   it("is forgotten when it never turns up, but not while the database is down", async () => {
