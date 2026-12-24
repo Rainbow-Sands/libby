@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignRoleHolders: vi.fn(),
   setRecordingNoticeMessage: vi.fn(async () => {}),
+  audioLimit: () => ({ days: null, problem: null }),
   getCampaignDmState: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));

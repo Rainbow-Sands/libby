@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   getSegmentAudioStatuses: vi.fn(),
   getSessionProgress: vi.fn(),
   isDatabaseUnreachable: vi.fn(),
+  audioLimit: () => ({ days: null, problem: null }),
   getStoppedSessionWait: vi.fn(),
   noteUnsavedAudioTold: vi.fn(),
   settleFailureNotice: vi.fn(),

@@ -17,6 +17,7 @@ vi.mock("../stop-mark.ts", () => stopMark);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignRoleHolders: vi.fn(),
+  audioLimit: () => ({ days: null, problem: null }),
   getStoppedSessionWait: vi.fn(),
   settleFailureNotice: vi.fn(async () => {}),
   settleNoSpeechNotice: vi.fn(async () => {}),

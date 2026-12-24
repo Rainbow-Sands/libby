@@ -17,6 +17,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignRoleHolders: vi.fn(),
   getRecordingNotice: vi.fn(),
+  audioLimit: () => ({ days: null, problem: null }),
   getStoppedSessionWait: vi.fn(),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
