@@ -86,7 +86,8 @@ const LOST_FOLDER_MS = 24 * 60 * 60_000;
 
 // A session whose folder is gone for good would wait for its clips forever, and
 // has no directory for the pass to find. After a day they become gaps, and the
-// session goes on without them, or fails when it has no others. They are not
+// session goes on without them, or fails when it has no others. In a session that
+// is over, the pages then stop saying that she keeps trying. They are not
 // discarded: should the folder turn up, the pass still saves them. They wait for
 // as long as the whole disk is missing, or may be. Never rejects.
 async function settleLostClips(signal?: AbortSignal): Promise<void> {

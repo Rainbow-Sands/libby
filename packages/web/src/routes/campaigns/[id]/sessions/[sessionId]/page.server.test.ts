@@ -612,6 +612,20 @@ describe("the session page", () => {
     },
   );
 
+  it.each([
+    [0, true],
+    [1, false],
+  ])(
+    "asks about clips without words that a run listens to again (%s with words)",
+    async (transcribed, asked) => {
+      db.countUnsplitTracks.mockResolvedValue(1);
+      const clips = await db.getFailedSessionClips();
+      db.getFailedSessionClips.mockResolvedValue({ ...clips, silent: 1, transcribed, unsplit: 1 });
+      const { unsplitTracksConfirm } = await loaded(ADMIN);
+      expect(unsplitTracksConfirm.includes("listens again to the clip in which")).toBe(asked);
+    },
+  );
+
   it("has no failure for a finished session", async () => {
     const failed = await db.getSessionDetail(SESSION);
     db.getSessionDetail.mockResolvedValue({ ...failed, status: "done" });

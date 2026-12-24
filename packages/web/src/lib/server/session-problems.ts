@@ -219,7 +219,8 @@ function audioLine(problem: SessionProblem, failure: SessionFailureReason | null
   const { audioKept, failedClips, clipFailures } = problem;
   const { expiredClips, notFoundClips, goneTracks } = clipFailures;
   if (problem.kind !== "failed" && problem.kind !== "partial") return null;
-  if (isSessionExpired(problem.error) || (expiredClips > 0 && expiredClips === failedClips)) {
+  const allExpired = isSessionExpired(problem.error) && problem.lateClips === 0;
+  if (allExpired || (expiredClips > 0 && expiredClips === failedClips)) {
     return "Audio gone";
   }
   if (!audioKept?.until || failure?.recoverable === false) return null;
@@ -377,10 +378,12 @@ function problemRetry(
   if (problem.unsplitTracks > 0) {
     const { clipFailures, unpublishedText } = problem;
     const otherwise = ifNoneWorks(problem.sessionStatus === "done", clipFailures, unpublishedText);
+    const silentAgain =
+      problem.kind === "failed" && problem.transcribedClips === 0 ? problem.silentClips : 0;
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Run again",
-      confirm: `Run ${session} again? ${unsplitTracksConfirm(problem.unsplitTracks, clipFailures, otherwise, problem.hasRecap)}`,
+      confirm: `Run ${session} again? ${unsplitTracksConfirm(problem.unsplitTracks, clipFailures, otherwise, problem.hasRecap, silentAgain)}`,
     };
   }
   if (problem.failedClips > 0) {

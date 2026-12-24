@@ -677,7 +677,8 @@ a session keeps it in `sessions.recordings_disk`. An id that
 isn't a UUID counts as none, and the next `/start` makes a new one. After a day, clips whose
 session's folder is gone while that disk is there become gaps
 (`settleLostClips`). So do clips whose upload failed before, which nothing waits for
-once they are known to be lost (`LOST_CLIP_MESSAGE`; `endExpiredWait` does until then). With another disk there, or none, they wait, as they do for
+once they are known to be lost (`LOST_CLIP_MESSAGE`; `endExpiredWait` does until then),
+also in sessions that are over, whose pages say until then that Libby keeps trying. With another disk there, or none, they wait, as they do for
 a session that doesn't say which disk it was on. An admin can end the wait with
 "Go on without them" on the failures page.
 

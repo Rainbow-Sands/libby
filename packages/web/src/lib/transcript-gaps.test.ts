@@ -305,6 +305,23 @@ describe("the question before tracks are cut again", () => {
     );
   });
 
+  test("says that she listens again to clips without words", () => {
+    const asked = (silent: number) =>
+      unsplitTracksConfirm(
+        1,
+        { goneTracks: gone("Morgan"), breakingTracks: [] },
+        null,
+        false,
+        silent,
+      );
+    expect(asked(2)).toBe(
+      `Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title. She also listens again to the 2 clips in which she heard no words. ${stays}`,
+    );
+    expect(asked(1)).toContain(
+      " She also listens again to the clip in which she heard no words. What",
+    );
+  });
+
   test("speaks of several recordings she no longer has", () => {
     expect(
       unsplitTracksConfirm(

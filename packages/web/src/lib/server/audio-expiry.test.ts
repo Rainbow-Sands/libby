@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AudioKept, SessionProblem } from "@rainbot/db";
+import type { AudioKept, FailedSessionClips, LateClipStart, SessionProblem } from "@rainbot/db";
 import { missingAudioNote } from "$lib/transcript-gaps";
-import { audioNotFoundFix, clipFailureFix, describeSessionFailure } from "./session-failure.ts";
+import {
+  audioNotFoundFix,
+  clipFailureFix,
+  describeSessionFailure,
+  FAILURE_NEXT,
+  failureNeedsClips,
+} from "./session-failure.ts";
 import { toProblemView } from "./session-problems.ts";
 
 // What the pages say about audio with AUDIO_KEEP_DAYS set.
@@ -112,6 +118,140 @@ describe("a session whose audio expired", () => {
     expect(describeSessionFailure(NOT_FOUND, { audioKept: PASSED }).fix?.text).toMatch(
       /^The audio was older than 30 days/,
     );
+  });
+});
+
+const NO_CLIP = "No clip could be transcribed";
+const counts = (some: Partial<FailedSessionClips>): FailedSessionClips => ({
+  retryable: 0,
+  late: 0,
+  transcribed: 0,
+  silent: 0,
+  unsplit: 0,
+  unsaved: 0,
+  gone: 0,
+  empty: 0,
+  unread: 0,
+  read: 0,
+  start: "never",
+  ...some,
+});
+
+describe("a session whose audio had expired before a clip came in late", () => {
+  const late = (start: LateClipStart) =>
+    describeSessionFailure(EXPIRED, { clips: counts({ retryable: 3, late: 1, start }) });
+
+  it("doesn't say that nothing can be written any more", () => {
+    expect(failureNeedsClips(EXPIRED)).toBe(true);
+    expect(late("soon")).toEqual({
+      reason: "Libby no longer has some of this session's audio. She keeps audio for 30 days.",
+      summary: "Libby no longer has some of this session's audio",
+      next: "The rest was saved late, and Libby should start transcribing it by herself in a few minutes.",
+      fix: {
+        text: "Some of the audio was saved late, so Libby still has that part. She should start the transcription by herself in a few minutes, or you can run it again now. The clips she no longer has will be gaps in the transcript.",
+        href: null,
+        label: null,
+      },
+      recoverable: true,
+    });
+    expect(late("waiting")).toMatchObject({
+      next: "Part of it was saved late. Libby usually starts transcribing it by herself once the other clips are in.",
+      fix: { text: expect.stringMatching(/^At least some of the audio is saved now/) },
+    });
+    expect(late("never")).toMatchObject({
+      next: FAILURE_NEXT,
+      fix: { text: expect.stringMatching(/^Libby won't start this one by herself/) },
+    });
+  });
+
+  it("names no days once there is no limit", () => {
+    vi.stubEnv("AUDIO_KEEP_DAYS", "");
+    expect(late("soon").reason).toBe("Libby no longer has some of this session's audio.");
+  });
+
+  it("isn't called gone on the failures page", () => {
+    const audio = (lateClips: number) =>
+      toProblemView(
+        problem(
+          { kind: "failed", error: EXPIRED, lateClips },
+          { notFoundClips: 1, expiredClips: 1 },
+        ),
+        NOW,
+      ).audio;
+    expect(audio(0)).toBe("Audio gone");
+    expect(audio(1)).toBeNull();
+  });
+});
+
+describe("what to check in a failed session in which no clip got words", () => {
+  const advice = (
+    clips: Partial<FailedSessionClips>,
+    failures: Partial<SessionProblem["clipFailures"]> = {},
+    error = NO_CLIP,
+  ) => {
+    const { fix: toFix } = describeSessionFailure(error, {
+      retryableClips: clips.retryable,
+      audioKept: AHEAD,
+      ...failures,
+      clips: counts(clips),
+    });
+    return [toFix.text, ...(toFix.also?.split("\n\n") ?? [])];
+  };
+  const PROVIDER = /^Check that the transcription provider and model work/;
+  const LATE =
+    "1 clip was saved only after this session had failed, so nothing has tried to transcribe it yet. Run it again to include it.";
+
+  it("leaves out the service when it had no part in it", () => {
+    expect(advice({ retryable: 3, late: 1, unsaved: 1 }, { notFoundClips: 2 })).toEqual([
+      expect.stringMatching(
+        /^The storage answered, but the audio of 2 clips isn't in the audio bucket, and it shouldn't/,
+      ),
+      LATE,
+      "1 clip isn't saved yet. Libby keeps trying to save it. Once it's saved, run it again to include it.",
+    ]);
+    expect(advice({ retryable: 4, late: 3, unsaved: 4, gone: 1 }, { notFoundClips: 1 })).toEqual([
+      expect.stringMatching(/but the audio of 1 clip isn't in the audio bucket/),
+      "3 clips were saved only after this session had failed, so nothing has tried to transcribe them yet. Run it again to include them.",
+      "3 clips aren't saved yet. Libby keeps trying to save them. Once they're saved, run it again to include them.",
+    ]);
+  });
+
+  it("tells expired clips from ones that shouldn't be missing", () => {
+    expect(advice({ retryable: 3, unsaved: 1 }, { notFoundClips: 3, expiredClips: 1 })).toEqual([
+      expect.stringMatching(/the audio of 2 clips isn't in .* shouldn't have expired yet/),
+      "The audio of 1 clip was older than 30 days and isn't in the bucket any more. If the bucket keeps deleted files for a while, restore it there, then run it again.",
+      expect.stringMatching(/^1 clip isn't saved yet/),
+    ]);
+    vi.stubEnv("AUDIO_KEEP_DAYS", "");
+    const unlimited = advice({ retryable: 3, unsaved: 1 }, { notFoundClips: 3, expiredClips: 1 });
+    expect(unlimited).toHaveLength(2);
+    expect(unlimited.join()).not.toMatch(/\d+ days/);
+  });
+
+  it("begins with the service when it failed on some clips, or heard no words in some", () => {
+    expect(advice({ retryable: 2, late: 1 })).toEqual([expect.stringMatching(PROVIDER), LATE]);
+    expect(advice({ retryable: 2, late: 1, silent: 1 }, { notFoundClips: 1 })).toEqual([
+      expect.stringMatching(PROVIDER),
+      expect.stringMatching(/^The storage answered/),
+      LATE,
+    ]);
+    // Lost clips and recordings she couldn't read are never saved.
+    expect(advice({ retryable: 1, unsaved: 2, gone: 1, unread: 1 })).toEqual([
+      expect.stringMatching(PROVIDER),
+    ]);
+  });
+
+  it("names a clip that came in after none had been in the bucket", () => {
+    expect(advice({ retryable: 3, late: 1 }, { notFoundClips: 2 }, NOT_FOUND)).toEqual([
+      expect.stringMatching(/the audio of 2 clips isn't in the bucket "audio"/),
+      LATE,
+    ]);
+  });
+
+  it("doesn't say twice where audio is missing beside a player's track that is gone", () => {
+    const goneTracks = [{ username: "Pip", player: "track-02", hasMore: false }];
+    const said = advice({ retryable: 1, silent: 1, unsplit: 1 }, { notFoundClips: 1, goneTracks });
+    expect(said.join("\n").match(/The storage answered/g)).toHaveLength(1);
   });
 });
 

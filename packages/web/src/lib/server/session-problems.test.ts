@@ -693,6 +693,30 @@ describe("failed sessions", () => {
     });
   });
 
+  it("asks about the clips without words that are listened to again, only in a failed session", () => {
+    const confirm = (overrides: Overrides) =>
+      toProblemView(
+        problem({
+          error: "No clip could be transcribed",
+          hasTranscript: false,
+          unsplitTracks: 1,
+          silentClips: 2,
+          transcribedClips: 0,
+          ...overrides,
+          clipFailures: {
+            goneTracks: [{ username: "Morgan", player: "track-01", hasMore: false }],
+          },
+        }),
+        now,
+      ).retry?.confirm;
+    const again = "She also listens again to the 2 clips in which she heard no words.";
+    expect(confirm({})).toContain(` ${again} What she has already transcribed stays.`);
+    expect(confirm({ transcribedClips: 1 })).not.toContain("listens again");
+    const partial = { kind: "partial", sessionStatus: "done", error: null } as const;
+    expect(confirm(partial)).toMatch(/^Run "The Drowned Bell" again/);
+    expect(confirm(partial)).not.toContain("listens again");
+  });
+
   it("names the players whose recording is gone, and doesn't call it unsaved", () => {
     const partial = { kind: "partial", sessionStatus: "done", error: null } as const;
     const gone = toProblemView(

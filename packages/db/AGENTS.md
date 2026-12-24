@@ -51,7 +51,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   A failed clip that the recorder looked for and doesn't have carries
   `LOST_CLIP_MESSAGE`, or `EMPTY_CLIP_MESSAGE` when its file held nothing
   (`lostClipSql`), and nothing waits for it; with any other error it is still
-  tried (`UNSAVED_CLIP_MESSAGE` when nothing has looked yet).
+  tried (`UNSAVED_CLIP_MESSAGE` when nothing has looked yet), and the pages say so.
+  `getOverdueClips` therefore lists those of finished and failed sessions too.
   `registerRecordingSegment` throws `SessionNotRecordingError` when the
   session no longer records, so the bot can tell a refusal from a failed query,
   and is safe to repeat. `registerLateSegments` registers clips recorded while
