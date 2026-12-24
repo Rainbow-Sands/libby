@@ -20,7 +20,14 @@ import {
 } from "./clip-audio.ts";
 import { TrackGoneError } from "./errors.ts";
 import { useStorage } from "./storage-outage.ts";
-import { parseSilences, silenceDetectFilter, speechSpans } from "./silence.ts";
+import {
+  SILENCE_NOISE_DB,
+  cutLevel,
+  measureLevels,
+  parseSilences,
+  silenceDetectFilter,
+  speechSpans,
+} from "./silence.ts";
 
 // 16 kHz mono 16-bit samples, as toWav writes them.
 const WAV_BYTES_PER_SECOND = 16_000 * 2;
@@ -59,8 +66,18 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
       0,
       ((await stat(wav)).size - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND,
     );
+    // What can't be measured is cut at the usual level. When the job is being stopped,
+    // the next ffmpeg says so.
+    const level = await measureLevels(wav, signal)
+      .then(cutLevel)
+      .catch((error: unknown) => {
+        if (!signal?.aborted) {
+          console.error(`[tracks] could not measure track ${target.segmentId}:`, error);
+        }
+        return SILENCE_NOISE_DB;
+      });
     const log = await ffmpegStep("silencedetect", () =>
-      ffmpeg(["-i", wav, "-af", silenceDetectFilter(), "-f", "null", "-"], {
+      ffmpeg(["-i", wav, "-af", silenceDetectFilter(level), "-f", "null", "-"], {
         loglevel: "info",
         signal,
       }),
@@ -79,7 +96,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     }));
     console.log(
       `[tracks] session ${target.sessionId} track ${target.segmentId}: ` +
-        `${clips.length} clips from ${Math.round(duration)}s`,
+        `${clips.length} clips from ${Math.round(duration)}s, cut at ${level} dB`,
     );
 
     const startMs = new Date(target.recordedAt).getTime();
@@ -105,14 +122,8 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     });
     cut.sort((a, b) => a.segmentId.localeCompare(b.segmentId));
 
-    if (await completeTrackSplit(job, cut)) {
-      // Its clips hold all of its speech now.
-      await storage
-        .deleteObjects([target.audioObjectKey])
-        .catch((error: unknown) =>
-          console.error(`[tracks] could not remove split track ${target.audioObjectKey}:`, error),
-        );
-    }
+    // The track itself stays in storage as long as its clips do.
+    await completeTrackSplit(job, cut);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -37,9 +37,13 @@ vi.mock("@rainbot/storage", async () => ({
 // Three minutes of 16 kHz WAV, with speech at 31-32 s and 55.6-58.5 s.
 const audio = vi.hoisted(() => ({
   silenceLog: "",
+  measurable: true,
+  sound: Buffer.alloc(2),
   toWav: vi.fn(async (_input: string, wav: string) => {
     const { writeFile: write } = await import("node:fs/promises");
-    await write(wav, Buffer.alloc(44 + 180 * 32_000));
+    const header = Buffer.alloc(44);
+    if (audio.measurable) header.write("data", 36, "latin1");
+    await write(wav, Buffer.concat([header, Buffer.alloc(180 * 32_000, audio.sound)]));
   }),
   ffmpeg: vi.fn(async () => audio.silenceLog),
   cutClip: vi.fn(async (_wav: string, _clip: unknown, file: string) => {
@@ -62,6 +66,8 @@ const JOB: SplitTrackJob = { sessionId: "manual-1", runId: "run-1", segmentId: "
 
 beforeEach(() => {
   vi.clearAllMocks();
+  audio.measurable = true;
+  audio.sound = Buffer.alloc(2);
   db.target = {
     ...JOB,
     audioObjectKey: "audio/manual-1/track-02.flac",
@@ -101,8 +107,31 @@ describe("splitTrack", () => {
       },
     ]);
     expect(storage.uploadFile).toHaveBeenCalledTimes(2);
-    // Its clips hold all of its speech, so the whole track is removed.
-    expect(storage.deleteObjects).toHaveBeenCalledWith(["audio/manual-1/track-02.flac"]);
+    // The track stays in storage beside its clips.
+    expect(storage.deleteObjects).not.toHaveBeenCalled();
+  });
+
+  it("cuts a quiet track at a lower level, the same one at every try", async () => {
+    // Every sample at 30 of 32768, about -61 dB, but for gaps that keep it from being hiss.
+    audio.sound = Buffer.alloc(16_000);
+    for (let at = 0; at < 6_000; at += 2) audio.sound.writeInt16LE(30, at);
+    await splitTrack(JOB);
+    await splitTrack(JOB);
+    const filters = audio.ffmpeg.mock.calls.map((call) => (call as unknown[][])[0]![3]);
+    expect(filters[0]).toMatch(/^silencedetect=noise=-70dB:/);
+    expect(filters[1]).toBe(filters[0]);
+  });
+
+  it("cuts a track it can't measure at -40 dB", async () => {
+    audio.measurable = false;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await splitTrack(JOB);
+    expect((audio.ffmpeg.mock.calls[0] as unknown[][])[0]![3]).toBe(
+      "silencedetect=noise=-40dB:d=0.5",
+    );
+    expect(db.completeTrackSplit.mock.calls[0]![1]).toHaveLength(2);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
 
   it("hands the job's signal to every ffmpeg", async () => {

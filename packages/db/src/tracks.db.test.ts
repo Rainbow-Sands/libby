@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getAudioKept, getMissedAudio } from "./audio-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES, startJobQueue, type SplitTrackJob } from "./jobs.ts";
+import { forgetUsedObjects, listOrphanedObjects } from "./orphaned-objects.ts";
 import {
   failProcessingRun,
   reconcilePendingJobs,
   storeAggregatedTranscript,
 } from "./processing-runs.ts";
 import { processingRuns, sessionArtifacts, sessionSegments, sessions } from "./schema.ts";
+import { deleteSession } from "./session-deletion.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
 import {
@@ -46,17 +49,21 @@ import {
   clipAudioNotFound,
   completeSegmentTranscription,
   failSegmentTranscription,
+  getAudioSegmentRefs,
   getClipFailures,
   getFailedSessionClips,
   getTranscriptGapSummary,
   getTranscriptSegments,
   startFailedTranscriptionRetry,
   startLateClipTranscription,
+  startTranscriptRegeneration,
 } from "./transcription.ts";
 
 // Per-player uploads against a real Postgres (`pnpm test:db`): each track
 // waits as a "recording" segment that holds the barrier until the worker
 // replaces it with its clips.
+
+afterEach(() => vi.unstubAllEnvs());
 
 const STARTED = new Date("2026-11-28T23:30:00.000Z");
 
@@ -168,6 +175,46 @@ describe("per-player track uploads (Postgres)", () => {
     await completeTrackSplit(job("track-02"), [clip("track-02-00001", 110.25, 111.5)]);
     const cut = await segment(sessionId, "track-02-00001");
     expect(new Date(cut!.recordedAt).toISOString()).toBe("2026-11-28T23:31:50.250Z");
+  });
+
+  it("keeps a split track's file until its session is deleted, and counts it nowhere", async () => {
+    vi.stubEnv("AUDIO_KEEP_DAYS", "30");
+    const { sessionId, runId, job } = await upload(["lyra"]);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await transcribeClip(sessionId, "track-01-00001");
+    await aggregate(runId);
+    await writeUp(runId);
+    // Long past the limit, so its file and the clip's have expired.
+    await db.execute(sql`update session_segments set created_at = now() - interval '90 days'`);
+
+    expect(await countUnsplitTracks(sessionId)).toBe(0);
+    expect(await getTranscriptGapSummary(sessionId)).toMatchObject({ clips: 0, unread: 0 });
+    expect(await getMissedAudio(sessionId)).toBeNull();
+    expect(await getAudioKept(sessionId)).toBeNull();
+    expect((await listSessionProblems()).filter((p) => p.sessionId === sessionId)).toEqual([]);
+
+    // Run again transcribes the clip it has, and cuts nothing.
+    const refs = await getAudioSegmentRefs(sessionId);
+    expect(refs.map((ref) => ref.segmentId)).toEqual(["track-01-00001"]);
+    const splits = (await splitJobs()).length;
+    const again = await startTranscriptRegeneration(sessionId, refs);
+    expect(await splitJobs()).toHaveLength(splits);
+    expect((await segment(sessionId, "track-01"))!.audioStatus).toBe("discarded");
+    await finishRun(sessionId, again);
+
+    const { campaignId } = (await session(sessionId))!;
+    const { objects } = await deleteSession(campaignId, sessionId, "dm", []);
+    expect(
+      objects
+        .filter(({ kind }) => kind === "audio")
+        .map((o) => o.objectKey)
+        .toSorted(),
+    ).toEqual(["audio/track-01-00001.ogg", `audio/${sessionId}/track-01.flac`].toSorted());
+    // The worker's sweep removes it too, should the web app not get to it.
+    const listed = await listOrphanedObjects();
+    expect((await forgetUsedObjects(listed)).map((o) => o.objectKey)).toContain(
+      `audio/${sessionId}/track-01.flac`,
+    );
   });
 
   it("changes nothing when a retried job finds its track already split", async () => {

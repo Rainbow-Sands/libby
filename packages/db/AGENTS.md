@@ -196,7 +196,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   track and its `split-track` job in one transaction. A track waiting to be
   cut into clips has audio `recording`, which holds the barrier;
   `completeTrackSplit` swaps it (`discarded`) for its clips and their
-  transcription jobs, and `failTrackSplit` makes an unreadable one a gap
+  transcription jobs (its row keeps the file's key, by which `deleteSession` removes
+  the file; nothing else counts it), and `failTrackSplit` makes an unreadable one a gap
   (`unreadRecordingSql`, which the pages tell from clips that aren't saved);
   `exhaustTrackSplit` fails the run (`failRun`) for a readable one whose
   split used up its retries. `unsplitTrackSql` (`unsplit-tracks.ts`) knows a
