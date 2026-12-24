@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ask as askDisk, lookAtDisks } from "./disk.ts";
+import { ask as askDisk, isSilent, lookAtDisks, rmSync, SilentDiskError } from "./disk.ts";
 import {
   findRecordingsDir,
   FREE_AGAIN_BYTES,
@@ -191,6 +191,39 @@ describe("the place for a new recording", () => {
     reading.resolve();
     await Promise.all(reads);
   });
+
+  it.each([
+    ["RECORDINGS_DIR", "usual"],
+    ["the fallback folder", "fallback"],
+  ])(
+    "comes only once it is known that the disk of %s hangs, so that no call on it stops her",
+    async (_what, which) => {
+      const hangs = which === "usual" ? usual : fallback;
+      await mkdir(hangs);
+      if (which === "fallback") await lock(usual);
+      const disk = Promise.withResolvers<never>();
+      const isThere = (file: unknown) => String(file).startsWith(hangs);
+      vi.mocked(fs.open).mockImplementation((...args) =>
+        isThere(args[0]) ? disk.promise : open(...args),
+      );
+      vi.mocked(fs.statfs).mockImplementation(((dir: string) =>
+        isThere(dir) ? disk.promise : statfs(dir)) as never);
+      const picked = pickRecordingsDir("guild-1").catch((error: unknown) => error);
+      const known = vi.waitFor(() => expect(isSilent(hangs)).toBe(true), 8_000);
+      if (which === "usual") {
+        expect(await picked).toBe(fallback);
+        expect(isSilent(hangs)).toBe(true);
+        expect(() => rmSync(path.join(hangs, "note.json.tmp"), { force: true })).toThrow(
+          SilentDiskError,
+        );
+      }
+      await known;
+      disk.reject(new Error("EIO"));
+      await vi.waitFor(() => expect(isSilent(hangs)).toBe(false));
+      await picked;
+    },
+    60_000,
+  );
 
   it("is one whose disk didn't answer, once it does", async () => {
     await lock(fallback);

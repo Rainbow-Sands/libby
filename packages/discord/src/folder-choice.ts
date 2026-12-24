@@ -168,6 +168,14 @@ async function takesIt({ why, written }: Test, root: string): Promise<boolean> {
 // It may still take one.
 const isLate = ({ why }: Test) => why instanceof SilentDiskError || why instanceof SlowFolderError;
 
+// A disk that took nothing in that time may have begun to hang since the last look. That is known
+// before anyone goes on, as one synchronous call there, such as for a note, would stop the bot.
+async function testInTime(root: string, within: string): Promise<Test> {
+  const answer = await test(root, within);
+  if (answer.why instanceof SlowFolderError && !answer.written) await lookAtDisks();
+  return answer;
+}
+
 // The RECORDINGS_DIR that was nearly full, until it has room again.
 let nearlyFull: string | null = null;
 
@@ -191,7 +199,7 @@ const choices = new Map<string, Promise<string | null>>();
 async function choose(within: string): Promise<string | null> {
   await checkFallback();
   const [usual, fallback] = recordingsDirs();
-  const first = await test(usual!, within);
+  const first = await testInTime(usual!, within);
   const enough = nearlyFull === usual ? FREE_AGAIN_BYTES : MIN_FREE_BYTES;
   const roomy = hasRoom(first, enough);
   if (first.written) nearlyFull = roomy ? null : usual!;
@@ -199,7 +207,7 @@ async function choose(within: string): Promise<string | null> {
   console.error(`[recordings] can't use ${path.join(usual!, within)} at once:`, problem(first));
   let second: Test | null = null;
   if (fallback) {
-    second = await test(fallback, within);
+    second = await testInTime(fallback, within);
     if (second.why === null && hasRoom(second)) return fallback;
     console.error(
       `[recordings] nor the fallback folder ${path.join(fallback, within)}:`,
