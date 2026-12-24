@@ -518,6 +518,15 @@ describe("recoverSessions", () => {
     expect(notice.closeRecordingNotice).not.toHaveBeenCalled();
   });
 
+  it("says in the log when the folder of a session it resumes is missing", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("the folders of 1 are missing: /media/s1."),
+    );
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
   it("finishes a closing session without marking it closing again, and removes its saved clips", async () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "closing")]);
 
@@ -559,6 +568,23 @@ describe("recoverSessions", () => {
       "run-s1",
       expect.any(String),
       { durationMs: (3 * 60 + 2) * 60_000, noTranscript: false },
+    );
+  });
+
+  it("tells how long she recorded, not when the session ended in the database", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    const stoppedAt = new Date("2026-01-01T03:02:00.000Z");
+    const recordedUntil = new Date("2026-01-01T02:00:00.000Z");
+    stopMarks.set("/media/s1", { stoppedAt, recordedUntil, unexplained: false });
+
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith("s1", "run-s1", stoppedAt);
+    expect(notice.closeRecordingNotice).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "run-s1",
+      expect.any(String),
+      { durationMs: 2 * 60 * 60_000, noTranscript: false },
     );
   });
 

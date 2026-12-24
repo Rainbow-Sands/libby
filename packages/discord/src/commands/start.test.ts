@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
   getCampaignDmState: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
+vi.mock("../clip-folder.ts", () => ({ nameRecordingsDisk: () => "disk-1" }));
 const failedStart = vi.hoisted(() => ({ closeFailedStart: vi.fn(), finishFailedStarts: vi.fn() }));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 
@@ -133,6 +134,7 @@ describe("/start", () => {
       "deleteReply",
     ]);
     const sessionId = String(worker.startRecordingSession.mock.calls[0][0].id);
+    expect(worker.startRecordingSession.mock.calls[0][0].recordingsDisk).toBe("disk-1");
     // A follow-up without flags is public.
     expect(interaction.followUp).toHaveBeenCalledWith({
       embeds: [

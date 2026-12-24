@@ -43,6 +43,8 @@ export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder
       "200000", // microseconds
       "-flush_packets",
       "1",
+      // The recorder makes the file first (session.ts).
+      "-y",
       outputPath,
     ],
     { stdio: ["pipe", "ignore", "pipe"] },

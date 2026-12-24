@@ -1259,10 +1259,14 @@ function onlyMissedLateClips(): SQL {
 // Sessions startLateClipTranscription would start, with their clip
 // directories: the recorder checks first that no clip is left to save there.
 export async function getSessionsMissingOnlyLateClips(): Promise<
-  { id: string; sessionDir: string }[]
+  { id: string; sessionDir: string; recordingsDisk: string | null }[]
 > {
   return db
-    .select({ id: sessions.id, sessionDir: sessions.sessionDir })
+    .select({
+      id: sessions.id,
+      sessionDir: sessions.sessionDir,
+      recordingsDisk: sessions.recordingsDisk,
+    })
     .from(sessions)
     .where(onlyMissedLateClips());
 }

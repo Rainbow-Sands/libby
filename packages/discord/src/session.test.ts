@@ -440,6 +440,15 @@ afterEach(() => {
 });
 
 describe("attachRecordingSession", () => {
+  it("notes when the folder of a session that goes on was missing", () => {
+    const note = path.join(sessionDir, "folder-made-again.json");
+    attach();
+    expect(existsSync(note)).toBe(false);
+    rmSync(path.join(sessionDir, "clips"), { recursive: true });
+    attach(true);
+    expect(existsSync(note)).toBe(true);
+  });
+
   it("registers the session and starts watching the channel and connection", () => {
     const { session, watch } = attach();
 
@@ -810,7 +819,7 @@ describe("an activation", () => {
     expect(clipFiles.removeClip).not.toHaveBeenCalled();
   });
 
-  it("doesn't call a clip empty whose file is gone", async () => {
+  it("leaves a clip whose file is gone for later: it may be on a disk that is missing", async () => {
     clipFiles.checkClipAudio.mockReturnValue("missing");
     const { receiver } = attach();
 
@@ -818,12 +827,17 @@ describe("an activation", () => {
     receiver.fallSilent("alice");
     await settle();
 
-    expect(worker.discardAudioSegment).toHaveBeenCalledWith(
-      SESSION,
-      RUN,
-      expect.any(String),
-      "Recording was interrupted before a usable clip was written",
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("has a file from the start, so that a crash never leaves a clip without one", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("hello"));
+    const [ref] = worker.registerAudioSegment.mock.calls.map(
+      (call) => call[2] as { audioFile: string },
     );
+    expect(existsSync(path.join(sessionDir, ref!.audioFile))).toBe(true);
   });
 
   it("saves what a failed encoder wrote", async () => {
@@ -2592,7 +2606,7 @@ describe("a stop holds while the database is down", () => {
     );
   });
 
-  it("goes by when a clip from before the restart ended, once it can be read", async () => {
+  it("lasted until a clip from before the restart ended, once it can be read", async () => {
     const attachedAt = Date.now();
     const unread = { userIds: new Set<string>(), lastClipAt: null, complete: false };
     clipFiles.listSidecarSpeakers.mockResolvedValue(unread);
@@ -2601,12 +2615,21 @@ describe("a stop holds while the database is down", () => {
     const lastClipAt = new Date(attachedAt - 20_000);
     clipFiles.listSidecarSpeakers.mockResolvedValue({ ...unread, lastClipAt, complete: true });
     await vi.advanceTimersByTimeAsync(MINUTE);
-    await runUntilSettled(session.end());
+    const ending = session.end();
+    const recordedUntil = new Date(lastClipAt.getTime() + 1);
+    // After a crash now, recovery tells people the same.
+    expect(readStopMark(sessionDir)).toMatchObject({
+      stoppedAt: new Date(attachedAt),
+      recordedUntil,
+    });
+    await runUntilSettled(ending);
+    // There may be another clip that nobody here knows of.
     expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(
       SESSION,
       RUN,
-      new Date(lastClipAt.getTime() + 1),
+      new Date(attachedAt),
     );
+    expect(session.lastedMs()).toBe(60 * MINUTE - 20_000 + 1);
   });
 
   it("ends when Libby stopped listening for a shutdown, however late a stop comes in it", async () => {

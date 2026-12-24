@@ -9,7 +9,6 @@ import {
   saveRecordingChannel,
 } from "@rainbot/db";
 import prism from "prism-media";
-import { mkdirSync } from "fs";
 import { rm } from "node:fs/promises";
 import path from "path";
 import { randomUUID } from "node:crypto";
@@ -80,6 +79,7 @@ import {
   uploadsLeft,
   writeSidecar,
 } from "./clip-files.ts";
+import { makeClipFile, makeClipFolder } from "./clip-folder.ts";
 import { registerClip, type Registration } from "./clip-registration.ts";
 import {
   beginSessionShutdown,
@@ -329,15 +329,15 @@ function startActivation(
     }
     try {
       const audio = checkClipAudio(outputPath);
-      if (audio === "usable" || audio === "unreadable") {
+      // Missing: it was written to a disk that isn't there any more, or is
+      // hidden by another. It may turn up.
+      if (audio !== "empty") {
         markEnded();
         await onDone(endedAt!, audio === "usable");
       } else {
         await onDiscard(
           code === 0
-            ? audio === "empty"
-              ? EMPTY_CLIP_REASON
-              : "Recording was interrupted before a usable clip was written"
+            ? EMPTY_CLIP_REASON
             : signal
               ? `ffmpeg was killed by ${signal}`
               : `ffmpeg exited with ${code}`,
@@ -390,7 +390,7 @@ export function attachRecordingSession(
   // Who may stop this recording, as read before it began.
   control: RecordingControlRecord | null = null,
 ): void {
-  mkdirSync(path.join(sessionDir, "clips"), { recursive: true });
+  makeClipFolder(sessionDir, resumed !== null);
 
   const connection = joinRecordingVoiceChannel(
     {
@@ -462,14 +462,15 @@ export function attachRecordingSession(
   // Until when the session went on, for people: the last time it recorded, if
   // that isn't now. `endsAt` is its end in Postgres and in the note on disk
   // (stop-mark.ts). No clip may have begun after that, as a late one would be
-  // refused and deleted. One from before the restart that can't be read yet may
-  // have begun at any time until this process took over.
+  // refused and deleted. After a restart there may be one from before that
+  // nobody here knows of, for example on a disk that is missing now. It may have
+  // begun at any time until this process took over.
   const wentOnUntil = () => {
     const lastRecorded = Math.min(Date.now(), voice.awaySince()?.getTime() ?? Infinity);
     const until = Math.max(lastRecorded, lastClipAt + 1);
     return {
       until,
-      endsAt: new Date(everyoneKnown ? until : Math.max(until, attachedAt.getTime())),
+      endsAt: new Date(resumed ? Math.max(until, attachedAt.getTime()) : until),
     };
   };
   // Fixed once it is stopping.
@@ -603,7 +604,9 @@ export function attachRecordingSession(
     // down never resumes this recording. Again on every later try, in case the
     // disk refused it, with the same time.
     stopped ??= wentOnUntil();
-    if (!closedInDatabase) markStopped(sessionDir, stopped.endsAt);
+    if (!closedInDatabase) {
+      markStopped(sessionDir, stopped.endsAt, { recordedUntil: new Date(stopped.until) });
+    }
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
       // session closing so recovery finishes it after the restart instead of
@@ -805,6 +808,12 @@ export function attachRecordingSession(
   const logStreamError = createStreamErrorLog();
 
   const startEncoder = (userId: string, segmentId: string): ClipEncoder | null => {
+    // The disk may have gone since, or another may be in its place.
+    try {
+      makeClipFolder(sessionDir, true);
+    } catch (error) {
+      console.error(`[session] could not make the folder for clips again:`, error);
+    }
     try {
       return spawnClipEncoder(
         path.join(sessionDir, `clips/${segmentId}.ogg`),
@@ -876,6 +885,7 @@ export function attachRecordingSession(
     const clipPath = path.join(sessionDir, ref.audioFile);
     // Until Postgres knows about the clip, this is what says whose it is.
     writeSidecar(clipPath, runId, ref);
+    makeClipFile(clipPath);
     const registered = registerClip(
       () => registerAudioSegment(sessionId, runId, ref),
       recordingStopped.signal,

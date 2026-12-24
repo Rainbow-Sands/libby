@@ -217,7 +217,8 @@ describe("removeAudioSegments", () => {
   it("deletes the stored audio, or leaves it to the sweep", async () => {
     db.removeRecordedSegments.mockResolvedValue(["audio/a.ogg"]);
     await removeAudioSegments("session-1", ["a"], "a stranger");
-    expect(db.removeRecordedSegments).toHaveBeenCalledWith("session-1", ["a"], "a stranger");
+    const [removed] = db.removeRecordedSegments.mock.calls.map((call) => call[1]);
+    expect(removed).toEqual([{ segmentId: "a", audioObjectKey: expect.stringMatching(/a\.ogg$/) }]);
     expect(storage.deleteObjects).toHaveBeenCalledExactlyOnceWith(["audio/a.ogg"]);
 
     vi.spyOn(console, "error").mockImplementation(() => undefined);

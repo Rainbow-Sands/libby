@@ -7,7 +7,7 @@ import type { SegmentRef } from "@rainbot/worker";
 import { TEXT } from "./fake-gateway.ts";
 
 interface Row extends SegmentRef {
-  audioStatus: "recording" | "ready" | "discarded";
+  audioStatus: "recording" | "ready" | "failed" | "discarded";
 }
 
 export const database = {
@@ -16,6 +16,12 @@ export const database = {
   slowMs: 0,
   status: "recording",
   rows: new Map<string, Row>(),
+  // Whether the session closed more than a day ago.
+  closedLongAgo: false,
+  // When it ended: a clip that began later is refused.
+  endedAt: null as Date | null,
+  // The disk it was recorded on.
+  recordingsDisk: null as string | null,
   // Clips queued for transcription, by who spoke.
   queued: [] as string[],
   // Who plays in the campaign, whose members may all stop a recording.
@@ -29,6 +35,9 @@ export function resetDatabase(): void {
     down: false,
     slowMs: 0,
     status: "recording",
+    closedLongAgo: false,
+    endedAt: null,
+    recordingsDisk: null,
     queued: [],
     members: [],
     session: null,
@@ -50,6 +59,9 @@ async function answer<T>(value: T): Promise<T> {
 const RUN = "run-1";
 const isOpen = () => database.status === "recording" || database.status === "closing";
 
+const rowsBut = (...statuses: Row["audioStatus"][]) =>
+  [...database.rows.values()].filter((row) => !statuses.includes(row.audioStatus));
+
 function register(ref: SegmentRef) {
   if (!database.rows.has(ref.segmentId)) {
     database.rows.set(ref.segmentId, { ...ref, audioStatus: "recording" });
@@ -63,14 +75,17 @@ export const fakeWorker = {
   },
   registerLateAudioSegments: async (_session: string, _run: string, refs: SegmentRef[]) => {
     await reach();
-    refs.forEach(register);
-    return { refused: [], unusable: [] };
+    const late = ({ timestamp }: SegmentRef) =>
+      database.endedAt !== null && new Date(timestamp) >= database.endedAt;
+    refs.filter((ref) => !late(ref)).forEach(register);
+    return { refused: refs.filter(late).map(({ segmentId }) => segmentId), unusable: [] };
   },
   completeAudioSegment: async (_session: string, _run: string, file: string, ref: SegmentRef) => {
     await reach();
-    database.rows.get(ref.segmentId)!.audioStatus = "ready";
-    // First, so that a test that waits for the clip finds its file gone.
+    // First: without its file a clip isn't saved, and a test that waits for the
+    // clip finds the file gone.
     await rm(file);
+    database.rows.get(ref.segmentId)!.audioStatus = "ready";
     database.queued.push(ref.userId);
   },
   discardAudioSegment: async (_session: string, _run: string, segmentId: string) => {
@@ -80,16 +95,17 @@ export const fakeWorker = {
   removeAudioSegments: async (_session: string, segmentIds: string[]) => {
     await reach();
     for (const id of segmentIds) {
-      const row = database.rows.get(id);
-      if (row) row.audioStatus = "discarded";
+      const ref = { segmentId: id, audioFile: "", timestamp: "", userId: "" };
+      database.rows.set(id, { ...(database.rows.get(id) ?? ref), audioStatus: "discarded" });
     }
   },
   beginSessionShutdown: async () => {
     await reach();
     database.status = "closing";
   },
-  finishSessionShutdown: async () => {
+  finishSessionShutdown: async (_session: string, _run: string, endedAt = new Date()) => {
     await reach();
+    database.endedAt = endedAt;
     database.status = "transcribing";
   },
 };
@@ -100,9 +116,10 @@ export const fakeDb = {
   isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
   getAudioSegmentsForRecovery: () =>
     answer(
-      [...database.rows.values()].map((row) => ({
+      rowsBut("discarded").map((row) => ({
         ...row,
         runId: RUN,
+        recordingsDisk: database.recordingsDisk,
         audioObjectKey: `audio/${row.segmentId}.ogg`,
       })),
     ),
@@ -112,11 +129,35 @@ export const fakeDb = {
   getClosedSessionDirs: (_guildId: string, ids: string[]) =>
     answer(
       database.session && !isOpen() && ids.includes(database.session.id)
-        ? [{ id: database.session.id, sessionDir: database.session.sessionDir }]
+        ? [
+            {
+              id: database.session.id,
+              sessionDir: database.session.sessionDir,
+              recordingsDisk: database.recordingsDisk,
+            },
+          ]
         : [],
     ),
   getDeletedSessionIds: () => answer([]),
   saveUnusedClips: () => answer(undefined),
+  LOST_CLIP_MESSAGE: "lost",
+  markSegmentAudioFailed: async (_session: string, _run: string, segmentId: string) => {
+    await reach();
+    database.rows.get(segmentId)!.audioStatus = "failed";
+  },
+  getOverdueClips: () =>
+    answer(
+      database.session && database.closedLongAgo && !isOpen()
+        ? rowsBut("ready", "failed", "discarded").map(({ segmentId, timestamp }) => ({
+            segmentId,
+            timestamp,
+            sessionId: database.session!.id,
+            sessionDir: database.session!.sessionDir,
+            recordingsDisk: database.recordingsDisk,
+            runId: RUN,
+          }))
+        : [],
+    ),
   getSessionsMissingOnlyLateClips: () => answer([]),
   getSessionProgress: () => answer({ status: database.status }),
   waitsForMissingClips: () => answer(false),
@@ -127,6 +168,7 @@ export const fakeDb = {
     answer({
       userIds: [...new Set([...database.rows.values()].map((row) => row.userId))],
       lastClipAt: null,
+      recordingsDisk: database.recordingsDisk,
     }),
   saveRecordingChannel: () => answer(undefined),
   isRecordingOpen: () => answer(database.status === "recording"),

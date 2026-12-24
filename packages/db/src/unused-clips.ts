@@ -12,6 +12,8 @@ import { keptResultsSql } from "./silent-transcript.ts";
 export interface FoundUnusedClips {
   sessionId: string;
   segmentIds: readonly string[];
+  // The session's own disk is missing, so these come on top of the last count.
+  onAnotherDisk?: boolean;
 }
 
 // What the bot found on its disk. Only for sessions whose folder it could
@@ -19,20 +21,26 @@ export interface FoundUnusedClips {
 // never seen before opens an entry that was marked handled again; one that is
 // back, as after somebody moved it to listen to it, doesn't.
 export async function saveUnusedClips(found: readonly FoundUnusedClips[]): Promise<void> {
-  const none = found.filter((one) => !one.segmentIds.length).map(({ sessionId }) => sessionId);
+  const none = found
+    .filter((one) => !one.segmentIds.length && !one.onAnotherDisk)
+    .map(({ sessionId }) => sessionId);
   if (none.length) {
     await db.update(unusedClips).set({ clips: 0 }).where(inArray(unusedClips.sessionId, none));
   }
-  for (const { sessionId, segmentIds } of found) {
+  for (const { sessionId, segmentIds, onAnotherDisk = false } of found) {
     if (!segmentIds.length) continue;
     const ids = sql`${sql.param(segmentIds)}::text[]`;
     const more = sql`not excluded.segment_ids <@ ${unusedClips}.segment_ids`;
+    const clips = onAnotherDisk
+      ? sql`${unusedClips}.clips + (select count(*) from unnest(excluded.segment_ids) as found(id)
+          where found.id <> all(${unusedClips}.segment_ids))`
+      : sql`excluded.clips`;
     // Nothing for a session deleted meanwhile.
     await db.execute(sql`
       insert into ${unusedClips} (session_id, clips, segment_ids)
       select ${sessions.id}, cardinality(${ids}), ${ids} from ${sessions} where ${sessions.id} = ${sessionId}
       on conflict (session_id) do update set
-        clips = excluded.clips,
+        clips = ${clips},
         segment_ids = array(
           select unnest(${unusedClips}.segment_ids) union select unnest(excluded.segment_ids)
         ),
@@ -40,7 +48,7 @@ export async function saveUnusedClips(found: readonly FoundUnusedClips[]): Promi
         handled_at = case when ${more} then null else ${unusedClips}.handled_at end,
         handled_by_user_id = case when ${more} then null
           else ${unusedClips}.handled_by_user_id end
-      where ${unusedClips}.clips <> excluded.clips or ${more}
+      where ${unusedClips}.clips <> ${clips} or ${more}
     `);
   }
 }

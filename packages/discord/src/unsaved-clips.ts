@@ -2,7 +2,10 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   getClosedSessionDirs,
+  getOverdueClips,
   getSessionsMissingOnlyLateClips,
+  LOST_CLIP_MESSAGE,
+  markSegmentAudioFailed,
   startLateClipTranscription,
 } from "@rainbot/db";
 import {
@@ -13,6 +16,7 @@ import {
   saveUnsavedClips,
   shuffled,
 } from "./clip-files.ts";
+import { findRecordingsDisk, isClipFolderMissing } from "./clip-folder.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { forgetFailedStart, forgetUnsavedStart } from "./failed-start.ts";
 import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
@@ -71,7 +75,39 @@ export async function retryUnsavedClips(root: string, signal?: AbortSignal): Pro
       console.error(`[clips] could not retry unsaved clips of session ${sessionId}:`, error);
     }
   }
+  await settleLostClips(signal);
   await transcribeLateSessions(signal);
+}
+
+// How long a closed session waits for clips whose folder is missing.
+const LOST_FOLDER_MS = 24 * 60 * 60_000;
+
+// A session whose folder is gone for good would wait for its clips forever, and
+// has no directory for the pass to find. After a day they become gaps, and the
+// session goes on without them, or fails when it has no others. They are not
+// discarded: should the folder turn up, the pass still saves them. They wait for
+// as long as the whole disk is missing, or may be. Never rejects.
+async function settleLostClips(signal?: AbortSignal): Promise<void> {
+  const settled = new Map<string, number>();
+  try {
+    for (const clip of await getOverdueClips(LOST_FOLDER_MS)) {
+      if (signal?.aborted) return;
+      const { sessionId, runId, segmentId, sessionDir, recordingsDisk, timestamp } = clip;
+      try {
+        if (findRecordingsDisk(sessionDir, recordingsDisk) !== "there") continue;
+        if (!isClipFolderMissing(sessionDir, new Date(timestamp))) continue;
+        await markSegmentAudioFailed(sessionId, runId, segmentId, LOST_CLIP_MESSAGE);
+        settled.set(sessionDir, (settled.get(sessionDir) ?? 0) + 1);
+      } catch (error) {
+        console.error(`[clips] could not settle lost clip ${segmentId}:`, error);
+      }
+    }
+  } catch (error) {
+    console.error("[clips] could not look for lost clips:", error);
+  }
+  for (const [sessionDir, clips] of settled) {
+    console.error(`[clips] gave up waiting for ${clips} clip(s): ${sessionDir} is gone`);
+  }
 }
 
 // A shutdown still going is joined, not started twice.
@@ -126,24 +162,38 @@ async function retrySession(
 // what remains of them is saved, or lost for good. One set aside in unusable/
 // can never be saved, so nothing waits for it.
 async function transcribeLateSessions(signal?: AbortSignal): Promise<void> {
+  let sessions: Awaited<ReturnType<typeof getSessionsMissingOnlyLateClips>>;
   try {
-    for (const { id, sessionDir } of await getSessionsMissingOnlyLateClips()) {
-      if (signal?.aborted) return;
+    sessions = await getSessionsMissingOnlyLateClips();
+  } catch (error) {
+    console.error("[clips] could not look for sessions with late clips:", error);
+    return;
+  }
+  for (const { id, sessionDir, recordingsDisk } of sessions) {
+    if (signal?.aborted) return;
+    try {
       // Nor one with clips still to be removed: they may be stored already.
-      if (readRemovedClips(sessionDir) || (await hasClipsLeft(sessionDir))) continue;
+      if (readRemovedClips(sessionDir) || (await mayHaveClipsLeft(sessionDir, recordingsDisk)))
+        continue;
       const runId = await startLateClipTranscription(id);
       if (runId) console.log(`[clips] transcribing the late clips of session ${id} (run ${runId})`);
+    } catch (error) {
+      console.error(`[clips] could not start transcribing the late clips of ${id}:`, error);
     }
-  } catch (error) {
-    console.error("[clips] could not start transcribing late clips:", error);
   }
 }
 
-async function hasClipsLeft(sessionDir: string): Promise<boolean> {
+async function mayHaveClipsLeft(
+  sessionDir: string,
+  recordingsDisk: string | null,
+): Promise<boolean> {
   try {
     return (await readdir(path.join(sessionDir, "clips"))).length > 0;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  // A session's folder goes once its clips are saved.
+  if (findRecordingsDisk(sessionDir, recordingsDisk) !== "missing") return false;
+  console.error(`[clips] not transcribing late clips: the disk of ${sessionDir} is missing`);
+  return true;
 }

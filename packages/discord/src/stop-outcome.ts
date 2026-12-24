@@ -157,11 +157,16 @@ async function read(
   // One of a stranger's that the disk won't delete is not the session's.
   const noted = readRemovedClips(sessionDir);
   const removed = Array.isArray(noted) ? noted : [];
-  const unsaved = files.map(nameOf).some((segmentId) => {
+  const onDisk = files.map(nameOf).some((segmentId) => {
     if (removed.includes(segmentId)) return false;
     const status = statuses.get(segmentId);
     return status !== "ready" && status !== "discarded";
   });
+  // One that the transcript waits for, though its folder is missing now.
+  const waited = segments.some(
+    ({ segmentId, audioStatus }) => audioStatus === "recording" && !removed.includes(segmentId),
+  );
+  const unsaved = onDisk || waited;
   const heard = segments.some((segment) => segment.audioStatus !== "discarded");
   // Clips the database never heard of are saved later, but this session is
   // written up without them, so neither "no recap" nor "a recap" is certain.

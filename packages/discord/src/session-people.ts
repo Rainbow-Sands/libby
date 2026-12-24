@@ -1,5 +1,6 @@
 import { getSessionPeople } from "@rainbot/db";
 import { listSidecarSpeakers } from "./clip-files.ts";
+import { isRecordingsDiskMissing } from "./clip-folder.ts";
 
 // How often, and how many times, it is tried again to find out who was in a
 // session before a restart, while someone waits whom nobody knows: about 13
@@ -14,8 +15,8 @@ export const TELL_UNSURE_AFTER_MS = 60_000;
 
 export interface EarlierPeople {
   people: Set<string>;
-  // False when a clip on disk doesn't say yet whose it is, so someone may be
-  // missing.
+  // False when a clip on disk doesn't say yet whose it is, or the disk is
+  // missing, so someone may be missing.
   complete: boolean;
   // In ms since 1970, 0 without a clip.
   lastClipAt: number;
@@ -31,10 +32,22 @@ export async function listEarlierPeople(
 ): Promise<EarlierPeople> {
   // The files first: a clip registered meanwhile is then in the database.
   const unregistered = await listSidecarSpeakers(sessionDir, before);
-  const { userIds, lastClipAt } = await getSessionPeople(sessionId, before);
+  const { userIds, lastClipAt, recordingsDisk } = await getSessionPeople(sessionId, before);
   return {
     people: new Set([...userIds, ...unregistered.userIds]),
-    complete: unregistered.complete,
+    complete: unregistered.complete && !lacksDisk(sessionDir, recordingsDisk),
     lastClipAt: Math.max(lastClipAt?.getTime() ?? 0, unregistered.lastClipAt?.getTime() ?? 0),
   };
+}
+
+// Also with a folder for clips there: it may be one left on the mount point. A
+// session that doesn't say which disk it was on has only its folder to go by.
+function lacksDisk(sessionDir: string, recordingsDisk: string | null): boolean {
+  if (!recordingsDisk) return false;
+  try {
+    return isRecordingsDiskMissing(sessionDir, recordingsDisk);
+  } catch (error) {
+    console.error(`[session] could not look for the disk of ${sessionDir}:`, error);
+    return true;
+  }
 }

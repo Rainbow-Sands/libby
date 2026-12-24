@@ -15,8 +15,11 @@ const db = vi.hoisted(() => ({
   getClosedSessionDirs: vi.fn(),
   getDeletedSessionIds: vi.fn(),
   getProcessingRun: vi.fn(),
+  getOverdueClips: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(),
   saveUnusedClips: vi.fn(),
+  LOST_CLIP_MESSAGE: "lost",
+  markSegmentAudioFailed: vi.fn(),
   startLateClipTranscription: vi.fn(),
 }));
 vi.mock("@rainbot/db", () => db);
@@ -26,6 +29,7 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
   return { ...clipFiles, checkClipAudio, RetryPass, shuffled };
 });
 
+const { nameRecordingsDisk } = await import("./clip-folder.ts");
 const { retryUnsavedClips, startUnsavedClipRetries } = await import("./unsaved-clips.ts");
 const { forgetRemovedClips, noteRemovedClips } = await import("./removed-clips.ts");
 const { setActiveSession } = await import("./recording.ts");
@@ -37,6 +41,7 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   db.getSessionsMissingOnlyLateClips.mockResolvedValue([]);
+  db.getOverdueClips.mockResolvedValue([]);
   db.getDeletedSessionIds.mockResolvedValue([]);
   root = await mkdtemp(path.join(tmpdir(), "unsaved-clips-"));
   for (const guild of ["guild-1", "guild-2"]) {
@@ -244,10 +249,92 @@ describe("transcribing late clips", () => {
     expect(db.startLateClipTranscription).toHaveBeenCalledWith("session");
   });
 
+  it("goes on with the next session when the disk can't say about one", async () => {
+    const sessionDir = path.join(root, "guild-1", "unreadable");
+    await mkdir(sessionDir);
+    // Listing it fails, as it is no folder.
+    await writeFile(path.join(sessionDir, "clips"), "");
+    db.getSessionsMissingOnlyLateClips.mockResolvedValue([
+      { id: "unreadable", sessionDir },
+      { id: "refused", sessionDir: path.join(root, "guild-2", "gone") },
+      { id: "settled", sessionDir: path.join(root, "guild-2", "gone") },
+    ]);
+    db.startLateClipTranscription.mockRejectedValueOnce(new Error("already being processed"));
+
+    await retryUnsavedClips(root);
+    expect(db.startLateClipTranscription.mock.calls).toEqual([["refused"], ["settled"]]);
+  });
+
+  it("waits while the disk with the recordings is missing", async () => {
+    const sessionDir = path.join(root, "guild-1", "session");
+    const recordingsDisk = nameRecordingsDisk(root);
+    db.getSessionsMissingOnlyLateClips.mockResolvedValue([
+      { id: "session", sessionDir, recordingsDisk },
+      { id: "before", sessionDir, recordingsDisk: null },
+    ]);
+    await rm(path.join(root, "recordings-disk.json"));
+    await rm(path.join(root, "guild-1"), { recursive: true });
+    await retryUnsavedClips(root);
+    await rm(root, { recursive: true });
+    await retryUnsavedClips(root);
+    expect(db.startLateClipTranscription).not.toHaveBeenCalled();
+  });
+
   it("never fails the pass when the database can't be reached", async () => {
     db.getSessionsMissingOnlyLateClips.mockRejectedValue(new Error("database down"));
 
     await expect(retryUnsavedClips(root)).resolves.toBeUndefined();
+  });
+});
+
+describe("clips of a closed session whose folder is missing", () => {
+  let recordingsDisk: string | null;
+  beforeEach(() => (recordingsDisk = nameRecordingsDisk(root)));
+  const overdue = (guild: string, session: string, segmentId = "clip") => ({
+    sessionId: session,
+    sessionDir: path.join(root, guild, session),
+    recordingsDisk,
+    runId: `run-${session}`,
+    segmentId,
+    timestamp: "2026-01-01T00:00:00.000Z",
+  });
+
+  it("become gaps after a day, and no others", async () => {
+    await mkdir(path.join(root, "guild-1", "there", "clips"), { recursive: true });
+    db.getOverdueClips.mockResolvedValue([
+      overdue("guild-1", "gone", "one"),
+      overdue("guild-1", "gone", "two"),
+      overdue("guild-1", "there"),
+    ]);
+    db.markSegmentAudioFailed.mockRejectedValueOnce(new Error("database down"));
+    await retryUnsavedClips(root);
+    expect(db.getOverdueClips).toHaveBeenCalledWith(24 * 60 * 60_000);
+    expect(db.markSegmentAudioFailed.mock.calls).toEqual([
+      ["gone", "run-gone", "one", "lost"],
+      ["gone", "run-gone", "two", "lost"],
+    ]);
+  });
+
+  it("wait as long as the whole disk is missing, or may be", async () => {
+    db.getOverdueClips.mockResolvedValue([
+      overdue("guild-1", "gone"),
+      // From before Libby kept which disk it was.
+      { ...overdue("guild-2", "gone"), recordingsDisk: null },
+    ]);
+    await rm(path.join(root, "recordings-disk.json"));
+    await retryUnsavedClips(root);
+    // She started another session on the empty mount point.
+    nameRecordingsDisk(root);
+    await retryUnsavedClips(root);
+    await rm(root, { recursive: true });
+    await retryUnsavedClips(root);
+    expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
+  });
+
+  it("don't keep the pass from going on when the database can't be reached", async () => {
+    db.getOverdueClips.mockRejectedValue(new Error("database down"));
+    await expect(retryUnsavedClips(root)).resolves.toBeUndefined();
+    expect(db.getSessionsMissingOnlyLateClips).toHaveBeenCalled();
   });
 });
 

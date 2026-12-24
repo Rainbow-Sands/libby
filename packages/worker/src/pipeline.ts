@@ -250,7 +250,11 @@ export async function removeAudioSegments(
   segmentIds: readonly string[],
   reason: string,
 ): Promise<void> {
-  const objectKeys = await removeRecordedSegments(sessionId, segmentIds, reason);
+  const segments = segmentIds.map((segmentId) => ({
+    segmentId,
+    audioObjectKey: audioObjectKey(sessionId, segmentId, `clips/${segmentId}.ogg`),
+  }));
+  const objectKeys = await removeRecordedSegments(sessionId, segments, reason);
   if (!objectKeys.length) return;
   await getAudioStorage()
     .deleteObjects(objectKeys)

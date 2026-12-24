@@ -62,6 +62,17 @@ describe("the mark of an ended recording", () => {
     expect(console.error).not.toHaveBeenCalled();
   });
 
+  it("tells how long it lasted when that isn't the end in the database", () => {
+    const recordedUntil = new Date(STOPPED_AT.getTime() - 60_000);
+    markStopped(dir("s1"), STOPPED_AT, { recordedUntil });
+    expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+      stoppedAt: STOPPED_AT,
+      recordedUntil,
+      unexplained: false,
+      startFailed: false,
+    });
+  });
+
   it("says when people should still be told why", () => {
     markStopped(dir("s1"), null, { unexplained: true });
     expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({

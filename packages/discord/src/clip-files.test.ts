@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,6 +83,7 @@ const {
   sidecarPath,
   writeSidecar,
 } = await import("./clip-files.ts");
+const { makeClipFolder } = await import("./clip-folder.ts");
 const { forgetRemovedClips, noteRemovedClips, readRemovedClips } =
   await import("./removed-clips.ts");
 const { createSaveLimit } = await import("./save-limit.ts");
@@ -201,6 +202,22 @@ describe("saveUnsavedClips", () => {
     );
   });
 
+  it("makes a clip a gap whose file is gone, so that it is saved if it turns up", async () => {
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("gone", "recording")]);
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledExactlyOnceWith(
+      "session-1",
+      "run-1",
+      "gone",
+      expect.any(String),
+    );
+    const file = await writeClip("gone");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("gone", "failed")]);
+    await saveUnsavedClips("session-1", null, sessionDir);
+    expect(worker.completeAudioSegment.mock.calls.map(([, , saved]) => saved)).toEqual([file]);
+  });
+
   it("saves every run's clips of a closed session, discarding none", async () => {
     const lost = await writeClip("lost");
     await writeClip("retried");
@@ -230,9 +247,7 @@ describe("saveUnsavedClips", () => {
   it("deletes a closed session's files too short to hold audio, so its directory can go", async () => {
     const empty = await writeClip("empty", 10);
     db.getAudioSegmentsForRecovery.mockResolvedValue([segment("empty", "recording")]);
-    db.getSegmentAudioStatuses.mockResolvedValue([
-      { segmentId: "empty", audioStatus: "recording" },
-    ]);
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "empty", audioStatus: "failed" }]);
 
     await saveUnsavedClips("session-1", null, sessionDir);
     await removeSavedClips("session-1", sessionDir);
@@ -386,8 +401,9 @@ describe("saveUnsavedClips when storage hangs", () => {
     for (const id of ids) await writeClip(id);
     db.getAudioSegmentsForRecovery.mockResolvedValue([
       ...ids.map((id) => segment(id, "recording")),
-      segment("no-file", "recording"),
+      segment("too-short", "recording"),
     ]);
+    await writeClip("too-short", 10);
     const answers: (() => void)[] = [];
     worker.completeAudioSegment.mockImplementation(
       () => new Promise<void>((resolve) => answers.push(resolve)),
@@ -744,6 +760,71 @@ describe("a clip the disk can't read for now", () => {
       expect.stringContaining("could not check clips"),
       expect.objectContaining({ code: "EIO" }),
     );
+  });
+});
+
+describe("clips whose folder is missing", () => {
+  // As it is while the disk with the recordings isn't mounted.
+  const unmount = () => rename(sessionDir, `${sessionDir}-elsewhere`);
+  const mount = async () => {
+    await rm(sessionDir, { recursive: true, force: true });
+    await rename(`${sessionDir}-elsewhere`, sessionDir);
+  };
+  afterEach(() => rm(`${sessionDir}-elsewhere`, { recursive: true, force: true }));
+
+  it.each([
+    ["when the session closes", "run-1"],
+    ["after it closed", null],
+  ])("are neither discarded nor given up, and saved once it is back, %s", async (_when, runId) => {
+    const file = await writeClip("clip");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("clip", "recording")]);
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "clip", audioStatus: "recording" }]);
+    await unmount();
+    await saveUnsavedClips("session-1", runId, sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("is missing"));
+
+    await mount();
+    await saveUnsavedClips("session-1", runId, sessionDir);
+    expect(worker.completeAudioSegment.mock.calls.map(([, , saved]) => saved)).toEqual([file]);
+  });
+
+  it("keep their place when the session went on in a new folder", async () => {
+    await unmount();
+    makeClipFolder(sessionDir, true);
+    const now = new Date(Date.now() + 1_000).toISOString();
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("earlier", "recording"),
+      { ...segment("since", "recording"), timestamp: now },
+    ]);
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed.mock.calls.map(([, , id]) => id)).toEqual(["since"]);
+  });
+
+  it("may be someone's nobody knows of", async () => {
+    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
+    await unmount();
+    const speakers = () => listSidecarSpeakers(sessionDir, new Date("2026-01-02"));
+    expect((await speakers()).complete).toBe(false);
+    makeClipFolder(sessionDir, true);
+    expect((await speakers()).complete).toBe(false);
+  });
+
+  it("keep the folder while one that has no file isn't settled yet", async () => {
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "clip", audioStatus: "recording" }]);
+    await removeSavedClips("session-1", sessionDir);
+    expect(existsSync(path.join(sessionDir, "clips"))).toBe(true);
+  });
+
+  it("leave nothing of the folder made again once all are settled", async () => {
+    await rm(sessionDir, { recursive: true });
+    makeClipFolder(sessionDir, true);
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "clip", audioStatus: "failed" }]);
+    await removeSavedClips("session-1", sessionDir);
+    expect(existsSync(sessionDir)).toBe(false);
   });
 });
 
