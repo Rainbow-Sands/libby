@@ -86,6 +86,14 @@ export function isDatabaseRefusing(error: unknown): boolean {
 // that others hold, a damaged file. What a row holds or breaks (22 and 23) isn't.
 const DATABASE_CLASSES = /^(0A|25|28|3D|3F|40|42|53|55|57|58|F0|XX)[0-9A-Z]{3}$/;
 
+// What pg-boss says, without a code, when the queue's tables are missing or older than
+// it is (contractor.js): db-migrate hasn't run yet. queue-schema.db.test.ts has it
+// say both.
+const QUEUE_SCHEMA_MESSAGES = new Set([
+  "pg-boss is not installed",
+  "pg-boss database requires migrations",
+]);
+
 // Whether an error says that something is wrong with the database, there or not,
 // rather than with the rows that were asked about.
 export function isDatabaseTrouble(error: unknown): boolean {
@@ -94,6 +102,7 @@ export function isDatabaseTrouble(error: unknown): boolean {
   return (
     isDatabaseUnreachable(error) ||
     (typeof code === "string" && DATABASE_CLASSES.test(code)) ||
+    QUEUE_SCHEMA_MESSAGES.has(error.message) ||
     isDatabaseTrouble(error.cause)
   );
 }
