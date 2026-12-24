@@ -1,3 +1,4 @@
+import { warnAboutSharedBucket } from "@rainbot/storage";
 import { runSessionWorker } from "./session-worker.ts";
 
 const controller = new AbortController();
@@ -13,6 +14,7 @@ function shutdown(): void {
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
 
+warnAboutSharedBucket();
 await runSessionWorker(controller.signal);
 // Released handlers may still be waiting on a model; their jobs are back in
 // the queue, so nothing is lost by not waiting for them.

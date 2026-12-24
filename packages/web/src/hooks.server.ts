@@ -1,8 +1,12 @@
+import { warnAboutSharedBucket } from "@rainbot/storage";
 import type { Handle } from "@sveltejs/kit";
 import { allowPaddle } from "$lib/server/csp";
 import { BILLING_CONFIG } from "$lib/server/env";
 import { verifySession } from "$lib/server/session";
 import { parseTimeZone, TIME_ZONE_COOKIE } from "$lib/time-zone";
+
+// Read once when the server starts.
+warnAboutSharedBucket();
 
 export const handle: Handle = async ({ event, resolve }) => {
   const token = event.cookies.get("session");

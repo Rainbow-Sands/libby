@@ -71,6 +71,30 @@ once it answers; **Admin › Failures** says so, and each session fails after
 worker writes a 64 KB object named `libby-storage-check` to it. You can delete
 that object.
 
+**Use two buckets.** If `S3_BUCKET_AUDIO` and `S3_BUCKET_ARTIFACT` name the same
+one, a rule there that deletes old files would delete transcripts, session
+notes, world pictures and voice samples too, and Libby can't bring them back.
+She still records and runs, but warns on **Admin › Failures** and in each
+service's log until it's fixed. To move to two buckets:
+
+1. Remove any such rule now, or limit it to the prefix `sessions/`, where the
+   audio is (the next paragraph says what deleting audio costs). The rule must
+   match the beginning of an object's key: transcripts, notes and voice samples
+   are under `campaigns/<id>/sessions/`, so one that matches `sessions/`
+   anywhere would delete them.
+2. Make a second bucket for the audio, with the same access for Libby.
+3. When nobody is recording, copy everything under `sessions/` into it, keeping
+   the keys.
+4. Set `S3_BUCKET_AUDIO` to the new bucket and restart Libby's services. The
+   warning goes away then, but steps 5 and 6 are still needed.
+5. Copy `sessions/` once more, for anything saved in between.
+6. Check that the copy to the new bucket finished without errors, then delete
+   `sessions/` from the old one, and nothing else there. Libby no longer uses
+   that copy, so she won't delete its audio when a session is deleted.
+
+Move the audio, not the rest: Libby looks for voice samples only in the bucket
+`S3_BUCKET_ARTIFACT` names.
+
 **Don't put a lifecycle expiration rule on the audio bucket.** Libby may still
 need a session's audio long after it was recorded: sessions wait for a DM's
 billing, for missing AI settings or through a provider's outage, and failed
@@ -175,7 +199,7 @@ All optional; see [DM access and billing](billing.md).
 
 | Variable               | Used by              | Description                                                       |
 | ---------------------- | -------------------- | ----------------------------------------------------------------- |
-| `S3_BUCKET_AUDIO`      | discord, worker, web | Private bucket for clips and uploads                              |
+| `S3_BUCKET_AUDIO`      | discord, worker, web | Private bucket for clips and uploads, not the artifact bucket     |
 | `S3_BUCKET_ARTIFACT`   | discord, worker, web | Private bucket for transcripts and session ledgers                |
 | `S3_REGION`            | discord, worker, web | Storage region                                                    |
 | `S3_ENDPOINT`          | discord, worker, web | Endpoint for non-AWS storage (SeaweedFS, MinIO, R2); omit for AWS |
