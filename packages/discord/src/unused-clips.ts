@@ -29,8 +29,9 @@ export async function noteAllUnusedClips(root: string): Promise<void> {
   }
 }
 
-// To be called before anything removes the sessions' directories: once one is
-// gone, nothing says any more that its folder was empty. Never rejects.
+// To be called after finishRemovingClips, which deletes some, and before anything
+// removes the sessions' directories: once one is gone, nothing says any more that
+// its folder was empty. Never rejects.
 export async function noteUnusedClips(closed: readonly ClosedSessionDir[]): Promise<void> {
   const live = new Set(getActiveSessions().map(({ sessionId }) => sessionId));
   const found: FoundUnusedClips[] = [];

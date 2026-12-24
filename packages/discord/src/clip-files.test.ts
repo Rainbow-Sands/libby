@@ -1126,6 +1126,11 @@ describe("clips noted as being removed", () => {
     await finishRemovingClips("session-1", sessionDir);
     expect(await readdir(unusable)).toEqual(["player-7.ogg"]);
     expect(readRemovedClips(sessionDir)).toBeNull();
+
+    // An empty folder goes, or it would keep the session's directory.
+    noteRemovedClips(sessionDir, ["player"], ["alice"]);
+    await finishRemovingClips("session-1", sessionDir);
+    expect(existsSync(unusable)).toBe(false);
   });
 
   it("stay noted while the disk won't delete one", async () => {

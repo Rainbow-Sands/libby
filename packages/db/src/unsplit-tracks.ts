@@ -19,6 +19,15 @@ export function goneTrackSql(): SQL {
     and ${seg.error} is not distinct from ${TRACK_RECORDING_GONE})`;
 }
 
+// The first segment of the player of the segment in scope, which tells players
+// without a name apart.
+export function playerTrackSql(): SQL<string> {
+  const seg = sessionSegments;
+  return sql<string>`(
+    select min("other"."segment_id") from ${seg} "other"
+    where "other"."session_id" = ${seg.sessionId} and "other"."user_id" = ${seg.userId})`;
+}
+
 // Whether the segment in scope is a per-player track that never became clips:
 // one waiting to be split, one whose split used up its retries, or one that
 // storage didn't have. A new run cuts it (startClipRetry); one that still isn't

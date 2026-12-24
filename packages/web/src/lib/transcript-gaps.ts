@@ -95,36 +95,36 @@ function goneRecordings(tracks: GoneTrack[]): GoneRecordings[] {
     ...(names.length > 1
       ? [{ what: `the recordings of ${NAMES.format(names)}`, who: "they", partly: false }]
       : []),
-    ...(whole.includes(null)
-      ? [{ what: "one player's recording", who: "they", partly: false }]
-      : []),
     ...partlyGoneRecordings(tracks),
+    ...namelessRecordings(tracks.filter(({ username }) => username === null)),
   ];
 }
 
 function partlyGoneRecordings(tracks: GoneTrack[]): GoneRecordings[] {
-  const counts = new Map<string | null, number>();
+  const counts = new Map<string, number>();
   for (const { username, hasMore } of tracks) {
-    if (hasMore) counts.set(username, (counts.get(username) ?? 0) + 1);
+    if (hasMore && username !== null) counts.set(username, (counts.get(username) ?? 0) + 1);
   }
-  const nameless = counts.get(null) ?? 0;
-  counts.delete(null);
+  return [...counts].map(([name, count]) => ({
+    what: `${count === 1 ? "one" : "some"} of ${name}'s recordings`,
+    who: name,
+    partly: true,
+  }));
+}
+
+// One sentence for all of them, since nothing tells one from another.
+function namelessRecordings(tracks: GoneTrack[]): GoneRecordings[] {
+  if (tracks.length === 0) return [];
+  const partly = tracks.some(({ hasMore }) => hasMore);
+  if (new Set(tracks.map(({ player }) => player)).size > 1) {
+    return [{ what: "some of the players' recordings", who: "they", partly: true }];
+  }
   return [
-    ...[...counts].map(([name, count]) => ({
-      what: `${count === 1 ? "one" : "some"} of ${name}'s recordings`,
-      who: name!,
-      partly: true,
-    })),
-    ...(nameless > 0
-      ? [
-          {
-            what:
-              nameless === 1 ? "one of a player's recordings" : "some of the players' recordings",
-            who: "they",
-            partly: true,
-          },
-        ]
-      : []),
+    {
+      what: partly ? "one of a player's recordings" : "one player's recording",
+      who: "they",
+      partly,
+    },
   ];
 }
 

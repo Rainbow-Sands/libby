@@ -58,7 +58,12 @@ describe("a queue this worker leaves to others", () => {
     const start = vi.fn(async () => undefined);
     const jobs = Promise.withResolvers<void>();
     const shutdown = new AbortController();
-    const gate = new QueueGate(start, () => jobs.promise, shutdown.signal);
+    // A gate that didn't look for the stop would go round here for ever.
+    const stop = vi.fn(() =>
+      stop.mock.calls.length < 5 ? jobs.promise : Promise.reject(new Error("goes round for ever")),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const gate = new QueueGate(start, stop, shutdown.signal);
     const turn = gate.set(false);
     void gate.set(true);
     // The stop comes while its last job still runs.
@@ -67,6 +72,7 @@ describe("a queue this worker leaves to others", () => {
     await turn;
     await gate.set(true);
     expect(start).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledOnce();
   });
 });
 

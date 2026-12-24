@@ -125,6 +125,27 @@ describe("retryUnsavedClips", () => {
     );
   });
 
+  it("counts none that it deletes, as they are a stranger's", async () => {
+    const unusable = path.join(root, "guild-1", "session-guild-1", "unusable");
+    await mkdir(unusable);
+    await writeFile(path.join(unusable, "stranger.ogg"), Buffer.alloc(1024));
+    clipFiles.finishRemovingClips.mockImplementation(() =>
+      rm(unusable, { recursive: true, force: true }),
+    );
+    const counts = new Map<string, string[]>();
+    db.saveUnusedClips.mockImplementation(
+      async (found: { sessionId: string; segmentIds: string[] }[]) => {
+        for (const { sessionId, segmentIds } of found) counts.set(sessionId, segmentIds);
+      },
+    );
+    // With them the session's last file went, so no later pass finds it.
+    clipFiles.removeSavedClips.mockImplementation((_id: string, dir: string) =>
+      rm(dir, { recursive: true }),
+    );
+    await retryUnsavedClips(root);
+    expect(counts.get("session-guild-1")).toEqual([]);
+  });
+
   it("finishes removing strangers' clips before it saves any", async () => {
     clipFiles.finishRemovingClips.mockRejectedValueOnce(new Error("database down"));
     await retryUnsavedClips(root);

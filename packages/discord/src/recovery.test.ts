@@ -2355,6 +2355,10 @@ describe("a session that died while removing strangers' clips", () => {
     const { retries } = await recoverSessions(fakeBot(["guild-1"]));
     await retries;
     expect(clipFiles.finishRemovingClips).toHaveBeenCalledExactlyOnceWith("s1", sessionDir);
+    // What it deletes doesn't count as unused.
+    expect(db.saveUnusedClips.mock.invocationCallOrder[0]).toBeGreaterThan(
+      clipFiles.finishRemovingClips.mock.invocationCallOrder[0]!,
+    );
   });
 });
 
@@ -2395,6 +2399,11 @@ describe("a session whose /start reported a problem before the restart", () => {
     await recover();
     expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", stoppedAt);
     expect(posted()).toEqual([]);
+    // Nothing was recorded until then, so no length is told.
+    expect(notice.closeRecordingNotice).toHaveBeenCalled();
+    for (const [, , , told] of notice.closeRecordingNotice.mock.calls) {
+      expect(told?.durationMs).toBeUndefined();
+    }
   });
 
   it("is closed without a word when its server couldn't be loaded for long", async () => {
