@@ -52,7 +52,7 @@
           class="ask"
           type="button"
           aria-expanded={askLibby.open}
-          onclick={() => (askLibby.open = !askLibby.open)}>Ask Libby</button
+          onclick={() => (askLibby.open = !askLibby.open)}><span class="label">Ask Libby</span></button
         >
       {/if}
       {#if data.isAdmin}
@@ -62,21 +62,29 @@
           aria-label={data.openFailures > 0
             ? `Admin, ${data.openFailures} unhandled ${data.openFailures === 1 ? "failure" : "failures"}`
             : undefined}
-          >Admin{#if data.openFailures > 0}<span class="count" aria-hidden="true"
-              >{data.openFailures}</span
-            >{/if}</a
+          ><span class="label"
+            >Admin{#if data.openFailures > 0}<span class="count" aria-hidden="true"
+                >{data.openFailures}</span
+              >{/if}</span
+          ></a
         >
       {/if}
       {#if data.user && data.billingEnabled}
-        <a class="who" href="/account" title="Your account"
-          ><span class="name">{data.user.username}</span><span class="short navlink">Account</span></a
+        <a class="navlink who" href="/account" title="Your account"
+          ><span class="name">{data.user.username}</span><span class="short label">Account</span></a
         >
-        <a class="navlink" href="/auth/logout" title="Signed in as {data.user.username}">Log out</a>
+        <a class="navlink" href="/auth/logout" title="Signed in as {data.user.username}"
+          ><span class="label">Log out</span></a
+        >
       {:else if data.user}
         <span class="who plain">{data.user.username}</span>
-        <a class="navlink" href="/auth/logout" title="Signed in as {data.user.username}">Log out</a>
+        <a class="navlink" href="/auth/logout" title="Signed in as {data.user.username}"
+          ><span class="label">Log out</span></a
+        >
       {:else}
-        <a class="navlink" href={discordLoginHref(page.url, { withHash: true })}>Log in</a>
+        <a class="navlink" href={discordLoginHref(page.url, { withHash: true })}
+          ><span class="label">Log in</span></a
+        >
       {/if}
       <ThemeToggle />
     </nav>
@@ -107,15 +115,12 @@
     container-type: inline-size;
   }
   .ask {
-    font-family: var(--font-display);
-    font-size: 0.85rem;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    font: inherit;
     color: var(--surface);
     background: var(--accent);
     border: 1px solid var(--accent);
     border-radius: 4px;
-    padding: 0.3rem 0.75rem;
+    padding: 0 0.75rem;
     cursor: pointer;
   }
   .ask:hover {
@@ -195,7 +200,15 @@
     display: none;
     font-style: normal;
   }
+  /* Taller to tap than its line, without making the row taller. */
   .navlink {
+    padding-block: 0.25rem;
+    margin-block: -0.25rem;
+  }
+  /* The small capitals go on a label inside each nav item, never on the item:
+     the items then all have the body font's line, like the username, and the
+     nav's centering puts all their text on one baseline. */
+  .label {
     font-family: var(--font-display);
     font-size: 0.85rem;
     letter-spacing: 0.05em;
@@ -244,13 +257,12 @@
       display: inline;
       color: var(--link);
     }
-    .ask,
-    .navlink {
+    .label {
       font-size: 0.75rem;
       letter-spacing: 0.03em;
     }
     .ask {
-      padding: 0.25rem 0.5rem;
+      padding-inline: 0.5rem;
     }
   }
   main {
