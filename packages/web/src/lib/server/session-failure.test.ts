@@ -794,6 +794,8 @@ describe("describeSessionFailure", () => {
       for (const before of [
         "Processing exhausted its retry limit",
         "Session could not be recovered after a restart",
+        "Session could not be closed",
+        "Session never started, and could not be closed",
       ]) {
         expect(describeSessionFailure(`${before}: ${said}`)).toEqual(
           describeSessionFailure(before),

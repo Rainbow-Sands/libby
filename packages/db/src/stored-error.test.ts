@@ -74,6 +74,10 @@ it("finds nothing to say in what a job kept when there is nothing", () => {
     expect(describeKeptError(kept)).toBeNull();
   }
   expect(describeKeptError({ message: "ffmpeg failed" })).toBe("ffmpeg failed");
+  // Of pg-boss's own driver.
+  expect(describeKeptError({ message: "no table", code: "42P01", severity: "ERROR" })).toBe(
+    "Database error: no table (42P01)",
+  );
 });
 
 it("takes the parameters out of an error stored earlier, also a cut one", () => {
