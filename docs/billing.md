@@ -95,7 +95,8 @@ off.
 Do these two first, or players are promised a recap whose audio may be gone by the
 time someone pays:
 
-1. Deploy a version in which `/start` and `/stop` name the days that audio is kept.
+1. Deploy this version or a later one to the bot, the worker and the web app. From
+   it on, `/start` and `/stop` name the days that audio is kept.
 2. Set `AUDIO_KEEP_DAYS=30`, matching the rule on the audio bucket, for the bot,
    the worker and the web app. See
    [deployment.md](deployment.md#storage) and step 1 of

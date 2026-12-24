@@ -42,7 +42,7 @@ export const SESSION_AUDIO_EXPIRED = "Libby no longer has this session's audio";
 // keeps its status and error.
 //
 // Audio that expired gives no notice: Libby isn't looking into that. The channel
-// had a reminder before, unless it couldn't be sent, and the page says it.
+// was told how long she keeps it when the recording started and stopped.
 export async function failRun(
   tx: DatabaseTransaction,
   runId: string,

@@ -18,6 +18,7 @@ const db = vi.hoisted(() => ({
   getSessionPeople: vi.fn(),
   isRecordedElsewhere: vi.fn(),
   recordRecordingHeartbeat: vi.fn(),
+  audioLimit: () => ({ days: null, problem: null }),
   getStoppedSessionWait: vi.fn(),
   settleNoSpeechNotice: vi.fn(),
   getProcessingRun: vi.fn(),

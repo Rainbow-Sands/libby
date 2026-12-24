@@ -34,28 +34,52 @@ function seeCampaign(campaignId: string): string {
   return `See ${link(`/campaigns/${campaignId}`)}.`;
 }
 
+// While a rule on the bucket deletes old audio (AUDIO_KEEP_DAYS), a recap that
+// waits is promised only for a subscription that comes in time.
+const IN_TIME = "If this campaign has an active subscription by then, she'll";
+
 // What the public "started recording" message adds about billing: that the
 // recap waits, while Libby records all the same, or where the trial stands.
 export function startNote(campaignId: string, state: CampaignDmState): string | null {
   if (state.canRun) return trialNote(state);
-  return `Libby will record this session as usual. The recap will wait until this campaign has an active subscription. ${seeCampaign(campaignId)}`;
+  const { days } = audioLimit();
+  const waits =
+    days === null
+      ? "Libby will record this session as usual. The recap will wait until this campaign has an active subscription."
+      : `Libby will record this session as usual and keep the audio for ${keepDaysText(days)}. ${IN_TIME} write the recap.`;
+  return `${waits} ${seeCampaign(campaignId)}`;
 }
 
 export const RECAP_COMING = "The recap will be posted here when it's ready.";
 
 // The same once recording has stopped, for a session that waits.
 export function stoppedWaitNote(campaignId: string): string {
-  return `Libby will keep the recording and post the recap here once this campaign has an active subscription. ${seeCampaign(campaignId)}`;
+  const { days } = audioLimit();
+  const waits =
+    days === null
+      ? "Libby will keep the recording and post the recap here once this campaign has an active subscription."
+      : `Libby will keep the audio for ${keepDaysText(days)}. ${IN_TIME} post the recap here.`;
+  return `${waits} ${seeCampaign(campaignId)}`;
 }
 
 // The same when some of its audio isn't saved yet.
 export function incompleteWaitNote(campaignId: string): string {
-  return `Libby hasn't been able to save some of the audio yet. She still has it and will keep trying. The recap may miss parts, and will be posted here once this campaign has an active subscription. ${seeCampaign(campaignId)}`;
+  const { days } = audioLimit();
+  const waits =
+    days === null
+      ? "The recap may miss parts, and will be posted here once this campaign has an active subscription."
+      : `She keeps saved audio for ${keepDaysText(days)}. ${IN_TIME} post the recap here, but it may miss parts.`;
+  return `Libby hasn't been able to save some of the audio yet. She still has it and will keep trying. ${waits} ${seeCampaign(campaignId)}`;
 }
 
 // The same when none of it is saved yet.
 export function unsavedWaitNote(campaignId: string): string {
-  return `Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap will be posted here once the audio is saved and this campaign has an active subscription. ${seeCampaign(campaignId)}`;
+  const { days } = audioLimit();
+  const waits =
+    days === null
+      ? "The recap will be posted here once the audio is saved and this campaign has an active subscription."
+      : `She keeps saved audio for ${keepDaysText(days)}. ${IN_TIME} post the recap here.`;
+  return `Libby hasn't been able to save the audio yet. She still has it and will keep trying. ${waits} ${seeCampaign(campaignId)}`;
 }
 
 // Added to the public "started recording" message while the DM is on the
