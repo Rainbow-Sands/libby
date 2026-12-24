@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+// All that env.ts loads. The first load takes seconds on a busy computer, and here
+// it doesn't count against a test's time; loading it afresh later is quick.
+import "@rainbot/db";
+import "./voice-channel-watch.ts";
 
 // Loads the real env.ts. A bad ADMIN_DISCORD_IDS must not stop the bot: it
 // only words one /link-campaign reply, and a stopped bot records nothing.
