@@ -2049,6 +2049,25 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       expect(clipFiles.listSidecarSpeakers).toHaveBeenCalledTimes(2);
     });
 
+    it("go though they began while it was asked who spoke before a restart", async () => {
+      const answer = { userIds: new Set<string>(), lastClipAt: null };
+      clipFiles.listSidecarSpeakers
+        .mockResolvedValueOnce({ ...answer, complete: false })
+        .mockResolvedValue({ ...answer, complete: true });
+      const { receiver } = await gap(["mallory"], { people: ["alice"], peopleComplete: false });
+      const asked = deferred<{ userIds: string[]; lastClipAt: null }>();
+      db.getSessionPeople.mockReturnValueOnce(asked.promise as never);
+      await vi.advanceTimersByTimeAsync(60_000);
+      receiver.speak("trent", packet("who?"));
+      await settle();
+      const [, own] = db.getSessionPeople.mock.lastCall!;
+      // The database's answer is compared with these when it is there.
+      expect(own).toEqual(new Set(refs().map(({ segmentId }) => segmentId)));
+      expect(refs()).toHaveLength(2);
+      asked.resolve({ userIds: [], lastClipAt: null });
+      await settle();
+    });
+
     it("stay if someone from the session came back in time", async () => {
       const { watch, supervisor } = await gap(["guest"]);
       supervisor.onResumed(true);
@@ -2996,6 +3015,17 @@ describe("the recording heartbeat", () => {
     connection.state = { status: VoiceConnectionStatus.Signalling };
     await vi.advanceTimersByTimeAsync(30 * MINUTE);
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(91);
+  });
+
+  it("beats for no less than that hour with the clock set forward", async () => {
+    const { connection } = attach();
+    await settle();
+    connection.state = { status: VoiceConnectionStatus.Signalling };
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    db.recordRecordingHeartbeat.mockClear();
+    vi.setSystemTime(Date.now() + 24 * 60 * MINUTE);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(30);
   });
 
   it("says at once when nothing is recorded, and when it is again, also during a beat", async () => {

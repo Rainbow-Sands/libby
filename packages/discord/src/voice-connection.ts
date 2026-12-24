@@ -13,6 +13,7 @@ import { OLD_PLACE_LIMIT_MS, OldVoicePlace } from "./old-voice-place.ts";
 import { escapeMarkdown } from "discord.js";
 import { postUntilSent } from "./post-retry.ts";
 import type { CompanyFound } from "./session-company.ts";
+import { momentAgo, msSince } from "./time-passed.ts";
 
 export type RecordingVoiceConnection = ReturnType<typeof joinVoiceChannel>;
 
@@ -377,9 +378,8 @@ export function superviseVoiceConnection(
   let outageSince: number | null = restart?.awaySince.getTime() ?? null;
   // The same for how long ago it was. The clock may be set meanwhile, in either
   // direction, so only `awaySince` tells the time of day. All others are from
-  // performance.now().
-  let outageBegan =
-    performance.now() - (restart ? Math.max(0, Date.now() - restart.awaySince.getTime()) : 0);
+  // performance.now(), except that a long outage may include the computer's sleep.
+  let outageBegan = momentAgo(restart ? Math.max(0, Date.now() - restart.awaySince.getTime()) : 0);
   // After a long outage, or when the bot may have been removed unseen, until
   // someone from the session is in the channel.
   let unconfirmed = restart !== undefined;
@@ -482,13 +482,8 @@ export function superviseVoiceConnection(
     unconfirmed = true;
     onUnconfirmed();
   };
-  const outageIsTooLong = () =>
-    outageSince !== null && performance.now() - outageBegan >= t.maxOutageMs;
-  // Goes by the clock too, which counts what a sleeping computer missed. If it was
-  // set forward, one check too many does no harm.
-  const outageIsLong = () =>
-    outageSince !== null &&
-    Math.max(performance.now() - outageBegan, Date.now() - outageSince) >= t.longOutageMs;
+  const outageIsTooLong = () => outageSince !== null && msSince(outageBegan) >= t.maxOutageMs;
+  const outageIsLong = () => outageSince !== null && msSince(outageBegan) >= t.longOutageMs;
   // Checked while the bot is away and again the moment it is back.
   const noteLongOutage = () => {
     if (outageIsLong()) unconfirm();
@@ -659,7 +654,7 @@ export function superviseVoiceConnection(
       return pause(ms * (0.75 + Math.random() / 2));
     };
     // One that comes back only to close again must not start over each time.
-    const notReadySince = outageSince === null ? performance.now() : outageBegan;
+    const notReadySince = outageSince === null ? performance.now() : outageBegan.awake;
     if (readyAt === null || notReadySince - readyAt >= SETTLED_MS) attempt = 0;
     if (attempt > 0) await backoff();
     while (!stopped && !isDestroyed() && !isReady()) {
@@ -756,12 +751,12 @@ export function superviseVoiceConnection(
     if (stopped) return;
     if (outageSince === null) {
       outageSince = Date.now();
-      outageBegan = performance.now();
+      outageBegan = momentAgo();
       outage++;
       // The drop that ended the gateway session, only noticed now.
       if (
         newGatewaySessionAt !== null &&
-        outageBegan - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
+        outageBegan.awake - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
       ) {
         mayHaveMissed();
       }

@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getVoiceConnection,
@@ -58,6 +59,12 @@ function supervise(
     ...options,
   };
   return { ...handlers, ...superviseVoiceConnection(connection, "test", handlers) };
+}
+
+// Asleep, the computer's performance.now() stands still, unlike its uptime.
+function sleepFor(ms: number) {
+  const uptime = os.uptime();
+  vi.spyOn(os, "uptime").mockReturnValue(uptime + ms / 1_000);
 }
 
 function restarted(alreadyAnnounced = false) {
@@ -702,7 +709,7 @@ describe("superviseVoiceConnection", () => {
         timings: undefined,
       });
       setState(connection, { status: VoiceConnectionStatus.Signalling });
-      vi.setSystemTime(Date.now() + 2 * 60_000);
+      sleepFor(2 * 60_000);
       becomeReady(connection);
       // Synchronously, so not even a packet in the same tick is recorded.
       expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
@@ -719,7 +726,7 @@ describe("superviseVoiceConnection", () => {
         timings: undefined,
       });
       setState(connection, { status: VoiceConnectionStatus.Signalling });
-      vi.setSystemTime(Date.now() + 2 * 60_000);
+      sleepFor(2 * 60_000);
       becomeReady(connection);
       expect(mayRecord()).toBe(false);
       expect(onLost).not.toHaveBeenCalled();
@@ -763,6 +770,53 @@ describe("superviseVoiceConnection", () => {
       clock.mockRestore();
       expect(onLost).toHaveBeenCalledExactlyOnceWith(TOO_LONG);
       expect(mayRecord()).toBe(false);
+    });
+
+    it("counts the time the computer slept towards the 6 hours", async () => {
+      const { connection } = connect();
+      const { onLost, mayRecord } = supervise(connection, { timings: undefined });
+      disconnect(connection);
+      sleepFor(8 * HOUR);
+      becomeReady(connection);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(TOO_LONG);
+      expect(mayRecord()).toBe(false);
+    });
+
+    it("checks who is there after a drop that the computer slept through", async () => {
+      const { connection } = connect();
+      const voice = supervise(connection, { company: () => "empty", timings: undefined });
+      disconnect(connection);
+      sleepFor(3 * 60_000);
+      becomeReady(connection);
+      expect(voice.onUnconfirmed).toHaveBeenCalledTimes(1);
+      expect(voice.mayRecord()).toBe(false);
+      expect(voice.onLost).not.toHaveBeenCalled();
+    });
+
+    it("counts the time away before a restart towards the 6 hours", async () => {
+      const { connection } = connect();
+      const awaySince = new Date(Date.now() - 6 * HOUR + 60_000);
+      const { onLost } = supervise(connection, {
+        restart: { ...restarted(), awaySince },
+        company: () => "empty",
+        gatewayUp: () => false,
+        timings: undefined,
+      });
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(55_000);
+      expect(onLost).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(TOO_LONG);
+    });
+
+    it("goes on after a drop of seconds with the clock set forward meanwhile", async () => {
+      const { connection } = connect();
+      const voice = supervise(connection, { company: () => "strangers", timings: undefined });
+      disconnect(connection);
+      vi.setSystemTime(Date.now() + 24 * HOUR);
+      becomeReady(connection);
+      expect(voice.onUnconfirmed).not.toHaveBeenCalled();
+      expect(voice.mayRecord()).toBe(true);
     });
 
     it.each([

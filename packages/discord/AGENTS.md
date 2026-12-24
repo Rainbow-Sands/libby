@@ -381,7 +381,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   together with someone who already is (`company.doubt`). Whoever is there when
   they are over is admitted then.
   All these waits go by `performance.now()`: the clock may be set at any time, and
-  must never decide who is recorded. Only a time that is saved or shown, or comes
+  must never decide who is recorded. How long an outage was also counts the computer's
+  sleep (`time-passed.ts`). Only a time that is saved or shown, or comes
   from an earlier process, is a `Date`.
   @discordjs/voice asks to join again whenever a voice connection closes; the
   adapter lets it do so once in 30s, so that a voice server refusing

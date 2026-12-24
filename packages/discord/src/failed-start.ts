@@ -119,7 +119,7 @@ export function closeFailedStart(start: FailedStart): void {
     }
   }
 
-  const failedAt = Date.now();
+  const failedAt = performance.now();
   const giveUp = createShutdownFailures();
   const close = async (): Promise<ShutdownResult> => {
     try {
@@ -140,7 +140,7 @@ export function closeFailedStart(start: FailedStart): void {
         await settleNoSpeechNotice(sessionId);
         await finishSessionShutdown(sessionId, runId);
         console.log(`[start] closed session ${sessionId}, which never started`);
-      } else if (Date.now() - failedAt < LATE_COMMIT_MS) {
+      } else if (performance.now() - failedAt < LATE_COMMIT_MS) {
         return { outcome: "nothing-open" };
       }
     } catch (error) {

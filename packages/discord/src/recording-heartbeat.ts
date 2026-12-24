@@ -48,15 +48,16 @@ export function startRecordingHeartbeat(options: RecordingHeartbeatOptions): {
   let again = false;
   let failures = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
-  // When a tick first found the bot out of voice since it was last in it.
+  // When a tick first found the bot out of voice since it was last in it, from
+  // performance.now().
   let awaySince: number | null = null;
   const holdsRecording = () => {
     if (options.inVoice()) {
       awaySince = null;
       return true;
     }
-    awaySince ??= Date.now();
-    return Date.now() - awaySince < (options.awayLimitMs ?? AWAY_BEAT_LIMIT_MS);
+    awaySince ??= performance.now();
+    return performance.now() - awaySince < (options.awayLimitMs ?? AWAY_BEAT_LIMIT_MS);
   };
   const tick = async () => {
     if (stopped || !holdsRecording() || beating) return;
