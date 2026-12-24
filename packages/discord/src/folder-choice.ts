@@ -11,6 +11,7 @@ export class NoRecordingsDirError extends Error {}
 // Enough to notice a full disk, and written in no time.
 const PROBE_BYTES = 1024 * 1024;
 // Clips are deleted once they are uploaded, so this is hours of speech.
+// The failures page and docs/deployment.md name it.
 export const MIN_FREE_BYTES = 100 * 1024 * 1024;
 const TRIES = 3;
 const PAUSE_MS = 300;
