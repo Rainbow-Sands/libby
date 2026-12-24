@@ -2,6 +2,7 @@ import { describe, expect, test, it } from "vitest";
 import {
   describeGaps,
   goneTracksNote,
+  ifStillGone,
   keptTextNotes,
   missingAudioNote,
   unsplitTracksConfirm,
@@ -213,3 +214,24 @@ describe("the question before tracks are cut again", () => {
     );
   });
 });
+
+it.each([
+  // finished, failed clips, those not found, clips with words, unpublished
+  [true, 0, 0, 3, false, "nothing"],
+  [true, 0, 0, 3, true, "writes"],
+  [true, 2, 1, 0, false, "writes"],
+  // Its words are written up again, though nothing is new.
+  [true, 2, 2, 3, false, "writes"],
+  // One of the clips may be back, though the track isn't.
+  [true, 2, 2, 0, false, null],
+  [false, 0, 0, 1, false, "writes"],
+  [false, 2, 1, 0, false, "writes"],
+  [false, 0, 0, 0, false, null],
+  [false, 2, 2, 0, false, null],
+] as const)(
+  "tells what a run does when the tracks are still gone (%s, %i, %i, %i, %s)",
+  (finished, retryableClips, notFoundClips, clipsWithWords, unpublished, does) => {
+    const clips = { retryableClips, notFoundClips, clipsWithWords };
+    expect(ifStillGone(finished, clips, unpublished)).toBe(does);
+  },
+);

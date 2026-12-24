@@ -604,6 +604,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
 
     const failures = {
       retryableClips: 1,
+      clipsWithWords: 0,
       storageClips: 1,
       storageHeldFor: "1.5 days",
       lostClips: 1,
@@ -669,6 +670,20 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect(await hasMore()).toBe(true);
   });
 
+  it("counts the clips with words, and no silent one", async () => {
+    const { sessionId, job } = await upload(["lyra", "pip"]);
+    await completeTrackSplit(job("track-01"), [
+      clip("track-01-00001", 1, 3),
+      clip("track-01-00002", 5, 6),
+    ]);
+    await failTrackSplit(job("track-02"), TRACK_RECORDING_GONE);
+    const words = async () => (await getClipFailures(sessionId)).clipsWithWords;
+    await transcribeClip(sessionId, "track-01-00001", null);
+    expect(await words()).toBe(0);
+    await transcribeClip(sessionId, "track-01-00002");
+    expect(await words()).toBe(1);
+  });
+
   it("tells players apart whose name isn't known, without saying who they are", async () => {
     const { sessionId, job } = await upload(["lyra", "lyra", "pip", "quill"]);
     for (const track of ["track-01", "track-02", "track-03"]) {
@@ -729,6 +744,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     const { sessionId } = await failedUpload();
     expect(await getClipFailures(sessionId)).toEqual({
       retryableClips: 1,
+      clipsWithWords: 1,
       storageClips: 0,
       storageHeldFor: null,
       lostClips: 0,

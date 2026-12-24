@@ -55,6 +55,7 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
       lostClips: overrides.lostClips ?? 0,
       notFoundClips: 0,
       expiredClips: 0,
+      clipsWithWords: 0,
       goneTracks: [],
       breakingTracks: [],
       ...clipFailures,
@@ -425,7 +426,10 @@ describe("failed sessions", () => {
     );
     expect(gone.retry).toMatchObject({ action: "retryFailedTranscriptions", label: "Run again" });
     // Only a run that can do nothing else says so.
-    const confirm = (overrides: Partial<SessionProblem>) =>
+    const confirm = (
+      overrides: Partial<SessionProblem>,
+      clips: Partial<SessionProblem["clipFailures"]> = {},
+    ) =>
       toProblemView(
         problem({
           ...partial,
@@ -433,6 +437,7 @@ describe("failed sessions", () => {
           ...overrides,
           clipFailures: {
             goneTracks: [{ username: "Morgan", player: "track-01", hasMore: false }],
+            ...clips,
           },
         }),
         now,
@@ -441,17 +446,24 @@ describe("failed sessions", () => {
       "Run \"The Drowned Bell\" again? Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title again. If it isn't, nothing changes. What she has already transcribed stays.",
     );
     const failed = { kind: "failed", sessionStatus: "failed", hasTranscript: false } as const;
-    for (const more of [
-      { unpublishedText: true },
-      { failedClips: 2 },
-      failed,
-      { ...failed, hasTranscript: true, transcribedClips: 0 },
-    ]) {
-      expect(confirm(more)).toContain("recording again, transcribes what's missing, and writes");
+    for (const [more, clips] of [
+      [{ unpublishedText: true }, {}],
+      [{ failedClips: 2 }, { notFoundClips: 1 }],
+      [failed, { clipsWithWords: 1 }],
+    ] as const) {
+      expect(confirm(more, clips)).toContain(
+        "recording again, transcribes what's missing, and writes",
+      );
     }
-    const nothingYet = confirm({ ...failed, transcribedClips: 0 });
-    expect(nothingYet).toContain("If it's back, she transcribes it");
-    expect(nothingYet).not.toContain("nothing changes");
+    // Nobody spoke in the other track, or its clips' audio is gone too.
+    for (const [more, clips] of [
+      [{ ...failed, transcribedClips: 3 }, {}],
+      [{ ...failed, failedClips: 2 }, { notFoundClips: 2 }],
+    ] as const) {
+      const nothingYet = confirm(more, clips);
+      expect(nothingYet).toContain("If it's back, she transcribes it");
+      expect(nothingYet).not.toContain("nothing changes");
+    }
     const gaps = { lost: 0, breaking: 0, failed: 2, seconds: 0 };
     const both = toProblemView(
       problem({

@@ -42,7 +42,7 @@ import {
   requestWorldUpdateRetry,
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
-import { unsplitTracksConfirm } from "$lib/transcript-gaps";
+import { ifStillGone, unsplitTracksConfirm } from "$lib/transcript-gaps";
 import { requireCampaignManager } from "$lib/server/campaign-access";
 import {
   describeSessionFailure,
@@ -338,11 +338,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // What is lost for good, for the question before finishing without it.
     lostNote: clipFailures?.lostClips ? "Some clips' audio was never saved." : "",
     unsplitTracks: unsplitTracks > 0,
-    // Only a failed session offers this here. With some text it gets its recap.
+    // Only a failed session, which never finished, offers this here: all of its
+    // words are still to be written up.
     unsplitTracksConfirm: unsplitTracksConfirm(
       unsplitTracks,
       clipFailures?.goneTracks ?? [],
-      failedTranscriptions > 0 || continueFromClips || session.transcriptArtifact ? "writes" : null,
+      clipFailures ? ifStillGone(false, clipFailures, false) : null,
     ),
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate

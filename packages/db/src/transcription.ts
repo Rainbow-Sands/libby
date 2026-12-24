@@ -1049,6 +1049,9 @@ export interface ClipFailures {
   // these were older than AUDIO_KEEP_DAYS.
   notFoundClips: number;
   expiredClips: number;
+  // Clips Libby has words of. She transcribed a silent one too, but it gives a
+  // recap nothing.
+  clipsWithWords: number;
   goneTracks: GoneTrack[];
   breakingTracks: BreakingTrack[];
 }
@@ -1089,6 +1092,8 @@ export function clipFailuresSql(): SQL<ClipFailures> {
       and not ${goneTrackSql()} and not ${unsplitTrackSql()}),
     'notFoundClips', count(*) filter (where ${retryable} and ${clipAudioNotFoundSql()}),
     'expiredClips', count(*) filter (where ${retryable} and ${clipAudioExpiredSql()}),
+    'clipsWithWords', count(*) filter (where ${seg.audioStatus} = 'ready'
+      and ${seg.transcriptionStatus} = 'completed' and ${seg.transcript} is not null),
     'goneTracks', coalesce(jsonb_agg(
       jsonb_build_object('username', ${seg.username}, 'player', ${playerTrackSql()},
         'hasMore', ${playerHasMoreSql()}) order by ${seg.segmentId})
