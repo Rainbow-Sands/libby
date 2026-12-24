@@ -339,9 +339,13 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   or the own folder takes none.
   `checkRecordingsFolder` keeps the entry on the failures page until no clip waits in the
   fallback folder any more, and never takes it away because a check failed to run.
-- Never import `node:fs` for anything in a recordings folder: use `disk.ts`. It has at most one
-  asynchronous call under way in each folder. While one has had no answer for 5 seconds, every call there fails at once,
-  so a disk that hangs reads like one that fails to say, and holds one thread. It is looked at every 10 seconds.
+- Never import `node:fs` for anything in a recordings folder: use `disk.ts`, also through
+  `saveClip` for what the worker package does with a clip. It looks at each folder every 10 seconds. While a look has
+  had no answer for 2 seconds, every call there fails at once, so a disk that hangs reads like one that fails to say.
+  Only the look may decide that, never a call that writes something out: on a slow disk a flush can take a minute while all
+  else works, and refusing that would lose clips. Flushes have a place of their own beside the few other calls at once.
+- A sidecar that the disk refuses is kept in memory (`unwritten` in `clip-files.ts`), counts like one on the disk
+  and is written once the disk takes it. A clip that couldn't be read when it ended is saved once it can (`saveLater`).
 - Nobody is told that Libby records before she is in voice. The session is active
   from `attachRecordingSession` on, with `inVoice` false until the supervisor's
   `onJoined`, which also sets `startedAt` (the next heartbeat saves it). `/start` waits for `joined`

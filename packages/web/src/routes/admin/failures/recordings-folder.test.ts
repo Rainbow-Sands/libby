@@ -54,7 +54,7 @@ it.each([
   ],
   [
     "fallback",
-    "Libby can't save every new recording in RECORDINGS_DIR right now, so she's using her fallback folder. Don't replace her container while this entry is here: audio in that folder that isn't uploaded yet would be lost. Check that the disk is mounted and has at least 100 MB free, and that Libby can write to RECORDINGS_DIR and every folder in it. She'll go back to RECORDINGS_DIR by herself once that's fixed.",
+    "Libby can't save every new recording in RECORDINGS_DIR right now, so she's using her fallback folder. Don't replace her container while this entry is here: audio in that folder that isn't uploaded yet would be lost. Check that the disk is mounted and has at least 200 MB free, and that Libby can write to RECORDINGS_DIR and every folder in it. She'll go back to RECORDINGS_DIR by herself once that's fixed.",
   ],
   [
     "waiting",

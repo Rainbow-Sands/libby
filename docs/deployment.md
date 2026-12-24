@@ -164,19 +164,24 @@ Before every recording Libby writes a file to `RECORDINGS_DIR`. When that fails
 several times, takes more than 5 seconds, or leaves less than 100 MB free, she records in her fallback folder
 instead (`RECORDINGS_FALLBACK_DIR`, by default `rainbot-fallback` in the temporary
 directory), if at least 100 MB are free there. If they aren't, she goes on in `RECORDINGS_DIR` for as long as
-it takes anything, and waits up to 45 seconds for a folder that is only slow. When neither works, `/start` says that she can't
+it takes anything, and waits up to 45 seconds for a folder that hasn't answered yet. When neither works, `/start` says that she can't
 save audio. The failures page shows both under **Recordings folder**. She goes
-back to `RECORDINGS_DIR` with the first recording after it works again. A
+back to `RECORDINGS_DIR` with the first recording after it works again. Once it had less than
+100 MB free, it needs at least 200 MB for that, so that she doesn't go back and forth. A
 recording stays in the folder it began in, also when the other one works again or Libby restarts
 meanwhile. When its folder can't take a small note, such as who asked her to stop or which clips aren't
 the session's, the note goes to the other folder.
 
-She leaves a folder alone while its disk doesn't answer at all, such as a network mount whose
-server is gone. Sessions in the other folder go on as usual, and those in that one are finished
-once it answers.
+A disk can also stop answering at all, such as a network mount whose server is gone. **That can
+stop the whole bot, in every server, until the disk answers again,** and a recording on that disk usually
+does. She looks at both folders every 10 seconds. Only when a look finds it before anything else needs the
+disk does she leave that folder alone: then sessions in the other folder go on as usual, and those in that
+one are finished once it answers. A disk that is only slow is used like any other.
 
 She doesn't use a fallback folder that another user of the computer made in a directory where
-everyone may make some, such as `/tmp`, nor a link of theirs. The log says so. She makes her own so that nobody else
+everyone may make some, such as `/tmp`, nor a link of theirs. The log says so. There may still be audio in it
+that isn't uploaded yet, for example when you copied the folder back as another user than the one Libby runs
+as, so don't delete it: give it to her user with `chown`, as in step 2 below. She makes her own so that nobody else
 can read it.
 
 **By default the fallback folder is inside the container, and a new container
@@ -194,8 +199,22 @@ failures page. A recording that is under way goes on in the new container, witho
    storage and the database, but not the broken disk. A session that was stopped while the
    database was down has to be closed by then too: there is no `stopped.json` left. Its note is lost
    with the container, and she could record that session again. Or keep the folder: `docker compose stop discord`, copy it
-   out with `docker cp`, `docker compose up --no-start discord`, copy it in at the same path, and
-   `docker compose up -d discord`. A plain `up` would start the bot before the copy is there.
+   out as a tar file, which keeps its owner, and into the new container before that starts. With the default
+   folder:
+
+   ```sh
+   docker compose stop discord
+   docker compose cp -a discord:/tmp/rainbot-fallback - > rainbot-fallback.tar
+   tar tvf rainbot-fallback.tar   # the audio is in it
+   docker compose up --no-start discord
+   docker compose cp -a - discord:/tmp < rainbot-fallback.tar
+   docker compose up -d discord
+   ```
+
+   If it was copied in another way and the log says that she isn't using it, make it hers again (she is root
+   in the image): `docker compose exec discord chown -R 0:0 /tmp/rainbot-fallback`.
+   A plain `up` would start the bot before the copy is there. Keep the tar file until the entry is
+   gone, and then delete it: it holds the same audio.
 
 The entry goes away by itself once `RECORDINGS_DIR` works and everything in the
 fallback folder is uploaded. Libby checks at startup, at every `/start` and about every 5

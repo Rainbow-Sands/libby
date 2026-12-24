@@ -18,7 +18,8 @@ import {
 import prism from "prism-media";
 import path from "path";
 import { randomUUID } from "node:crypto";
-import { rm } from "./disk.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isSilent, untilAnswering } from "./disk.ts";
 import {
   addUnfinishedShutdown,
   type CarriedOn,
@@ -95,9 +96,10 @@ import {
   checkClipAudio,
   removeClip,
   removeSavedClips,
+  removeSidecar,
   removeStrangersClips,
+  saveClip,
   saveUnsavedClips,
-  sidecarPath,
   trackUpload,
   uploadsLeft,
   writeSidecar,
@@ -106,7 +108,6 @@ import { makeClipFile, makeClipFolder } from "./clip-folder.ts";
 import { registerClip, type Registration } from "./clip-registration.ts";
 import {
   beginSessionShutdown,
-  completeAudioSegment,
   discardAudioSegment,
   finishSessionShutdown,
   registerAudioSegment,
@@ -144,6 +145,8 @@ export const SPLIT_RETRY_MS = 30_000;
 // A clip refused within this long of its start began after its session was closed.
 // Shorter than the wait before a second attempt (REGISTRATION_RETRY_DELAYS_MS).
 const REFUSED_AT_ONCE_MS = 1_000;
+// For a clip that the disk can't read, though it answers.
+const UNREAD_RETRY_MS = 60_000;
 // Between tries at listing the clips a restart left unsaved.
 const EARLIER_CLIPS_RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000];
 // One 20ms frame of silence, substituted for a packet the decoder couldn't
@@ -694,6 +697,39 @@ export function attachRecordingSession(
       const delay = EARLIER_CLIPS_RETRY_DELAYS_MS[retry];
       if (delay !== undefined) setTimeout(() => saveEarlierClips(retry + 1), delay);
     });
+  };
+
+  // Clips that ended while the disk couldn't say what they hold, or give it. Saved as soon as
+  // it can, or when the session ends.
+  const unread = new Set<string>();
+  const saveLater = (segmentId: string) => {
+    unread.add(segmentId);
+    if (unread.size === 1) void saveUnread();
+  };
+  const saveUnread = async () => {
+    while (unread.size > 0 && !recordingStopped.signal.aborted) {
+      if (isSilent(sessionDir)) await untilAnswering(sessionDir);
+      else await sleep(UNREAD_RETRY_MS, undefined, { ref: false });
+      const only = new Set(
+        [...unread].filter(
+          (id) =>
+            // It may still be about to end.
+            !busyClips.has(id) &&
+            !isUnwanted(id) &&
+            checkClipAudio(path.join(sessionDir, `clips/${id}.ogg`)) === "usable",
+        ),
+      );
+      if (recordingStopped.signal.aborted || !only.size) continue;
+      const saving = saveUnsavedClips(sessionId, runId, sessionDir, { only }).then(
+        () => {
+          if (!isSilent(sessionDir)) for (const id of only) unread.delete(id);
+        },
+        (error: unknown) => console.error(`[session] could not save clips of ${sessionId}:`, error),
+      );
+      uploads.add(saving);
+      await saving;
+      uploads.delete(saving);
+    }
   };
 
   // How often a message said that recording went on after the bot was away.
@@ -1352,10 +1388,7 @@ export function attachRecordingSession(
     });
 
     void registered.then(async (registration) => {
-      if (registration !== "registered") return;
-      await rm(sidecarPath(clipPath), { force: true }).catch((error: unknown) =>
-        console.error(`[session] could not remove the sidecar of ${segmentId}:`, error),
-      );
+      if (registration === "registered") await removeSidecar(clipPath);
     });
     // A clip Postgres didn't register waits on disk with its sidecar.
     // saveUnsavedClips tries again when the session ends, and drops it only if
@@ -1389,17 +1422,19 @@ export function attachRecordingSession(
           return;
         }
         if (!readable) {
-          // Left as it is: saveUnsavedClips looks again when the session ends.
           heardAll = false;
+          saveLater(segmentId);
           return;
         }
-        const upload = completeAudioSegment(sessionId, runId, clipPath, {
-          ...ref,
-          endedAt,
-        }).finally(() => {
-          uploads.delete(upload);
-          busyClips.delete(segmentId);
-        });
+        const upload = saveClip(sessionId, runId, clipPath, { ...ref, endedAt })
+          .catch((error: unknown) => {
+            if (isSilent(clipPath)) saveLater(segmentId);
+            throw error;
+          })
+          .finally(() => {
+            uploads.delete(upload);
+            busyClips.delete(segmentId);
+          });
         uploads.add(upload);
         trackUpload(sessionId, upload);
         await upload;

@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { access, readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
   beginClosingSession,
@@ -76,13 +75,18 @@ export interface ClipRetryOptions {
   retryDelaysMs?: readonly number[];
   // The clip is on record as failed already: failing again writes nothing.
   alreadyFailed?: boolean;
+  // Runs everything that is done with the clip's file or beside it. The bot passes its own
+  // (disk.ts there), so that a disk that hangs can't stop it.
+  onDisk?: OnDisk;
 }
+
+export type OnDisk = <T>(file: string, work: () => Promise<T>) => Promise<T>;
 
 const WAIT_CHECK_MS = 1_000;
 
 // Waits, but no longer than about a second once `worthwhile` says no.
-async function waitWhile(worthwhile: () => boolean, ms: number): Promise<void> {
-  for (let left = ms; left > 0 && worthwhile(); left -= WAIT_CHECK_MS) {
+async function waitWhile(worthwhile: () => Promise<boolean>, ms: number): Promise<void> {
+  for (let left = ms; left > 0 && (await worthwhile()); left -= WAIT_CHECK_MS) {
     await new Promise((resolve) => setTimeout(resolve, Math.min(left, WAIT_CHECK_MS)));
   }
 }
@@ -91,7 +95,7 @@ async function withRetry<T>(
   operation: () => Promise<T>,
   retryDelaysMs: readonly number[],
   // Checked before each new attempt.
-  worthwhile: () => boolean = () => true,
+  worthwhile: () => Promise<boolean> = async () => true,
 ): Promise<T> {
   const startedAt = Date.now();
   for (let attempt = 0; ; attempt++) {
@@ -101,7 +105,7 @@ async function withRetry<T>(
       const delay = retryDelaysMs[attempt];
       if (delay === undefined || Date.now() - startedAt + delay > CLIP_RETRY_WINDOW_MS) throw error;
       await waitWhile(worthwhile, delay);
-      if (!worthwhile()) throw error;
+      if (!(await worthwhile())) throw error;
     }
   }
 }
@@ -154,6 +158,7 @@ async function cutAtStop(
   sessionId: string,
   localPath: string,
   ref: SegmentRef,
+  onDisk: OnDisk,
 ): Promise<{ endedAt?: string } | "nothing" | "unreadable"> {
   const stoppedAt = await getRecordingStoppedAt(sessionId);
   if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) < stoppedAt)) {
@@ -162,7 +167,7 @@ async function cutAtStop(
   const seconds = (stoppedAt.getTime() - Date.parse(ref.timestamp)) / 1000;
   // Beside the session's clips/, where the recorder puts a clip it can't use.
   const leftOutDir = path.join(path.dirname(localPath), "..", "unusable");
-  const left = await truncateClip(localPath, seconds, leftOutDir);
+  const left = await onDisk(localPath, () => truncateClip(localPath, seconds, leftOutDir));
   if (left === "unreadable") {
     console.error(
       `[pipeline] nothing before its session was stopped can be read in segment ${ref.segmentId}; deleting it`,
@@ -183,10 +188,15 @@ export async function completeAudioSegment(
   runId: string,
   localPath: string,
   ref: SegmentRef,
-  { retryDelaysMs = CLIP_RETRY_DELAYS_MS, alreadyFailed = false }: ClipRetryOptions = {},
+  {
+    retryDelaysMs = CLIP_RETRY_DELAYS_MS,
+    alreadyFailed = false,
+    onDisk = (_file, work) => work(),
+  }: ClipRetryOptions = {},
 ): Promise<SegmentReadyResult> {
   const objectKey = audioObjectKey(sessionId, ref.segmentId, ref.audioFile);
   const contentType = audioMimeType(ref.audioFile);
+  const deleteFile = () => onDisk(localPath, () => unlink(localPath)).catch(() => undefined);
 
   let endedAt: string | undefined;
   let result: SegmentReadyResult;
@@ -194,21 +204,34 @@ export async function completeAudioSegment(
     // Asked once the clip is finished, so a later stop can't concern it. When
     // it can't be asked or the clip can't be cut, nothing is uploaded.
     // Someone who deletes the file wants the clip gone, so there is nothing to
-    // try again.
-    const hasFile = () => existsSync(localPath);
-    const cut = await withRetry(() => cutAtStop(sessionId, localPath, ref), retryDelaysMs, hasFile);
+    // try again. A disk that fails to say may have it.
+    const hasFile = () =>
+      onDisk(localPath, () => access(localPath)).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+      );
+    const cut = await withRetry(
+      () => cutAtStop(sessionId, localPath, ref, onDisk),
+      retryDelaysMs,
+      hasFile,
+    );
     if (typeof cut === "string") {
       if (cut === "nothing") {
         await markSegmentDiscarded(sessionId, runId, ref.segmentId, AFTER_STOP_MESSAGE);
       } else {
         await markSegmentAudioFailed(sessionId, runId, ref.segmentId, EMPTY_CLIP_MESSAGE);
       }
-      await unlink(localPath).catch(() => undefined);
+      await deleteFile();
       return "refused";
     }
     endedAt = cut.endedAt;
     await withRetry(
-      () => getAudioStorage().uploadFile(objectKey, localPath, contentType),
+      async () => {
+        // At most a few megabytes. A stream would read from the disk for as long as storage
+        // takes.
+        const audio = await onDisk(localPath, () => readFile(localPath));
+        await getAudioStorage().uploadBytes(objectKey, audio, contentType);
+      },
       retryDelaysMs,
       hasFile,
     );
@@ -245,7 +268,7 @@ export async function completeAudioSegment(
       });
     }
   }
-  await unlink(localPath).catch(() => undefined);
+  await deleteFile();
   return result;
 }
 

@@ -69,6 +69,9 @@ const clipFiles = vi.hoisted(() => ({
   removeSavedClips: vi.fn(),
   writeSidecar: vi.fn(),
   sidecarPath: (clipPath: string) => clipPath.replace(/\.ogg$/, ".json"),
+  removeSidecar: async (clipPath: string) =>
+    rmSync(clipPath.replace(/\.ogg$/, ".json"), { force: true }),
+  saveClip: (...args: unknown[]) => worker.completeAudioSegment(...args),
   removeClip: vi.fn(),
   removeStrangersClips: vi.fn(),
   listSidecarSpeakers: vi.fn(),

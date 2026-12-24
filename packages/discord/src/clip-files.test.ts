@@ -77,14 +77,17 @@ vi.mock("@rainbot/worker", () => worker);
 const {
   busyClips,
   finishRemovingClips,
+  forgetUnwrittenSidecars,
   listSidecarSpeakers,
   removeSavedClips,
+  removeSidecar,
   RetryPass,
   saveUnsavedClips,
   sidecarPath,
   writeSidecar,
 } = await import("./clip-files.ts");
 const { makeClipFolder } = await import("./clip-folder.ts");
+const { ask, lookAtDisks } = await import("./disk.ts");
 const { forgetRemovedClips, noteRemovedClips, readRemovedClips } =
   await import("./removed-clips.ts");
 const { createSaveLimit } = await import("./save-limit.ts");
@@ -163,7 +166,7 @@ describe("saveUnsavedClips", () => {
         segmentId: "failed-with-file",
         audioFile: "clips/failed-with-file.ogg",
       }),
-      { alreadyFailed: true },
+      { alreadyFailed: true, onDisk: ask },
     );
     // A failed clip with no file stays a gap rather than being discarded, and is
     // known to be lost from now on.
@@ -349,8 +352,8 @@ describe("saveUnsavedClips", () => {
     // Both are on record as failed already, so failing again writes nothing.
     const options = worker.completeAudioSegment.mock.calls.map((call) => call[4]);
     expect(options).toEqual([
-      { retryDelaysMs: [], alreadyFailed: true },
-      { retryDelaysMs: [], alreadyFailed: true },
+      { retryDelaysMs: [], alreadyFailed: true, onDisk: ask },
+      { retryDelaysMs: [], alreadyFailed: true, onDisk: ask },
     ]);
   });
 
@@ -374,7 +377,7 @@ describe("saveUnsavedClips", () => {
       expect(calls.length).toBeLessThanOrEqual(8);
       // The clip its transcript waits for comes first.
       expect(calls[0]![3].segmentId).toBe("holds-up");
-      expect(calls[0]![4]).toEqual({ retryDelaysMs: [] });
+      expect(calls[0]![4]).toEqual({ retryDelaysMs: [], onDisk: ask });
       for (const call of calls) tried.add(call[3].segmentId);
       // Those not tried are free for the next pass.
       expect(busyClips.size).toBe(0);
@@ -429,9 +432,89 @@ describe("saveUnsavedClips", () => {
 
     // The first four start together, before any has failed.
     const options = worker.completeAudioSegment.mock.calls.map((call) => call[4]);
-    const first = { alreadyFailed: true };
-    const later = { retryDelaysMs: [], alreadyFailed: true };
+    const first = { alreadyFailed: true, onDisk: ask };
+    const later = { ...first, retryDelaysMs: [] };
     expect(options).toEqual([first, first, first, first, later, later]);
+  });
+});
+
+describe("a sidecar that the disk refuses", () => {
+  const file = (name: string) => path.join(sessionDir, "clips", name);
+  let answer: () => void;
+
+  beforeEach(async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("RECORDINGS_DIR", path.dirname(sessionDir));
+    const disk = Promise.withResolvers<void>();
+    answer = disk.resolve;
+    await lookAtDisks(() => disk.promise);
+  });
+  afterEach(() => {
+    answer();
+    vi.unstubAllEnvs();
+  });
+
+  it("is written as soon as the disk answers, with the newest it has to say", async () => {
+    const { ref } = await writeUnregisteredClip("a");
+    writeSidecar(file("a.ogg"), "run-1", { ...ref, endedAt: "2026-01-01T00:00:09.000Z" });
+    expect(await readdir(path.join(sessionDir, "clips"))).toEqual(["a.ogg"]);
+    answer();
+    await vi.waitFor(() => expect(existsSync(file("a.json"))).toBe(true));
+    expect(JSON.parse(readFileSync(file("a.json"), "utf8"))).toEqual({
+      ...ref,
+      endedAt: "2026-01-01T00:00:09.000Z",
+      runId: "run-1",
+    });
+  });
+
+  it.each([
+    ["registered or removed", () => removeSidecar(file("a.ogg"))],
+    ["of a deleted session", async () => forgetUnwrittenSidecars(sessionDir)],
+  ])("is never written for a clip that was %s meanwhile", async (_what, settle) => {
+    await writeUnregisteredClip("a");
+    await writeUnregisteredClip("b");
+    await settle();
+    if (_what.startsWith("registered")) {
+      answer();
+      await vi.waitFor(() => expect(existsSync(file("b.json"))).toBe(true));
+    } else {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(existsSync(file("b.json"))).toBe(false);
+    }
+    expect(existsSync(file("a.json"))).toBe(false);
+  });
+});
+
+describe("a clip whose sidecar can't be written on a disk that can be read", () => {
+  // Something else is in its place.
+  const refuseSidecar = (name: string) =>
+    mkdir(path.join(sessionDir, "clips", `${name}.json.tmp`), { recursive: true });
+
+  beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+
+  it("is registered and saved all the same", async () => {
+    await refuseSidecar("a");
+    const { ref } = await writeUnregisteredClip("a");
+    expect(await listSidecarSpeakers(sessionDir)).toMatchObject({
+      userIds: new Set(["user-1"]),
+      complete: true,
+    });
+    worker.registerLateAudioSegments.mockResolvedValue({ refused: [], unusable: [] });
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("a", "recording")]);
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+    expect(worker.registerLateAudioSegments.mock.calls[0]![2]).toMatchObject([ref]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
+  it("isn't set aside as one that nothing says whose it is", async () => {
+    await refuseSidecar("a");
+    const { clip } = await writeUnregisteredClip("a");
+    db.getSegmentAudioStatuses.mockResolvedValue([]);
+    await removeSavedClips("session-1", sessionDir);
+    expect(existsSync(clip)).toBe(true);
+    expect(existsSync(path.join(sessionDir, "unusable"))).toBe(false);
+    forgetUnwrittenSidecars(sessionDir);
   });
 });
 

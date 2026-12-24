@@ -28,7 +28,7 @@ beforeEach(async () => {
   for (const method of ["log", "warn", "error"] as const) {
     vi.spyOn(console, method).mockImplementation(() => undefined);
   }
-  vi.spyOn(getAudioStorage(), "uploadFile").mockResolvedValue(undefined);
+  vi.spyOn(getAudioStorage(), "uploadBytes").mockResolvedValue(undefined);
   root = await mkdtemp(path.join(tmpdir(), "late-clips-pass-"));
   recording = await startRecording();
   sessionDir = path.join(root, "guild-1", recording.sessionId);

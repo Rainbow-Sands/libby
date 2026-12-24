@@ -3,13 +3,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANSWER_LIMIT_MS } from "./disk.ts";
+import { lookAtDisks } from "./disk.ts";
 import {
   findRecordingsDir,
+  FREE_AGAIN_BYTES,
   MIN_FREE_BYTES,
   NoRecordingsDirError,
   pickRecordingsDir,
   prepareRecordingsDirs,
+  WRITE_LIMIT_MS,
 } from "./folder-choice.ts";
 import { recordingsDirs } from "./recordings-dir.ts";
 
@@ -24,6 +26,13 @@ const { chmod, lstat, mkdir, mkdtemp, open, readdir, rm, stat, statfs, symlink }
 const lock = async (dir: string) => {
   await mkdir(dir, { recursive: true });
   await chmod(dir, 0o500);
+};
+
+// What statfs says next.
+const free = (...bytes: number[]) => {
+  for (const one of bytes) {
+    vi.mocked(fs.statfs).mockResolvedValueOnce({ bavail: one / 4096, bsize: 4096 } as never);
+  }
 };
 
 // Megabytes below what is enough, in RECORDINGS_DIR and then in the fallback.
@@ -57,7 +66,8 @@ describe("the place for a new recording", () => {
     await chmod(path.join(usual, "guild-1"), 0o700).catch(() => {});
     await chmod(usual, 0o700).catch(() => {});
     await chmod(fallback, 0o700).catch(() => {});
-    await rm(base, { recursive: true, force: true });
+    // A test of a folder that was given up on may still be under way.
+    await rm(base, { recursive: true, force: true, maxRetries: 10 });
   });
 
   it("is RECORDINGS_DIR, where nothing is left of the check", async () => {
@@ -125,7 +135,7 @@ describe("the place for a new recording", () => {
     vi.mocked(fs.open).mockImplementationOnce(() => disk.promise);
     const began = performance.now();
     expect(await pickRecordingsDir("guild-1")).toBe(fallback);
-    expect(performance.now() - began).toBeLessThan(ANSWER_LIMIT_MS + 2_000);
+    expect(performance.now() - began).toBeLessThan(WRITE_LIMIT_MS + 2_000);
 
     const calls = () =>
       vi.mocked(fs.open).mock.calls.filter(([file]) => String(file).startsWith(usual)).length;
@@ -137,32 +147,44 @@ describe("the place for a new recording", () => {
     await vi.waitFor(async () => expect(await pickRecordingsDir("guild-1")).toBe(usual));
   }, 15_000);
 
-  it("is tested by one call for the whole disk, however many servers ask", async () => {
+  it("is tested by two calls at most in one folder, however many servers ask", async () => {
     const disk = Promise.withResolvers<never>();
-    vi.mocked(fs.open).mockImplementationOnce(() => disk.promise);
+    const inUsual = () =>
+      vi.mocked(fs.open).mock.calls.filter(([file]) => String(file).startsWith(usual));
+    vi.mocked(fs.open).mockImplementation((...args) =>
+      String(args[0]).startsWith(usual) ? disk.promise : open(...args),
+    );
     const asked = Array.from({ length: 6 }, (_, i) => pickRecordingsDir(`guild-${i}`));
     expect(new Set(await Promise.all(asked))).toEqual(new Set([fallback]));
-    const calls = vi.mocked(fs.open).mock.calls.filter(([f]) => String(f).startsWith(usual));
-    expect(calls).toHaveLength(1);
+    expect(inUsual()).toHaveLength(2);
     disk.reject(new Error("EIO"));
   }, 15_000);
 
-  it("is a slow RECORDINGS_DIR after all when the fallback failed too", async () => {
+  it("is one whose disk didn't answer, once it does", async () => {
     await lock(fallback);
-    vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
-      await sleep(ANSWER_LIMIT_MS + 1_000);
-      return open(...args);
-    });
-    expect(await pickRecordingsDir("guild-1")).toBe(usual);
+    const disk = Promise.withResolvers<void>();
+    await lookAtDisks((root) => (root === usual ? disk.promise : Promise.resolve()));
+    const picked = pickRecordingsDir("guild-1");
+    await sleep(1_000);
+    expect(vi.mocked(fs.open).mock.calls.filter(([f]) => String(f).startsWith(usual))).toEqual([]);
+    disk.resolve();
+    expect(await picked).toBe(usual);
   }, 15_000);
 
-  it("is one of two on the same slow disk, once it answers", async () => {
-    vi.mocked(fs.open).mockImplementation(async (...args) => {
-      await sleep(ANSWER_LIMIT_MS + 1_000);
-      return open(...args);
-    });
-    expect([usual, fallback]).toContain(await pickRecordingsDir("guild-1"));
-  }, 30_000);
+  it("is RECORDINGS_DIR again only once that has twice as much room", async () => {
+    free(MIN_FREE_BYTES);
+    expect(await findRecordingsDir()).toBe(usual);
+    free(MIN_FREE_BYTES - 4096, MIN_FREE_BYTES);
+    expect(await findRecordingsDir()).toBe(fallback);
+    free(FREE_AGAIN_BYTES - 4096, MIN_FREE_BYTES);
+    expect(await findRecordingsDir()).toBe(fallback);
+    free(FREE_AGAIN_BYTES);
+    expect(await findRecordingsDir()).toBe(usual);
+    free(MIN_FREE_BYTES);
+    expect(await findRecordingsDir()).toBe(usual);
+    // The failures page and docs/deployment.md say so.
+    expect([MIN_FREE_BYTES, FREE_AGAIN_BYTES].map((bytes) => bytes / 2 ** 20)).toEqual([100, 200]);
+  });
 
   it("keeps the fallback folder to herself", async () => {
     await lock(usual);
@@ -187,6 +209,11 @@ describe("the place for a new recording", () => {
     await lock(path.join(usual, "guild-1"));
     await expect(pickRecordingsDir("guild-1")).rejects.toThrow(NoRecordingsDirError);
     expect(recordingsDirs()).toEqual([usual]);
+    // It may be hers, copied back by somebody else.
+    const said = vi.mocked(console.error).mock.calls.flat().join("\n");
+    expect(said).toContain(`chown -R ${process.getuid!()} ${fallback}`);
+    expect(said).toContain("don't delete it");
+    expect(said).not.toContain("Remove it");
     // Nobody else could have made it, as with a volume.
     await chmod(base, 0o755);
     expect(await pickRecordingsDir("guild-1")).toBe(fallback);

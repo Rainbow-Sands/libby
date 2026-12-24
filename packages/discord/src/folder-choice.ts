@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fsp from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ask, makeFolder, readFile, SilentDiskError, statfs } from "./disk.ts";
+import { ask, isSilent, makeFolder, readFile, SilentDiskError, statfs } from "./disk.ts";
 import { configuredDirs, recordingsDirs, refuseFallback } from "./recordings-dir.ts";
 import { replaceNote } from "./removed-clips.ts";
 
@@ -13,9 +13,14 @@ const PROBE_BYTES = 1024 * 1024;
 // Clips are deleted once they are uploaded, so this is hours of speech.
 // The failures page and docs/deployment.md name it.
 export const MIN_FREE_BYTES = 100 * 1024 * 1024;
+// Once RECORDINGS_DIR had less, so that she doesn't go back and forth.
+export const FREE_AGAIN_BYTES = 2 * MIN_FREE_BYTES;
 const TRIES = 3;
 const PAUSE_MS = 300;
-// For a disk that is only slow, when there is no other. People wait for /start's answer.
+// A disk may work and still take longer to write a file out. Then the other folder is
+// the better place, if it is faster. It says nothing about the disk (disk.ts).
+export const WRITE_LIMIT_MS = 5_000;
+// When there is no better place. People wait for /start's answer.
 const PATIENCE_MS = 45_000;
 
 // Permissions, a read-only disk, a quota and a full disk show only when a file is
@@ -43,17 +48,28 @@ interface Test {
   free: number | null;
 }
 
-// Whoever asks while a folder is being tested gets the same answer, in the order they
-// asked: a second test would tell nothing new.
-const underWay = new Map<string, Promise<Test>>();
+class SlowFolderError extends Error {}
 
-// Never rejects.
-function test(dir: string): Promise<Test> {
-  const earlier = underWay.get(dir);
-  if (earlier) return earlier;
-  const testing = tryWriting(dir).finally(() => underWay.delete(dir));
-  underWay.set(dir, testing);
-  return testing;
+// Whoever asks while a folder is being tested gets the same answer, in the order they
+// asked: a second test would tell nothing new, and one on a slow disk may be nearly done.
+const underWay = new Map<string, { since: number; answer: Promise<Test> }>();
+
+// Waits until the test has gone on for so long, or for `patienceMs` more. Never rejects.
+async function test(dir: string, patienceMs?: number): Promise<Test> {
+  let testing = underWay.get(dir);
+  if (!testing) {
+    const answer = tryWriting(dir).finally(() => underWay.delete(dir));
+    testing = { since: performance.now(), answer };
+    underWay.set(dir, testing);
+  }
+  const waitMs = patienceMs ?? testing.since + WRITE_LIMIT_MS - performance.now();
+  const answered = new AbortController();
+  const tooSlow = sleep(Math.max(0, waitMs), undefined, { signal: answered.signal }).then(
+    () => ({ why: new SlowFolderError(`${dir} takes too long to write a file`), free: null }),
+    // Answered.
+    () => testing.answer,
+  );
+  return Promise.race([testing.answer, tooSlow]).finally(() => answered.abort());
 }
 
 // Not after one failed write, which may have been a moment's trouble.
@@ -62,7 +78,7 @@ async function tryWriting(dir: string): Promise<Test> {
   for (let tries = 0; tries < TRIES; tries++) {
     if (tries) await sleep(PAUSE_MS);
     try {
-      await ask(dir, () => write(dir));
+      await ask(dir, () => write(dir), "test");
       return { why: null, free: await freeBytes(dir) };
     } catch (error) {
       why = error;
@@ -88,8 +104,14 @@ async function freeBytes(dir: string): Promise<number | null> {
   );
 }
 
-const hasRoom = ({ why, free }: Test) => why === null && (free === null || free >= MIN_FREE_BYTES);
+const hasRoom = ({ why, free }: Test, enough = MIN_FREE_BYTES) =>
+  why === null && (free === null || free >= enough);
 const problem = ({ why, free }: Test) => why ?? `only ${Math.floor(free! / 2 ** 20)} MB left`;
+// It may still take one.
+const isLate = ({ why }: Test) => why instanceof SilentDiskError || why instanceof SlowFolderError;
+
+// The RECORDINGS_DIR that was nearly full, until it has room again.
+let nearlyFull: string | null = null;
 
 // The place for a new recording: RECORDINGS_DIR while it can take files and isn't nearly
 // full, else the fallback if that has room, else RECORDINGS_DIR as long as it takes
@@ -99,32 +121,47 @@ export async function findRecordingsDir(within = ""): Promise<string | null> {
   const [usual, fallback] = recordingsDirs();
   const dir = path.join(usual!, within);
   const first = await test(dir);
-  if (hasRoom(first)) return usual!;
+  if (hasRoom(first, nearlyFull === usual ? FREE_AGAIN_BYTES : MIN_FREE_BYTES)) {
+    nearlyFull = null;
+    return usual!;
+  }
+  if (first.why === null) nearlyFull = usual!;
   console.error(`[recordings] can't use ${dir}:`, problem(first));
+  let second: Test | null = null;
   if (fallback) {
-    const second = await test(path.join(fallback, within));
+    second = await test(path.join(fallback, within));
     if (hasRoom(second)) return fallback;
     console.error(
       `[recordings] nor the fallback folder ${path.join(fallback, within)}:`,
       problem(second),
     );
-    if (first.why !== null && second.why instanceof SilentDiskError) {
-      return waitForOne([usual!, fallback], within);
-    }
   }
   if (first.why === null) return usual!;
-  return first.why instanceof SilentDiskError ? waitForOne([usual!], within) : null;
+  const late = [isLate(first) && usual!, second && isLate(second) && fallback!];
+  return waitForOne(
+    late.filter((root) => typeof root === "string"),
+    within,
+  );
 }
 
-// Neither works, but one of them only hasn't answered in time. The first that takes a file
-// after all, and has room.
+const LOOK_AGAIN_MS = 500;
+
+// Neither works, but these only haven't answered in time. The first that takes a file
+// after all, and has room. RECORDINGS_DIR needs none.
 async function waitForOne(roots: string[], within: string): Promise<string | null> {
-  const tries = roots.map(async (root, at) => {
+  const until = performance.now() + PATIENCE_MS;
+  const tries = roots.map(async (root) => {
     const dir = path.join(root, within);
-    await ask(dir, () => write(dir), { patienceMs: PATIENCE_MS });
-    const free = await freeBytes(dir);
-    if (at > 0 && free !== null && free < MIN_FREE_BYTES) throw new Error("no room");
-    return root;
+    for (let left = PATIENCE_MS; left > 0; left = until - performance.now()) {
+      const answer = await test(dir, left);
+      if (answer.why === null) {
+        if (root === recordingsDirs()[0] || hasRoom(answer)) return root;
+        throw new Error("no room");
+      }
+      if (!isLate(answer)) throw answer.why;
+      if (isSilent(dir)) await sleep(LOOK_AGAIN_MS);
+    }
+    throw new SlowFolderError();
   });
   return Promise.any(tries).catch(() => null);
 }
@@ -169,7 +206,7 @@ async function checkFallback(): Promise<void> {
   refuseFallback(stranger && dir);
   if (stranger && lastRefused !== dir) {
     console.error(
-      `[recordings] not using the fallback folder ${dir}: another user of this computer made ${stranger}. Remove it, or set RECORDINGS_FALLBACK_DIR to another folder`,
+      `[recordings] not using the fallback folder ${dir}: another user of this computer made ${stranger}. Audio may be in it that isn't uploaded yet, so don't delete it. If it is Libby's, such as after copying it, give it to the user she runs as (chown -R ${process.getuid?.()} ${stranger}). If not, set RECORDINGS_FALLBACK_DIR to another folder`,
     );
   }
   lastRefused = stranger && dir;
