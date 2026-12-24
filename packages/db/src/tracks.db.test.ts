@@ -711,6 +711,12 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect(await words()).toBe(0);
     await transcribeClip(sessionId, "track-01-00002");
     expect(await words()).toBe(1);
+    // Nor one that is to be transcribed again, though it keeps its text meanwhile.
+    await db
+      .update(sessionSegments)
+      .set({ transcriptionStatus: "pending" })
+      .where(eq(sessionSegments.segmentId, "track-01-00002"));
+    expect(await words()).toBe(0);
   });
 
   it("tells players apart whose name isn't known, without saying who they are", async () => {

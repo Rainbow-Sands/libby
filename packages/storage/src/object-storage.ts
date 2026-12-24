@@ -313,6 +313,14 @@ export class ObjectStorage {
     return true;
   }
 
+  // When an object was stored in this bucket. Throws when it isn't there.
+  async modifiedAt(objectKey: string): Promise<Date> {
+    const { LastModified } = await this.#client.send(
+      new HeadObjectCommand({ Bucket: this.#bucket, Key: objectKey }),
+    );
+    return LastModified ?? new Date();
+  }
+
   // Creates the bucket unless it already exists. For local development
   // (`pnpm dev:setup`); production buckets are made by whoever runs the store.
   async ensureBucket(): Promise<"created" | "exists"> {

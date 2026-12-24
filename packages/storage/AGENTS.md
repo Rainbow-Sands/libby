@@ -32,7 +32,8 @@ Shared S3-compatible object storage and durable artifact loading. See the root
   yet, since the database may be what is away. The web app writes it once the
   last file is stored, and `settleStoredUpload` makes the session and deletes the
   note; the worker does so for what is left (`sweepStoredUploads`, every minute),
-  also when the person or a speaker has left the campaign since. It
+  also when the person or a speaker has left the campaign since. The note says when the
+  audio was stored (`storedAt`; `readStoredUpload` takes the note's own date if that is earlier, or the only one it can read). It
   deletes audio only for a session that was deleted or that another try made.
   **A campaign that isn't in the database is no reason to**: that may be the wrong
   database, or an old backup. Such a note stays until storage says for sure that

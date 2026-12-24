@@ -256,8 +256,8 @@ async function findStuckUploads(now: Date): Promise<StuckUpload[]> {
   );
   const stuck = old.filter(({ sessionId }) => !made.has(sessionId));
   const campaignIds = await Promise.all(
-    stuck.slice(0, NAMED).map(({ sessionId }) =>
-      readStoredUpload(sessionId).then(
+    stuck.slice(0, NAMED).map(({ sessionId, since }) =>
+      readStoredUpload(sessionId, since).then(
         ({ campaignId }) => campaignId,
         () => null,
       ),

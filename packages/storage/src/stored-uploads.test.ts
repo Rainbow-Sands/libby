@@ -25,6 +25,7 @@ const storage = {
     return text;
   }),
   isMissing: async (error: unknown) => error === missing,
+  modifiedAt: vi.fn(async (_key: string) => new Date()),
   isGone: vi.fn(async (key: string) => !bucket.objects.has(key)),
   deleteObjects: vi.fn(async (keys: readonly string[]) => {
     if (bucket.refuses) return [...keys];
@@ -39,8 +40,14 @@ const storage = {
 };
 vi.mock("./object-storage.ts", () => ({ getAudioStorage: () => storage }));
 
-const { isUploadNoted, listStoredUploads, noteStoredUpload, sweepStoredUploads, uploadObjectKey } =
-  await import("./stored-uploads.ts");
+const {
+  isUploadNoted,
+  listStoredUploads,
+  noteStoredUpload,
+  readStoredUpload,
+  sweepStoredUploads,
+  uploadObjectKey,
+} = await import("./stored-uploads.ts");
 
 function upload(sessionId = "room-1"): StoredUpload {
   return {
@@ -86,11 +93,51 @@ describe("sweepStoredUploads", () => {
       expect(await isUploadNoted("room-1")).toBe(true);
       db.createUploadedSession.mockResolvedValue(result);
       await sweepStoredUploads();
-      expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith(stored);
+      expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith({
+        ...stored,
+        storedAt: expect.any(Date),
+      });
       expect(await isUploadNoted("room-1")).toBe(false);
       expect([...bucket.objects.keys()]).toEqual([stored.recordingObjectKey]);
     },
   );
+
+  // The note's own date is the bucket's: here the 14th, a day after.
+  it.each([
+    ["the time in the note", "2026-12-13T01:00:00.000Z", "2026-12-13T01:00:00.000Z"],
+    ["the note's own date without one", undefined, "2026-12-14T01:00:00.000Z"],
+    [
+      "the note's own date when the web app's clock was ahead",
+      "2027-01-20T01:00:00.000Z",
+      "2026-12-14T01:00:00.000Z",
+    ],
+    ["the note's own date when the time can't be read", "soon", "2026-12-14T01:00:00.000Z"],
+  ])("goes by %s for when the audio was stored", async (_what, storedAt, expected) => {
+    bucket.objects.set("uploads/room-1.json", JSON.stringify({ ...upload(), storedAt }));
+    storage.listObjects.mockResolvedValueOnce([
+      { objectKey: "uploads/room-1.json", modifiedAt: new Date("2026-12-14T01:00:00.000Z") },
+    ]);
+    await sweepStoredUploads();
+    const dated = { ...upload(), storedAt: new Date(expected) };
+    expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith(dated);
+    expect(storage.modifiedAt).not.toHaveBeenCalled();
+    // As the web app does, which reads one note without listing them.
+    bucket.objects.set("uploads/room-1.json", JSON.stringify({ ...upload(), storedAt }));
+    storage.modifiedAt.mockResolvedValueOnce(new Date("2026-12-14T01:00:00.000Z"));
+    expect(await readStoredUpload("room-1")).toEqual(dated);
+    expect(storage.modifiedAt).toHaveBeenCalledExactlyOnceWith("uploads/room-1.json");
+  });
+
+  it("notes when the audio was stored, unless that is known already", async () => {
+    const noted = () => JSON.parse(bucket.objects.get("uploads/room-1.json")!).storedAt;
+    const before = Date.now();
+    await store();
+    expect(Date.parse(noted())).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(noted())).toBeLessThanOrEqual(Date.now());
+    const storedAt = new Date("2026-12-13T01:00:00.000Z");
+    await noteStoredUpload({ ...upload(), storedAt });
+    expect(noted()).toBe(storedAt.toISOString());
+  });
 
   it.each(["duplicate", "deleted"] satisfies UploadSessionResult[])(
     "deletes the audio of a note that gets no session (%s), and says so",

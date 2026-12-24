@@ -171,7 +171,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `uploads.ts` — `createUploadedSession`, the one way an upload becomes a
   session, for the web app and the worker alike: once, however many of them try,
   and never one that was deleted. `storedUploadSchema` is the note kept meanwhile
-  (`stored-uploads.ts` in `@rainbot/storage`).
+  (`stored-uploads.ts` in `@rainbot/storage`). Its `storedAt` becomes `created_at` of
+  the tracks, or of a room recording's first run: the days that audio is kept count
+  from there (`audioKeptFromSql`), however late the session is made.
 - `tracks.ts` — per-player ("tracks") uploads: the session, a segment per
   track and its `split-track` job in one transaction. A track waiting to be
   cut into clips has audio `recording`, which holds the barrier;

@@ -108,7 +108,12 @@ describe("keepUpload", () => {
   });
 
   describe("while an earlier try waits for its session", () => {
-    const earlier = { ...upload, recordingObjectKey: "sessions/room-1/a0/recording.m4a" };
+    const earlier = {
+      ...upload,
+      recordingObjectKey: "sessions/room-1/a0/recording.m4a",
+      // The days its audio is kept count from there, not from this try.
+      storedAt: new Date("2026-12-13T01:00:00.000Z"),
+    };
     beforeEach(() => {
       storage.noted.add("room-1");
       storage.readStoredUpload.mockResolvedValue(earlier);
@@ -310,6 +315,11 @@ describe("listStuckUploads", () => {
         { ...old, campaign: { id: "c1", name: "The Drowned Index" } },
       ],
     });
+    // With the dates from the list, so storage isn't asked for each again.
+    expect(storage.readStoredUpload.mock.calls).toEqual([
+      ["room-broken", broken.since],
+      ["room-old", old.since],
+    ]);
   });
 
   it("leaves out an upload whose session is there though its note is left", async () => {

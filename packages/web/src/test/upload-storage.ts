@@ -16,7 +16,7 @@ export const uploadStorage = {
   isGone: vi.fn<(objectKey: string) => Promise<boolean>>(),
   isUploadNoted: vi.fn<(sessionId: string) => Promise<boolean>>(),
   listStoredUploads: vi.fn<() => Promise<WaitingUpload[]>>(),
-  readStoredUpload: vi.fn<(sessionId: string) => Promise<StoredUpload>>(),
+  readStoredUpload: vi.fn<(sessionId: string, since?: Date) => Promise<StoredUpload>>(),
   settleStoredUpload:
     vi.fn<(upload: StoredUpload, options?: object) => Promise<UploadSessionResult>>(),
 };
