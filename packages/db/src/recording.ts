@@ -302,9 +302,9 @@ export interface LateRegistration {
 //
 // Refused clips are deleted, so a time refuses one only after an admin stopped a
 // session the bot lost: the bot may have recorded on, and nothing but the clocks
-// says which clips came later. The bot itself takes no clip once it has ended a
-// recording, so one that seems to begin after that end (ended_at) only shows
-// that a clock was set. Throws when the session is missing but
+// says which clips came later. A bot process takes no clip once it has ended a
+// recording, so with one process one that seems to begin after that end
+// (ended_at) only shows that a clock was set. Throws when the session is missing but
 // not known to be deleted, since this may be the wrong database.
 export async function registerLateSegments(
   sessionId: string,

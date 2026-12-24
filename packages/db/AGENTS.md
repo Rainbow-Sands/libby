@@ -52,8 +52,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   session no longer records, so the bot can tell a refusal from a failed query,
   and is safe to repeat. `registerLateSegments` registers clips recorded while
   the database was down, once it is back: also for a session that is closing or
-  closed. A clip that seems to begin after `ended_at` is kept: the bot takes none
-  once it has ended a recording, so a clock was set. Only `recording_stopped_at`
+  closed. A clip that seems to begin after `ended_at` is kept: a bot process takes
+  none once it has ended a recording, so with one process a clock was set. Only `recording_stopped_at`
   refuses later clips: an admin stopped a recording the bot lost, and the bot may
   have recorded on. A clip that began before it but ran past it is cut there before
   its upload (`completeAudioSegment` in `@rainbot/worker`), and its `ended_at`

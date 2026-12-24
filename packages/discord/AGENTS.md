@@ -543,7 +543,7 @@ sidecar (`registerLateSegments`, one statement for all of them, or one each
 when Postgres rejects one's details), then saves them like the rest. One
 refused because its session was deleted, or because an admin stopped the session
 before the clip began, is deleted. One that seems to begin after the bot itself ended the
-recording is saved: the bot takes no clip after that, so its clock was set. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
+recording is saved: one process takes no clip after that, so its clock was set. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
 leave the session open and try again: closing it would make the transcript
 without them. A clip nothing identifies
 (no segment and no readable sidecar), or that Postgres rejects, moves to
