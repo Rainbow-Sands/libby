@@ -458,6 +458,8 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     await failTrackSplit({ ...job("track-03"), runId: first }, TRACK_RECORDING_GONE);
     expect((await run(first)).status).toBe("aggregating");
     await failProcessingRun(first, "S3 said no");
+    // So the failures page doesn't say that another run may change nothing.
+    expect(await listSessionProblems()).toMatchObject([{ sessionId, unpublishedText: true }]);
 
     const second = await startFailedTranscriptionRetry(sessionId);
     await failTrackSplit({ ...job("track-03"), runId: second }, TRACK_RECORDING_GONE);
@@ -471,6 +473,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       .set({ isCurrent: true })
       .where(eq(sessionArtifacts.generatedByRunId, second));
     await finishRun(sessionId, second);
+    expect(await listSessionProblems()).toMatchObject([{ sessionId, unpublishedText: false }]);
 
     // Published now, so the next one has nothing to write.
     const third = await startFailedTranscriptionRetry(sessionId);

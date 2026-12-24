@@ -12,11 +12,10 @@ import {
 } from "@rainbot/db";
 import { keptUntil } from "$lib/audio-kept";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
-import { goneTracksNote } from "$lib/transcript-gaps";
+import { goneTracksNote, unsplitTracksConfirm } from "$lib/transcript-gaps";
 import {
   sessionTitle,
   sessionWaitNotice,
-  UNSPLIT_TRACKS_CONFIRM,
   worldPassedMessage,
   type SessionName,
 } from "$lib/sessions";
@@ -323,10 +322,14 @@ function problemRetry(
   // Some players' tracks were never cut into clips. This also transcribes the
   // failed clips again.
   if (problem.unsplitTracks > 0) {
+    // A finished session keeps its results when the run gets nothing new.
+    const elseNothing =
+      problem.sessionStatus === "done" && problem.failedClips === 0 && !problem.unpublishedText;
+    const { goneTracks } = problem.clipFailures;
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Run again",
-      confirm: `Run ${session} again? ${UNSPLIT_TRACKS_CONFIRM}`,
+      confirm: `Run ${session} again? ${unsplitTracksConfirm(problem.unsplitTracks, goneTracks, elseNothing)}`,
     };
   }
   if (problem.failedClips > 0) {

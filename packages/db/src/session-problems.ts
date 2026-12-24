@@ -58,6 +58,7 @@ import {
   audioBucketSql,
   clipAudioNotFoundSql,
   clipFailuresSql,
+  unpublishedTextSql,
   publishedGapSql,
   type ClipFailures,
 } from "./transcription.ts";
@@ -111,6 +112,9 @@ export interface SessionProblem {
   gaps: { lost: number; breaking: number; failed: number; seconds: number };
   // Its goneTracks are gaps too, which those counts leave out.
   clipFailures: ClipFailures;
+  // Some clip has text that no published transcript has yet: another run
+  // publishes it, whatever else it finds.
+  unpublishedText: boolean;
   // For a "names" problem, how many voices are known to have been left out
   // since the recap was written, whether its notes were lost (notesLostSql) and
   // its recap holds nothing a left out voice said, and whether the session is kept out of the
@@ -152,6 +156,7 @@ interface ProblemRow extends Record<string, unknown> {
   gaps_failed: number;
   gaps_seconds: number;
   clip_failures: ClipFailures;
+  unpublished_text: boolean;
   left_out: number;
   notes_lost: boolean;
   world_open: boolean;
@@ -270,7 +275,7 @@ function problemsQuery(options: { openOnly: boolean }) {
       clips.audio_bucket,
       case when p.kind in ('failed', 'partial') then ${epochMs(audioKeptFromSql(retryNeedsAudioSql()))} end as audio_from_ms,
       clips.gaps_lost, clips.gaps_breaking, clips.gaps_failed, clips.gaps_seconds,
-      clips.clip_failures,
+      clips.clip_failures, clips.unpublished_text,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
       names.notes_lost, names.no_recap,
       -- With every voice left out a rewritten session has nothing for the world.
@@ -311,6 +316,7 @@ function problemsQuery(options: { openOnly: boolean }) {
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'ready'))::int as gaps_failed,
         coalesce(sum(extract(epoch from ${seg.endedAt}::timestamptz - ${seg.recordedAt}::timestamptz))
           filter (where gap.counts), 0)::float8 as gaps_seconds,
+        coalesce(bool_or(${unpublishedTextSql()}), false) as unpublished_text,
         ${clipFailuresSql()} as clip_failures
       from ${seg}
       left join ${a} on ${a.sessionId} = ${seg.sessionId} and ${a.kind} = 'transcript' and ${a.isCurrent}
@@ -368,6 +374,7 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
       seconds: row.gaps_seconds,
     },
     clipFailures: row.clip_failures,
+    unpublishedText: row.unpublished_text,
     leftOut: row.left_out,
     notesLost: row.notes_lost,
     worldOpen: row.world_open,

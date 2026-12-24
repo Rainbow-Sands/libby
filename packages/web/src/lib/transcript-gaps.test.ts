@@ -4,6 +4,7 @@ import {
   goneTracksNote,
   keptTextNotes,
   missingAudioNote,
+  unsplitTracksConfirm,
 } from "./transcript-gaps.ts";
 
 const gone = (...names: (string | null)[]) =>
@@ -178,6 +179,31 @@ describe("the note on what is missing", () => {
     expect(missingAudioNote(missing, unused, RECAP_ONLY)).toBe(`${sentence}.`);
     expect(missingAudioNote(missing, unused, { hasTranscript: true, hasRecap: false })).toBe(
       `${sentence}, so the transcript may miss what was said then.`,
+    );
+  });
+});
+
+describe("the question before tracks are cut again", () => {
+  const stays = "What she has already transcribed stays.";
+
+  test("says what a run does for recordings she didn't get to, and for ones she no longer has", () => {
+    expect(unsplitTracksConfirm(2, [], true)).toBe(
+      `Libby cuts up the recordings she didn't get to, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+    expect(unsplitTracksConfirm(2, gone("Morgan"), true)).toBe(
+      `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+    expect(unsplitTracksConfirm(1, gone("Morgan"), false)).toBe(
+      `Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title again. ${stays}`,
+    );
+  });
+
+  test("speaks of several recordings she no longer has", () => {
+    expect(unsplitTracksConfirm(2, gone("Morgan", "Pip"), true)).toBe(
+      `Libby looks for the recordings of Morgan and Pip again. If any of them are back, she transcribes them and writes the recap and title again. If none are, nothing changes. ${stays}`,
+    );
+    expect(unsplitTracksConfirm(2, [...gone("Pip"), ...partly("Morgan")], false)).toContain(
+      "looks for Pip's recording and one of Morgan's recordings again.",
     );
   });
 });

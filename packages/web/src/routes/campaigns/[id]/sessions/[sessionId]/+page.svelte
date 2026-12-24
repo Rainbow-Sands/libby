@@ -16,7 +16,6 @@
     WAITING_STEPS,
     deletionWarning,
     sessionTitle,
-    UNSPLIT_TRACKS_CONFIRM,
     WORLD_STALLED_LABEL,
   } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
@@ -246,7 +245,7 @@
   }
 
   function confirmUnsplitTracks(event: SubmitEvent) {
-    if (!window.confirm(`Run this session again? ${UNSPLIT_TRACKS_CONFIRM}`)) {
+    if (!window.confirm(`Run this session again? ${data.unsplitTracksConfirm}`)) {
       event.preventDefault();
     }
   }

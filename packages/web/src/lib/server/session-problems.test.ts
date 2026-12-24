@@ -44,6 +44,7 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
     notesLost: false,
     noRecap: false,
     worldOpen: false,
+    unpublishedText: false,
     handledAt: null,
     handledBy: null,
     ...overrides,
@@ -423,6 +424,28 @@ describe("failed sessions", () => {
       /^The storage answered, but the audio isn't in the audio bucket/,
     );
     expect(gone.retry).toMatchObject({ action: "retryFailedTranscriptions", label: "Run again" });
+    // Only a run that can do nothing else says so.
+    const confirm = (overrides: Partial<SessionProblem>) =>
+      toProblemView(
+        problem({
+          ...partial,
+          unsplitTracks: 1,
+          ...overrides,
+          clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
+        }),
+        now,
+      ).retry?.confirm;
+    expect(confirm({})).toBe(
+      "Run \"The Drowned Bell\" again? Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title again. If it isn't, nothing changes. What she has already transcribed stays.",
+    );
+    for (const more of [
+      { unpublishedText: true },
+      { failedClips: 2 },
+      { kind: "failed", sessionStatus: "failed" } as const,
+    ]) {
+      expect(confirm(more)).toContain("looks for Morgan's recording again");
+      expect(confirm(more)).not.toContain("nothing changes");
+    }
     const gaps = { lost: 0, breaking: 0, failed: 2, seconds: 0 };
     const both = toProblemView(
       problem({
