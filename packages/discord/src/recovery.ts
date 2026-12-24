@@ -192,7 +192,8 @@ function markEnded(session: RecoverableSession, state: RecoveryState): void {
   markStopped(session.sessionDir, null, { unexplained });
 }
 
-// A note on disk that says whether the recording had ended can't be read now.
+// A note on disk that says whether the recording had ended, or whom she doesn't
+// know, can't be read now.
 class UnreadableNoteError extends Error {}
 
 // Reads a note of a stop. Throws when the disk fails to say, which may pass:
@@ -472,7 +473,7 @@ async function recoverSession(
     return;
   }
 
-  const [{ people, complete, lastClipAt }, control] = await Promise.all([
+  const [{ people, complete, noteError, lastClipAt }, control] = await Promise.all([
     listEarlierPeople(session.id, session.sessionDir),
     loadRecordingControl(session.campaignId).catch((error: unknown) => {
       console.error(`[recovery] could not read who may stop session ${session.id}:`, error);
@@ -530,6 +531,12 @@ async function recoverSession(
       ) {
         noteBeatHere(session.id);
         await recordRecordingHeartbeat(session.id, session.runId, { voiceLostAt: awaySince });
+      }
+      // The session's people may be on their way, so this has no end but the six hours.
+      if (noteError) {
+        throw new UnreadableNoteError("can't read whose clips are a stranger's", {
+          cause: noteError,
+        });
       }
       throw new UnsurePeopleError("can't tell yet who was in the session");
     }

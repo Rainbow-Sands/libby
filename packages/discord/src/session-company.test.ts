@@ -111,7 +111,7 @@ describe("trackSessionCompany", () => {
     });
 
     it("admits whoever is there when the doubt ends, while it records", () => {
-      const { company, state, set } = setup({ "voice-1": ["alice"] });
+      const { company, state, onChange, set } = setup({ "voice-1": ["alice"] });
       company.doubt(1_000);
       set("voice-1", ["bob"]);
       state.recording = false;
@@ -121,8 +121,10 @@ describe("trackSessionCompany", () => {
       company.doubt(1_000);
       vi.advanceTimersByTime(999);
       expect(company.knows("bob")).toBe(false);
+      onChange.mockClear();
       vi.advanceTimersByTime(1);
       expect(company.knows("bob")).toBe(true);
+      expect(onChange).toHaveBeenCalledOnce();
     });
 
     it("admits nobody early with the clock set forward, nor late with it set back", () => {

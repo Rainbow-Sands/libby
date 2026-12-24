@@ -44,7 +44,7 @@ export interface SessionCompanyOptions {
   // The session's people after a restart. Whoever is in the channel now is then
   // not taken for one of them.
   known?: Iterable<string>;
-  // Someone came, went or moved.
+  // Someone came, went or moved, or those there became part of the session.
   onChange: () => void;
 }
 
@@ -127,6 +127,7 @@ export function trackSessionCompany(
         // It may still be a little short of it.
         doubtUntil = 0;
         meet();
+        onChange();
       }, ms);
     },
     stop: () => {

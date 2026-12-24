@@ -28,6 +28,7 @@ import {
   readSessionPeople,
 } from "./removed-clips.ts";
 import { removeRestartNote } from "./restart-note.ts";
+import { forgetStrangerClips } from "./stranger-clips.ts";
 import { forgetWaiting } from "./waiting-note.ts";
 import { DOUBTFUL_CLIP_REASON, STRANGERS_CLIP_REASON } from "./stop-outcome.ts";
 import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts";
@@ -278,6 +279,7 @@ export interface SidecarSpeakers {
 export async function listSidecarSpeakers(
   sessionDir: string,
   own: ReadonlySet<string> = new Set(),
+  strangers: { has: (segmentId: string) => boolean } = new Set(),
 ): Promise<SidecarSpeakers> {
   const userIds = new Set<string>();
   let last = 0;
@@ -292,7 +294,7 @@ export async function listSidecarSpeakers(
     if (ext !== SIDECAR_EXTENSION || own.has(segmentId)) continue;
     const sidecar = await readSidecar(sessionDir, segmentId);
     if (typeof sidecar !== "string") {
-      userIds.add(sidecar.userId);
+      if (!strangers.has(segmentId)) userIds.add(sidecar.userId);
       // The end can be before the start when the clock was set back.
       last = Math.max(last, Date.parse(sidecar.timestamp), Date.parse(sidecar.endedAt ?? "") || 0);
     } else if (sidecar !== "missing") complete = false;
@@ -713,6 +715,7 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
   if ([...statuses.values()].includes("recording")) return;
   removeRestartNote(sessionDir);
   forgetWaiting(sessionDir);
+  forgetStrangerClips(sessionDir);
   try {
     forgetFolderMadeAgain(sessionDir);
   } catch (error) {
