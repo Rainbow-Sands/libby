@@ -175,6 +175,17 @@ describe("the level a track is cut at", () => {
     expect(spans).toEqual([[30, 50]]);
   });
 
+  it("leaves out the hiss when all pauses between lines are short", async () => {
+    const lines = Array.from({ length: 40 }, () => [voice(-10, 1), quiet(2)]).flat();
+    const { spans } = await cut(track([...lines, quiet(100)], -58));
+    expect(spans).toHaveLength(40);
+    expect(spans.at(-1)![1]).toBeLessThan(120);
+  });
+
+  it("keeps a single quiet word", async () => {
+    expect((await cut(track([quiet(30), voice(-42, 0.5), quiet(30)]))).spans).toHaveLength(1);
+  });
+
   it("keeps the hiss when words could go with it", async () => {
     const { spans } = await cut(track([quiet(30), voice(-42), quiet(30)], -56));
     expect(spans).toEqual([[0, 80]]);
@@ -225,7 +236,7 @@ describe("the level a track is cut at", () => {
   it("refuses a file without samples", async () => {
     const wav = path.join(dir, "empty.wav");
     writeFileSync(wav, "RIFF");
-    expect(await measureLevels(wav)).toEqual({ rms: [], peak: [] });
+    await expect(measureLevels(wav)).rejects.toThrow("no samples");
     writeFileSync(wav, Buffer.alloc(6 << 20));
     await expect(measureLevels(wav)).rejects.toThrow("no samples");
   });

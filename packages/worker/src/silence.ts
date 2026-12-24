@@ -32,10 +32,10 @@ const HISS_BLOCKS = 30;
 const HISS_RANGE_DB = 5;
 // What rises this far above the hiss is something else.
 const ABOVE_HISS_DB = 6;
-// How much of the other sound may be quieter than it.
+// How much of the other sound may be well below it. Short pauses hold the same hiss.
 const HISS_MAX_BELOW = 0.25;
-// Less sound than this, half a second, says nothing about a track.
-const MIN_SOUND_BLOCKS = 5;
+// Less sound than this says nothing about a track. The shortest words have as much.
+const MIN_SOUND_BLOCKS = 3;
 // The level is put this far above the hiss's peaks, so that it counts as silence,
 // but only while that stays this far below the quietest part's loudness. Otherwise
 // words could go with it, and the hiss is kept.
@@ -85,6 +85,7 @@ export async function measureLevels(wav: string, signal?: AbortSignal): Promise<
     }
     rest = bytes.subarray(end);
   }
+  if (!inSamples) throw new Error("no samples in the WAV");
   return levels;
 }
 
@@ -113,8 +114,8 @@ export function cutLevel({ rms: levels, peak }: TrackLevels): number {
   );
   // Hiss lies under everything else. A ring tone or a held note above a quiet voice doesn't.
   if (hissRms !== null) {
-    const floor = hissRms;
-    const below = uneven.filter((level) => level < floor).length;
+    const wellBelow = hissRms - HISS_RANGE_DB;
+    const below = uneven.filter((level) => level < wellBelow).length;
     if (below > uneven.length * HISS_MAX_BELOW) hissRms = null;
   }
   const floor = hissRms === null ? LOWEST_NOISE_DB : hissRms + ABOVE_HISS_DB;
