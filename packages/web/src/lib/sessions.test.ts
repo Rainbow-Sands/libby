@@ -68,17 +68,23 @@ describe("a wait for billing", () => {
     }
   });
 
-  it("says when the transcript comes", () => {
-    const input = { status: "transcribing" as const, waitingFor: "billing" as const };
-    expect(transcriptNote(input, false)?.text).toBe(
-      "Libby will add the transcript once a subscription is active for this campaign.",
-    );
-    expect(transcriptNote({ ...input, status: "detecting" }, false)).toEqual(
-      transcriptNote(input, false),
-    );
-    expect(transcriptNote(input, true)?.text).toMatch(/^Libby will add the rest of the transcript/);
-    // One waiting only for the world, or its recap, has its transcript.
-    expect(transcriptNote({ status: "done", waitingFor: "billing" }, true)).toBeNull();
+  it("says nothing of the transcript under a notice that says what it waits for", () => {
+    for (const waitingFor of ["billing", "billing_queued"] as const) {
+      for (const status of ["recording", "closing", "detecting", "transcribing"] as const) {
+        const { phase, note, holdNotice } = sessionState({ status, waitingFor });
+        expect(phase === "waiting" ? note : holdNotice).toBe(sessionWaitNotice(waitingFor, status));
+        for (const hasLines of [false, true]) {
+          expect(transcriptNote({ status, waitingFor }, hasLines)).toBeNull();
+        }
+      }
+      // One waiting only for the world, or its recap, has its transcript.
+      expect(transcriptNote({ status: "done", waitingFor }, true)).toBeNull();
+      const again = { status: "done", waitingFor, step: "transcribing" } as const;
+      expect(transcriptNote(again, true)?.text).toMatch(/^Libby will make the new transcript/);
+      expect(transcriptNote(again, false)?.text).toBe("This session has no transcript.");
+    }
+    // Without a notice the line stays.
+    expect(transcriptNote({ status: "transcribing", waitingFor: null }, false)).not.toBeNull();
   });
 
   it("keeps a finished session's results while its regeneration waits", () => {

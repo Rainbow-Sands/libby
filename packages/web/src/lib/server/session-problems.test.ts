@@ -134,6 +134,10 @@ describe("toProblemView", () => {
     expect(lostOnly.reason).toBe(
       "Libby finished this session with 2 gaps in the transcript, about 6 minutes: 2 clips never saved.",
     );
+    const short = problem({ kind: "partial", gaps: { lost: 2, failed: 0, seconds: 6 } });
+    expect(toProblemView(short, now).reason).toBe(
+      "Libby finished this session with 2 gaps in the transcript, under a minute in all: 2 clips never saved.",
+    );
     expect(lostOnly.retry).toBeNull();
     expect(lostOnly.fix).toBeNull();
     const retryable = toProblemView(

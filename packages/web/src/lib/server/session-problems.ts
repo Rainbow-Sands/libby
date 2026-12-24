@@ -157,6 +157,12 @@ export function formatDuration(totalSeconds: number): string {
   return rest ? `${hours}h ${rest}m` : plural(hours, "hour", "hours");
 }
 
+// "about 4 minutes", or "under a minute in all".
+function gapsLength(seconds: number): string {
+  const length = formatDuration(seconds);
+  return /^\d/.test(length) ? `about ${length}` : `${length} in all`;
+}
+
 function sinceLabel(at: Date, now: Date): string {
   return formatDuration((now.getTime() - at.getTime()) / 1000);
 }
@@ -206,7 +212,7 @@ function problemReason(
       const clips = lost + failed;
       const gone = goneTracksNote(problem.clipFailures.goneTracks, problem);
       if (gone && clips === 0) return gone;
-      const missing = seconds > 0 ? `, about ${formatDuration(seconds)}` : "";
+      const missing = seconds > 0 ? `, ${gapsLength(seconds)}` : "";
       const parts = [
         lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
         failed > 0 && `${plural(failed, "clip", "clips")} ${clipsMissedFor(problem)}`,

@@ -1274,7 +1274,7 @@
     The transcript could not be loaded.
     <button type="button" class="retry" onclick={() => location.reload()}>Try again</button>
   </p>
-{:else}
+{:else if !loaded || emptyNote}
   <p class="empty">
     {#if !loaded}
       Loading the transcript…

@@ -278,13 +278,26 @@ export function transcriptNote(
       listening: false,
     };
   }
-  // A finished session's wait is for its world update, and one writing its
-  // recap has its transcript.
+  // While clips wait for billing, the notice above says what the transcript waits
+  // for, and until when the audio is kept. A finished session's wait is for its
+  // world update, and one writing its recap has its transcript.
   if (
     isBillingWait(input.waitingFor) &&
+    phase !== "failed" &&
     !["summarizing", "done"].includes(input.step ?? input.status)
   ) {
-    return { text: billingTranscriptNote(input, hasLines), listening: false };
+    if (input.status !== "done") return null;
+    // A finished session that is to be transcribed again.
+    const when =
+      input.waitingFor === "billing"
+        ? "once a subscription is active for this campaign"
+        : "when this session's turn comes";
+    return {
+      text: hasLines
+        ? `Libby will make the new transcript ${when}. This one stays here until then.`
+        : none,
+      listening: false,
+    };
   }
   // Held for the storage: the lines there are stay, and the banner says why no
   // more come. A finished session's wait is for its world update, unless it is
@@ -380,23 +393,6 @@ export function transcriptNote(
         : none,
     listening: false,
   };
-}
-
-// The transcript tab while clips wait for billing.
-function billingTranscriptNote(
-  input: { status: SessionStatus; waitingFor: SessionWaitReason | null },
-  hasLines: boolean,
-): string {
-  const when =
-    input.waitingFor === "billing"
-      ? "once a subscription is active for this campaign"
-      : "when this session's turn comes";
-  if (input.status === "done") {
-    return hasLines
-      ? `Libby will make the new transcript ${when}. This one stays here until then.`
-      : `Libby will add the transcript ${when}.`;
-  }
-  return `Libby will add ${hasLines ? "the rest of the transcript" : "the transcript"} ${when}.`;
 }
 
 // Whether a campaign has recorded a session, for the DM's Get started
