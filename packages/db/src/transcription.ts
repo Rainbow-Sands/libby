@@ -932,13 +932,13 @@ export function publishedGapSql(): SQL<boolean> {
 }
 
 // Whether the clip in scope has text newer than the published transcript in scope
-// as session_artifacts: a run got it, but failed before it was published. Text that
-// a clip only kept isn't new, though its time is: its last transcription gave none,
-// which its error says (hasNewText).
+// as session_artifacts: a run got it, but failed before it was published.
+// Text that a clip kept because its last transcription gave none may be too:
+// nothing says when it was got.
 export function unpublishedTextSql(): SQL<boolean> {
   const seg = sessionSegments;
   return sql<boolean>`coalesce(${seg.audioStatus} = 'ready' and ${seg.transcript} is not null
-    and ${seg.error} is null and ${seg.transcribedAt} > ${sessionArtifacts.createdAt}, false)`;
+    and ${seg.transcribedAt} > ${sessionArtifacts.createdAt}, false)`;
 }
 
 // Whether any clip has: then another run is worth it, whatever audio is gone.

@@ -484,6 +484,21 @@ describe("getOverdueClips", () => {
     expect(await overdue()).toEqual([]);
   });
 
+  it("leaves out failed clips of a session that nothing waits for any more", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "saved");
+    await missClip(recording, "failed", 1);
+    await close(recording);
+    await endedAgo(recording.sessionId, 25);
+    expect(await overdue()).toEqual(["failed"]);
+    for (const status of ["done", "failed"]) {
+      await db.execute(
+        sql`update sessions set status = ${status} where id = ${recording.sessionId}`,
+      );
+      expect(await overdue()).toEqual([]);
+    }
+  });
+
   it("ends a session whose clips are all gone as failed, and still saves one that turns up", async () => {
     const recording = await startRecording();
     await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("gone"));

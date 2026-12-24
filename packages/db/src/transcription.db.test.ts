@@ -704,16 +704,35 @@ describe("the text a clip has while it is transcribed again", () => {
     expect(await countKeptTexts(sessionId)).toEqual({ failed: 3, silent: 0 });
   });
 
-  // Else Run again is never refused while another clip has expired.
-  it.each([null, "NoSuchKey"])("isn't new text of a run that gave none (%s)", async (error) => {
-    const { sessionId } = await published();
-    const runId = await again(sessionId);
+  // It came back after the transcript was published, and the recap failed. Then
+  // the transcription service was broken when all was transcribed again.
+  it.each([null, "HTTP 500"])("still gets published once the audio is gone (%s)", async (error) => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    for (const [minute, id] of CLIPS.entries()) await recordClip(recording, id, minute);
+    await closeSession(recording);
+    await failClip(sessionId, "clip-1", "NoSuchKey");
+    await complete(sessionId, "clip-2", OLD[1]!);
+    await complete(sessionId, "clip-3", OLD[2]!);
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await finish(sessionId, runId);
+    const back = await startFailedTranscriptionRetry(sessionId);
+    await complete(sessionId, "clip-1", OLD[0]!);
+    await failProcessingRun(back, "The model said no");
+    const broken = await again(sessionId);
     for (const id of CLIPS) {
       await (error ? failClip(sessionId, id, error) : complete(sessionId, id, null));
     }
-    expect((await run(runId)).status).toBe("failed");
-    expect(await texts(sessionId)).toEqual(OLD);
-    expect(await hasUnpublishedText(sessionId)).toBe(false);
+    expect((await run(broken)).status).toBe("failed");
+
+    // What Regenerate transcript goes by, and then does.
+    expect(await hasUnpublishedText(sessionId)).toBe(true);
+    expect(await countFailedTranscriptions(sessionId)).toBe(0);
+    const missing = (await getAudioSegmentRefs(sessionId)).map((ref) => ref.audioObjectKey);
+    expect((await startTranscriptRebuild(sessionId, missing)).kind).toBe("started");
+    const rebuilt = (await session(sessionId)).activeRunId!;
+    expect((await run(rebuilt)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(rebuilt)).map(({ text }) => text)).toEqual(OLD);
   });
 
   // Rows like these are left from before clips kept their text.
