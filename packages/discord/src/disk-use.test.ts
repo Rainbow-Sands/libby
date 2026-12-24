@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+// The waits between tries are the real ones, and take nearly five seconds in one test.
+vi.setConfig({ testTimeout: 30_000 });
+
 // Every call in the recordings folder that doesn't come from disk.ts, with where it does.
 const past = vi.hoisted(() => ({ folder: "", calls: [] as string[], all: 0 }));
 const watched = vi.hoisted(() => <T extends object>(actual: T): T => {

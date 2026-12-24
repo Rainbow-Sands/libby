@@ -5,6 +5,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import * as fs from "node:fs/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+// The waits between tries are the real ones, and take nearly five seconds in one test.
+vi.setConfig({ testTimeout: 30_000 });
+
 const { saveRecorderProblem, saved, unknown } = vi.hoisted(() => ({
   saveRecorderProblem: vi.fn(),
   saved: { state: null as string | null },
@@ -84,7 +87,7 @@ it("has nothing to say when both folders are only slow, as she records in RECORD
   expect(await state()).toBeNull();
   over.abort();
   vi.mocked(fs.open).mockImplementation(open);
-}, 30_000);
+});
 
 it("waits for the audio in the fallback folder, also of a recording that goes on there", async () => {
   await mkdir(path.join(session, "clips"), { recursive: true });
