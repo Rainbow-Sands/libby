@@ -101,10 +101,12 @@ export const fakeWorker = {
   },
   beginSessionShutdown: async () => {
     await reach();
-    database.status = "closing";
+    if (database.status === "recording") database.status = "closing";
   },
   finishSessionShutdown: async (_session: string, _run: string, endedAt = new Date()) => {
     await reach();
+    // A session closes once, and keeps that end.
+    if (database.status !== "closing") return;
     database.endedAt = endedAt;
     database.status = "transcribing";
   },

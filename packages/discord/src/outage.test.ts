@@ -66,6 +66,9 @@ const { getActiveSession, getUnfinishedShutdowns, setActiveSession } =
   await import("./recording.ts");
 
 let root: string;
+// Every recorder a test attached. One it counts as killed still runs, and must
+// not reach the next test's database.
+const recorders: { end: () => Promise<unknown> }[] = [];
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
@@ -78,6 +81,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  database.down = false;
+  await runUntilSettled(Promise.allSettled(recorders.splice(0).map(({ end }) => end())));
   vi.useRealTimers();
   vi.restoreAllMocks();
   await rm(root, { recursive: true, force: true });
@@ -98,6 +103,7 @@ function attach(resumed: ResumedSession | null = null) {
     "campaign-1",
     resumed,
   );
+  recorders.push(getActiveSession("guild-1")!);
   return { receiver: connection.current!.receiver, sessionDir };
 }
 
@@ -319,6 +325,9 @@ describe("a disk with the recordings that goes away", () => {
     await unmount();
     receiver.speak("alice", audio);
     await until(() => statuses().length === 1);
+    // Its sidecar goes once the database has it, and must not be left behind.
+    const files = () => readdir(path.join(sessionDir, "clips"));
+    await until(async () => (await files()).length === 1);
     const hidden = await mount();
     // The encoder still has the file on the mount point.
     const [clip] = encoders;
@@ -332,7 +341,7 @@ describe("a disk with the recordings that goes away", () => {
     // Unmounted again, it is saved.
     await rename(root, elsewhere());
     await rename(hidden, root);
-    expect(await readdir(path.join(sessionDir, "clips"))).toHaveLength(1);
+    expect(await files()).toHaveLength(1);
     await pass();
     expect(database.queued).toEqual(["alice"]);
   });
