@@ -285,6 +285,18 @@ describe("a /start that still waits when someone disconnects Libby from another 
   });
 });
 
+it("lets a /start that waits go on when the recording of another ends without a removal", async () => {
+  const channel = client.guilds.cache.get(GUILD)!.channels.cache.get(VOICE) as VoiceBasedChannel;
+  const waiting = new StartAttempt(client, channel, async () => {});
+  try {
+    connection()!.destroy();
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(() => waiting.check()).not.toThrow();
+  } finally {
+    waiting.close();
+  }
+});
+
 describe("a recording that ended while the database was down, and a restart before it is back", () => {
   // Every try to close the session fails, and then the process dies.
   async function restartInOutage() {
