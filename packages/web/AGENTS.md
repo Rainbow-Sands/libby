@@ -179,7 +179,8 @@ for workspace-wide conventions.
   for site admins only, plus sessions held for the AI settings
   (`listAiSettingsWaits`) as "Waiting on AI settings", each once, never
   beside the same session's failure, with "Fix in AI providers". Holds clear
-  themselves and can't be marked handled. Uploads still without a session
+  themselves and can't be marked handled. Nor can the bot's trouble with its
+  recordings folder (`getRecorderProblem`), which the badge counts. Uploads still without a session
   after an hour (`listStuckUploads`) have a section of their own, read from
   storage, so the header's badge leaves them out. Sessions are named with
   `sessionTitle`, like everywhere else. Nothing Libby resumes by herself

@@ -158,6 +158,81 @@ With your own Compose file or without Docker, set `RECORDINGS_DIR` yourself.
 The default is in the temporary directory, which a new container starts without
 and many systems empty at a restart.
 
+#### When the folder can't be written to
+
+Before every recording Libby writes a file to `RECORDINGS_DIR`. When that fails
+several times, takes more than 5 seconds, or leaves less than 100 MB free, she records in her fallback folder
+instead (`RECORDINGS_FALLBACK_DIR`, by default `rainbot-fallback` in the temporary
+directory), if at least 100 MB are free there. If they aren't, she goes on in `RECORDINGS_DIR` for as long as
+it takes anything. When both are only slow to write a file out, she records in `RECORDINGS_DIR`. She waits up to
+45 seconds for a folder that hasn't taken the file at all yet. When neither works, `/start` says that she can't
+save audio. The failures page shows both under **Recordings folder**. She goes
+back to `RECORDINGS_DIR` with the first recording after it works again. Once it had less than
+100 MB free, it needs at least 200 MB for that, so that she doesn't go back and forth. A
+recording stays in the folder it began in, also when the other one works again or Libby restarts
+meanwhile. When its folder can't take a small note, such as who asked her to stop or which clips aren't
+the session's, the note goes to the other folder.
+
+A disk can also stop answering at all, such as a network mount whose server is gone. **That can
+stop the whole bot, in every server, until the disk answers again,** and a recording on that disk usually
+does. She looks at both folders every 10 seconds. Only when a look finds it before anything else needs the
+disk does she leave that folder alone: then sessions in the other folder go on as usual, and those in that
+one are finished once it answers. A disk that is only slow is used like any other.
+
+She doesn't use a fallback folder that another user of the computer made in a directory where
+everyone may make some, such as `/tmp`, nor a link of theirs. The log says so. There may still be audio in it
+that isn't uploaded yet, for example when you copied the folder back as another user than the one Libby runs
+as, so don't delete it: give it to her user with `chown`, as in step 2 below. She makes her own so that nobody else
+can read it.
+
+**By default the fallback folder is inside the container, and a new container
+starts without it.** A deploy, `docker compose up` after a change, and
+`docker compose down` all replace the container, and with it the audio there that isn't
+uploaded yet. Clips already uploaded are safe. A session that lost clips this way
+waits for them, as Libby can't tell a lost folder from a missing disk, until you choose "Go on without them" on the
+failures page. A recording that is under way goes on in the new container, without those clips. So while the entry is on the failures page:
+
+1. Repair the disk without replacing the container: free space, mount it again or
+   correct its permissions on the host. A disk that was mounted again on the host only shows in the
+   container after `docker compose restart discord`, which is fine, as it keeps the container.
+2. If the container has to be replaced, for example to change a mount, end all recordings first and wait until
+   no `clips` folder in the fallback folder holds an `.ogg` file. That needs the
+   storage and the database, but not the broken disk. A session that was stopped while the
+   database was down has to be closed by then too: there is no `stopped.json` left. Its note is lost
+   with the container, and she could record that session again. Or keep the folder: `docker compose stop discord`, copy it
+   out as a tar file, which keeps its owner, and into the new container before that starts. With the default
+   folder:
+
+   ```sh
+   docker compose stop discord
+   docker compose cp -a discord:/tmp/rainbot-fallback - > rainbot-fallback.tar
+   tar tvf rainbot-fallback.tar   # the audio is in it
+   docker compose up --no-start discord
+   docker compose cp -a - discord:/tmp < rainbot-fallback.tar
+   docker compose up -d discord
+   ```
+
+   If it was copied in another way and the log says that she isn't using it, make it hers again (she is root
+   in the image): `docker compose exec discord chown -R 0:0 /tmp/rainbot-fallback`.
+   A plain `up` would start the bot before the copy is there. Keep the tar file until the entry is
+   gone, and then delete it: it holds the same audio.
+
+The entry goes away by itself once `RECORDINGS_DIR` works and everything in the
+fallback folder is uploaded. Libby checks at startup, at every `/start` and about every 5
+minutes. If its "Last checked" is much older, the bot isn't running or can't reach the database.
+
+To keep that audio in a new container too, set `RECORDINGS_FALLBACK_DIR` to a folder on a volume on
+another disk than `RECORDINGS_DIR`. The setting alone isn't enough: the volume also needs a line under
+`volumes:` of the `discord` service in `docker-compose.yml`.
+
+**Before you change `RECORDINGS_DIR` or `RECORDINGS_FALLBACK_DIR`,** end all recordings and wait until neither
+folder has an `.ogg` file in a `clips` folder, a `stopped.json` or a `removed-clips.json`. Libby looks only in the two folders that
+are set. Audio left in another one isn't uploaded. Without a note left there she could record a session again that
+someone stopped, or keep a clip of someone who wasn't part of it. If she can tell from the folder that
+stayed the same, the log warns of it at the next start.
+
+#### Moving the folder
+
 To move the folder, use one of these two ways:
 
 - **Empty it first.** With the database and the storage up, end all recordings
@@ -251,20 +326,21 @@ All optional; see [DM access and billing](billing.md).
 
 All optional; blank uses the default.
 
-| Variable                           | Used by      | Default           | Description                                                                           |
-| ---------------------------------- | ------------ | ----------------- | ------------------------------------------------------------------------------------- |
-| `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `900`             | Seconds the voice channel may stay empty before recording ends; `0` ends at once      |
-| `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot` | Where clips wait to be uploaded; must last (see [above](#the-recordings-folder))      |
-| `RECORDING_STALL_MINUTES`          | web          | `30`              | Minutes with no clip and no bot heartbeat before a recording shows as Stalled (≥ 15)  |
-| `TRANSCRIPTION_CONCURRENCY`        | worker       | `4`               | Clips transcribed at once                                                             |
-| `PROCESSING_CONCURRENCY`           | worker       | `2`               | Sessions processed at once by one worker                                              |
-| `TRANSCRIPTION_MAX_ATTEMPTS`       | worker       | `12`              | Attempts for a clip's transcription before it fails                                   |
-| `PROCESSING_MAX_ATTEMPTS`          | worker       | `13`              | Attempts for a processing step before it fails                                        |
-| `AI_OUTAGE_MAX_HOLD_HOURS`         | worker, web  | `168`             | Hours work waits for an unreachable or busy provider, or for storage, before it fails |
-| `AI_REQUEST_TIMEOUT_SECONDS`       | worker       | `1800`            | Wait for a background AI answer to start or continue (at most `10800`)                |
-| `AI_TRANSCRIPTION_TIMEOUT_SECONDS` | worker       | `300`             | The same for one clip, plus the clip's length (at most `10800`)                       |
-| `AI_DIARIZATION_TIMEOUT_SECONDS`   | worker       | `14400`           | The same for speaker detection (at most `28800`)                                      |
-| `AI_CHAT_TIMEOUT_SECONDS`          | web, discord | `300`             | The same for Ask Libby                                                                |
+| Variable                           | Used by      | Default                    | Description                                                                                                       |
+| ---------------------------------- | ------------ | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `900`                      | Seconds the voice channel may stay empty before recording ends; `0` ends at once                                  |
+| `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot`          | Where clips wait to be uploaded; must last (see [above](#the-recordings-folder))                                  |
+| `RECORDINGS_FALLBACK_DIR`          | discord      | `$TMPDIR/rainbot-fallback` | Where Libby records while `RECORDINGS_DIR` can't be written to (see [above](#when-the-folder-cant-be-written-to)) |
+| `RECORDING_STALL_MINUTES`          | web          | `30`                       | Minutes with no clip and no bot heartbeat before a recording shows as Stalled (≥ 15)                              |
+| `TRANSCRIPTION_CONCURRENCY`        | worker       | `4`                        | Clips transcribed at once                                                                                         |
+| `PROCESSING_CONCURRENCY`           | worker       | `2`                        | Sessions processed at once by one worker                                                                          |
+| `TRANSCRIPTION_MAX_ATTEMPTS`       | worker       | `12`                       | Attempts for a clip's transcription before it fails                                                               |
+| `PROCESSING_MAX_ATTEMPTS`          | worker       | `13`                       | Attempts for a processing step before it fails                                                                    |
+| `AI_OUTAGE_MAX_HOLD_HOURS`         | worker, web  | `168`                      | Hours work waits for an unreachable or busy provider, or for storage, before it fails                             |
+| `AI_REQUEST_TIMEOUT_SECONDS`       | worker       | `1800`                     | Wait for a background AI answer to start or continue (at most `10800`)                                            |
+| `AI_TRANSCRIPTION_TIMEOUT_SECONDS` | worker       | `300`                      | The same for one clip, plus the clip's length (at most `10800`)                                                   |
+| `AI_DIARIZATION_TIMEOUT_SECONDS`   | worker       | `14400`                    | The same for speaker detection (at most `28800`)                                                                  |
+| `AI_CHAT_TIMEOUT_SECONDS`          | web, discord | `300`                      | The same for Ask Libby                                                                                            |
 
 Keep the clocks of the machines running the web app and the bot in sync (NTP).
 When an admin stops a recording the bot lost, the web app notes the time, and

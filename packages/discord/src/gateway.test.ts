@@ -64,7 +64,9 @@ vi.mock("./recording-notice.ts", () => ({
 vi.mock("./clip-files.ts", () => ({
   checkClipAudio: () => "usable",
   writeSidecar: vi.fn(),
-  sidecarPath: (clipPath: string) => `${clipPath}.json`,
+  removeSidecar: vi.fn(async () => {}),
+  saveClip: (...args: Parameters<typeof worker.completeAudioSegment>) =>
+    worker.completeAudioSegment(...args),
   busyClips: new Set<string>(),
   removeClip: vi.fn(async () => true),
   removeStrangersClips: vi.fn(async (sessionId: string, _dir: string, ids: string[]) => {

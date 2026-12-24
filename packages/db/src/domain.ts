@@ -169,6 +169,23 @@ export const STORAGE_GAVE_UP_PREFIX =
 // Storage may still answer reads when it takes no writes (a full disk).
 export const STORAGE_OPERATIONS = ["read", "write"] as const;
 export type StorageOperation = ValueOf<typeof STORAGE_OPERATIONS>;
+
+// Trouble of the bot itself, for the failures page (recorder-problems.ts).
+export const RECORDER_PROBLEM_KINDS = ["recordings-folder"] as const;
+export type RecorderProblemKind = ValueOf<typeof RECORDER_PROBLEM_KINDS>;
+// "none": no folder takes files, so nothing can be recorded. "none-waiting": the same, while
+// the fallback folder holds audio that isn't uploaded. "fallback": she
+// records in the fallback folder. "waiting": RECORDINGS_DIR works again, but the
+// fallback folder still holds such audio. "unread": it works again, but whether the fallback
+// folder does can't be read.
+export const RECORDER_PROBLEM_STATES = [
+  "none",
+  "none-waiting",
+  "fallback",
+  "waiting",
+  "unread",
+] as const;
+export type RecorderProblemState = ValueOf<typeof RECORDER_PROBLEM_STATES>;
 // Everything a run or a world update is held for (its waiting_for).
 export const HOLD_REASONS = [...AI_WAIT_REASONS, STORAGE_WAIT_REASON] as const;
 export type HoldReason = ValueOf<typeof HOLD_REASONS>;

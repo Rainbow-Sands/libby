@@ -1,5 +1,5 @@
-import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { readFileSync, rmSync } from "./disk.ts";
 import { replaceNote } from "./removed-clips.ts";
 
 // Beside a session's clips while Libby waits in a voice channel that everyone

@@ -17,6 +17,14 @@ vi.mock("./gateway.ts", () => ({ leaveForgottenChannels: vi.fn() }));
 vi.mock("./stop-report.ts", () => ({ finishStoppedNotices: vi.fn() }));
 vi.mock("./unsaved-clips.ts", () => ({ startUnsavedClipRetries: vi.fn() }));
 vi.mock("./reminders.ts", () => ({ startReminderScheduler: vi.fn() }));
+const folders = vi.hoisted(() => ({
+  watchDisks: vi.fn(),
+  prepareRecordingsDirs: vi.fn(),
+  checkRecordingsFolder: vi.fn(),
+}));
+vi.mock("./disk.ts", () => folders);
+vi.mock("./folder-choice.ts", () => folders);
+vi.mock("./recordings-check.ts", () => folders);
 vi.mock("./recording.ts", () => ({ getActiveSessions: vi.fn(), getEndings: vi.fn() }));
 const shutdown = vi.fn(async () => {});
 const createProcessShutdown = vi.hoisted(() => vi.fn());
@@ -65,6 +73,30 @@ it("limits the bot's queries before anything can query", async () => {
   ]) {
     expect(other.mock.invocationCallOrder[0]).toBeGreaterThan(limited!);
   }
+});
+
+it("looks at the recordings folders before anything reads them", async () => {
+  db.startJobQueue.mockResolvedValue(undefined);
+  const disks = Promise.withResolvers<void>();
+  folders.watchDisks.mockReturnValue(disks.promise);
+  await Promise.all([
+    import("./index.ts"),
+    settle().then(() => {
+      expect(folders.watchDisks).toHaveBeenCalledOnce();
+      for (const later of [folders.prepareRecordingsDirs, discord.startBot]) {
+        expect(later).not.toHaveBeenCalled();
+      }
+      disks.resolve();
+    }),
+  ]);
+  await settle();
+  expect(folders.checkRecordingsFolder).toHaveBeenCalledOnce();
+  const order = [
+    folders.prepareRecordingsDirs,
+    folders.checkRecordingsFolder,
+    discord.startBot,
+  ].map((call) => call.mock.invocationCallOrder[0]!);
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
 });
 
 describe("starting without a database", () => {

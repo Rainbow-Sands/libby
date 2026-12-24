@@ -1,11 +1,20 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fsPromises from "node:fs/promises";
 import { noteFailedStart } from "./failed-start.ts";
 import { closedSessions, noteStartedHere } from "./recording.ts";
-import { noteRemovedClips } from "./removed-clips.ts";
+import { noteRemovedClips, readRemovedClips } from "./removed-clips.ts";
 import {
   forgetStopAskers,
   keepStopAskers,
@@ -30,6 +39,13 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 const STOPPED_AT = new Date("2026-12-18T23:02:30.123Z");
 let root: string;
 const dir = (session: string) => path.join(root, "guild-1", session);
+const other = () => path.join(process.env.RECORDINGS_FALLBACK_DIR!, "guild-1", "s1");
+// A file is where the folder should be, so nothing can be written there.
+function breakFallback(): void {
+  const file = path.join(root, "not-a-folder");
+  writeFileSync(file, "");
+  vi.stubEnv("RECORDINGS_FALLBACK_DIR", file);
+}
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -40,6 +56,134 @@ afterEach(() => {
   closedSessions.clear();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
+});
+
+describe("a note that the session's own disk refuses", () => {
+  beforeEach(() => {
+    // Both can't be written, as on a disk that is full or read-only.
+    for (const name of ["stopped.json", "stop-asked.json.tmp"]) {
+      mkdirSync(path.join(dir("s1"), name), { recursive: true });
+    }
+  });
+
+  it("ends the recording from the other recordings folder, until it is closed", () => {
+    markStopped(dir("s1"), STOPPED_AT);
+    expect(readdirSync(other())).toEqual(["stopped.json"]);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+    rmSync(path.join(dir("s1"), "stopped.json"), { recursive: true });
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+    removeStopNotes(dir("s1"));
+    expect(existsSync(other())).toBe(false);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
+  });
+
+  it("also counts for a session that is recorded in the fallback folder", () => {
+    const inFallback = other();
+    mkdirSync(path.join(inFallback, "stopped.json"), { recursive: true });
+    rmSync(dir("s1"), { recursive: true });
+    markStopped(inFallback, STOPPED_AT);
+    expect(readdirSync(dir("s1"))).toEqual(["stopped.json"]);
+    expect(recordingHadEnded(inFallback, "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+  });
+
+  it("names who asked in the other folder, and forgets them in both", () => {
+    expect(noteAsker(dir("s1"), "alice")).toBe(true);
+    expect(noteAsker(dir("s1"), "bob")).toBe(true);
+    expect(readdirSync(other())).toEqual(["stop-asked.json"]);
+    expect(readStopAskers(dir("s1"))).toEqual(["alice", "bob"]);
+    // Once its own disk works again, only that one counts.
+    rmSync(path.join(dir("s1"), "stop-asked.json.tmp"), { recursive: true });
+    keepStopAskers(dir("s1"), ["bob"]);
+    expect(readStopAskers(dir("s1"))).toEqual(["bob"]);
+    expect(readdirSync(other())).toEqual([]);
+    forgetStopAskers(dir("s1"));
+    expect(readStopAskers(dir("s1"))).toEqual([]);
+    writeFileSync(path.join(other(), "stop-asked.json"), '{"userIds":["alice"]}');
+    forgetStopAskers(dir("s1"));
+    expect(readStopAskers(dir("s1"))).toEqual([]);
+  });
+
+  it("reaches sessions that are only in the fallback folder", () => {
+    rmSync(dir("s1"), { recursive: true });
+    mkdirSync(other(), { recursive: true });
+    expect(noteStopAsked("guild-1", "alice")).toBe(true);
+    expect(readStopAskers(other())).toEqual(["alice"]);
+    markEarlierSessionsStopped("guild-1");
+    expect(recordingHadEnded(other(), "run-1")).not.toBeNull();
+  });
+});
+
+describe("a note whose place is gone, or damaged", () => {
+  // As a link to a disk that isn't mounted: nothing can be made there.
+  beforeEach(() => symlinkSync(path.join(root, "nowhere", "deep"), path.join(root, "guild-1")));
+
+  it("is the mark of a stop, which goes to the other folder", () => {
+    markStopped(dir("s1"), STOPPED_AT);
+    expect(readdirSync(other())).toEqual(["stopped.json"]);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+  });
+
+  it("is who asked, which goes nowhere", () => {
+    expect(noteAsker(dir("s1"), "alice")).toBe(false);
+    expect(existsSync(other())).toBe(false);
+  });
+});
+
+it("waits for the other folder when the session's own takes no notes, and only then", () => {
+  for (const place of [dir("s1"), other()]) mkdirSync(place, { recursive: true });
+  chmodSync(other(), 0o000);
+  try {
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
+    chmodSync(dir("s1"), 0o500);
+    expect(() => recordingHadEnded(dir("s1"), "run-1")).toThrow("EACCES");
+    chmodSync(dir("s1"), 0o700);
+    expect(readdirSync(dir("s1"))).toEqual([]);
+  } finally {
+    chmodSync(other(), 0o700);
+  }
+});
+
+it("goes by the good one of two marks", () => {
+  for (const place of [dir("s1"), other()]) mkdirSync(place, { recursive: true });
+  writeFileSync(path.join(dir("s1"), "stopped.json"), "{");
+  writeFileSync(path.join(other(), "stopped.json"), JSON.stringify({ stoppedAt: STOPPED_AT }));
+  expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+});
+
+// Otherwise a stranger's clip that only the unread list names would be kept.
+it("waits for a list of clips to remove that went to the other folder", () => {
+  const inTheWay = path.join(dir("s1"), "removed-clips.json.tmp");
+  mkdirSync(inTheWay, { recursive: true });
+  noteRemovedClips(dir("s1"), ["c1"], ["al"]);
+  rmSync(inTheWay, { recursive: true });
+  expect(readdirSync(dir("s1"))).toEqual([]);
+  chmodSync(other(), 0o000);
+  try {
+    expect(() => readRemovedClips(dir("s1"))).toThrow("EACCES");
+  } finally {
+    chmodSync(other(), 0o700);
+  }
+  expect(readRemovedClips(dir("s1"))).toEqual(["c1"]);
+});
+
+it("waits for the session's own list, though the other folder has one", () => {
+  mkdirSync(path.join(dir("s1"), "removed-clips.json"), { recursive: true });
+  mkdirSync(other(), { recursive: true });
+  writeFileSync(path.join(other(), "removed-clips.json"), '["c1"]');
+  expect(() => readRemovedClips(dir("s1"))).toThrow("EISDIR");
+});
+
+it("counts a list of clips to remove as damaged when one of two is", () => {
+  noteRemovedClips(dir("s1"), ["c1"], ["al"]);
+  for (const [bad, good] of [
+    [dir("s1"), other()],
+    [other(), dir("s1")],
+  ] as const) {
+    for (const place of [bad, good]) mkdirSync(place, { recursive: true });
+    writeFileSync(path.join(good, "removed-clips.json"), '["c1"]');
+    writeFileSync(path.join(bad, "removed-clips.json"), "[");
+    expect(readRemovedClips(dir("s1"))).toBe("damaged");
+  }
 });
 
 describe("the mark of an ended recording", () => {
@@ -307,6 +451,7 @@ describe("a stop before recovery got to the server's sessions", () => {
     expect(noteStopAsked("guild-1", "alice", "another")).toBe(false);
     expect(noteAsker(dir("s1"), "alice")).toBe(true);
     mkdirSync(path.join(dir("s1"), "stop-asked.json.tmp"));
+    breakFallback();
     expect(noteAsker(dir("s1"), "alice")).toBe(true);
     expect(noteAsker(dir("s1"), "bob")).toBe(false);
   });
@@ -352,6 +497,7 @@ describe("a stop before recovery got to the server's sessions", () => {
   it("keeps who asked before when the disk is full", () => {
     noteStopAsked("guild-1", "alice", "s1");
     mkdirSync(path.join(dir("s1"), "stop-asked.json.tmp"));
+    breakFallback();
     noteStopAsked("guild-1", "bob", "s1");
     expect(readStopAskers(dir("s1"))).toEqual(["alice"]);
   });

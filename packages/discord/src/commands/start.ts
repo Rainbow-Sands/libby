@@ -44,12 +44,15 @@ import {
 } from "../failed-start.ts";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { recordingsDir } from "../recordings-dir.ts";
+import { checkRecordingsFolder } from "../recordings-check.ts";
+import { NoRecordingsDirError, pickRecordingsDir } from "../folder-choice.ts";
 import { nameRecordingsDisk } from "../clip-folder.ts";
 
 const ALREADY_RECORDING_REPLY =
   "A recording has already started in this server. To record something else, use `/stop` first.";
 
+export const NO_FOLDER_REPLY =
+  "Libby can't save audio right now, so she didn't start recording. Nothing was recorded. She's looking into it. Please try `/start` again later.";
 const ALREADY_JOINING_REPLY =
   "Someone already used `/start`. Libby is still trying to get into the voice channel, so she isn't recording yet. She'll post a message once she is.";
 export const NOT_ALLOWED_REPLY =
@@ -266,13 +269,15 @@ async function startRecording(
 ): Promise<Started | Waits | { reply: string }> {
   // Made here, so that both ids are known when the reply to the insert is lost,
   // and the same for every try, unless another /start took that session over.
-  const newIds = () => {
+  const newIds = (root: string) => {
     const sessionId = newSessionId();
     noteStartedHere(sessionId);
-    const sessionDir = path.join(recordingsDir(), guildId, sessionId);
+    const sessionDir = path.join(root, guildId, sessionId);
     return { guildId, sessionId, runId: randomUUID(), sessionDir };
   };
-  let ids = newIds();
+  // Where it is recorded, chosen once: a session's files stay together.
+  let root: string | null = null;
+  let ids: ReturnType<typeof newIds> | null = null;
   let mayBeOpen = false;
   let started: Started | null = null;
 
@@ -288,10 +293,23 @@ async function startRecording(
     const notJoinable =
       !live && voiceChannel && whyNotJoinable(voiceChannel, interaction.client.user);
     if (notJoinable) return { reply: notJoinable };
-    return attempt.asking(open);
+    try {
+      root ??= await pickRecordingsDir(guildId);
+    } catch (error) {
+      if (!(error instanceof NoRecordingsDirError)) throw error;
+      console.error("[start] can't begin a recording:", error);
+      // Going on with a session she waits for needs none.
+      if (!live) return { reply: NO_FOLDER_REPLY };
+    } finally {
+      // For the failures page. Nothing waits for it.
+      void checkRecordingsFolder();
+    }
+    const chosen = root;
+    return attempt.asking(() => open(chosen));
   };
 
-  const open = async (): Promise<Started | Waits | { reply: string }> => {
+  // Without a folder there is no new recording.
+  const open = async (folder: string | null): Promise<Started | Waits | { reply: string }> => {
     // Any other session is only being saved, which goes on in the background.
     if (!getActiveSession(guildId)) retryFailedStarts(guildId);
 
@@ -313,7 +331,9 @@ async function startRecording(
     // Again, as the session of another campaign may end for this one below.
     const notJoinable = whyNotJoinable(voiceChannel, interaction.client.user);
     if (notJoinable) return { reply: notJoinable };
+    if (!folder) return { reply: NO_FOLDER_REPLY };
     const channelId = voiceChannel.id;
+    ids ??= newIds(folder);
     const { sessionId, runId, sessionDir } = ids;
     const wasUnsure = mayBeOpen;
     mayBeOpen = true;
@@ -331,7 +351,7 @@ async function startRecording(
         notificationChannelId: interaction.channelId,
         campaignId,
         sessionDir,
-        recordingsDisk: nameRecordingsDisk(recordingsDir()),
+        recordingsDisk: nameRecordingsDisk(folder),
       },
       () => {
         attempt.check();
@@ -372,8 +392,8 @@ async function startRecording(
       },
     ).catch((error: unknown) => {
       if (error instanceof SessionTakenError) {
-        closeFailedStart(ids);
-        ids = newIds();
+        closeFailedStart({ guildId, sessionId, runId, sessionDir });
+        ids = null;
         mayBeOpen = false;
       }
       throw error;
@@ -390,7 +410,7 @@ async function startRecording(
   } finally {
     // The session may be open with nothing recording it, also when the answer to
     // an earlier try was lost. This doesn't wait: the database may be down.
-    if (mayBeOpen && !started) closeFailedStart(ids);
+    if (mayBeOpen && ids && !started) closeFailedStart(ids);
   }
 }
 

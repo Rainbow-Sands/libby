@@ -25,7 +25,7 @@ const db = vi.hoisted(() => ({
   retryWorldUpdate: vi.fn(),
 }));
 const storage = vi.hoisted(() => ({
-  uploadFile: vi.fn(),
+  uploadBytes: vi.fn(),
   deleteObjects: vi.fn(),
   findMissing: vi.fn(),
 }));
@@ -40,6 +40,16 @@ const artifacts = vi.hoisted(() => ({
 const audio = vi.hoisted(() => ({
   truncateClip: vi.fn(),
 }));
+
+// At once, as the clock stands still in these tests.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const { accessSync, readFileSync } = await import("node:fs");
+  return {
+    ...(await importOriginal<typeof import("node:fs/promises")>()),
+    access: async (file: string) => accessSync(file),
+    readFile: async (file: string) => readFileSync(file),
+  };
+});
 
 vi.mock("@rainbot/db", async () => ({
   ...(await import("../../db/src/stored-error.ts")),
@@ -89,7 +99,7 @@ beforeEach(async () => {
   storage.deleteObjects.mockResolvedValue([]);
   db.markSegmentAudioFailed.mockResolvedValue(undefined);
   db.listOrphanedAudioObject.mockResolvedValue(undefined);
-  storage.uploadFile.mockResolvedValue(undefined);
+  storage.uploadBytes.mockResolvedValue(undefined);
   dir = await mkdtemp(path.join(tmpdir(), "pipeline-test-"));
   clipPath = path.join(dir, "seg-1.ogg");
   await writeFile(clipPath, "audio");
@@ -116,12 +126,12 @@ describe("a clip still being recorded when an admin stopped its session", () => 
   it("is cut at the stop before anything is uploaded", async () => {
     stop("2026-01-01T00:00:05.000Z");
     audio.truncateClip.mockImplementation(async () => {
-      expect(storage.uploadFile).not.toHaveBeenCalled();
+      expect(storage.uploadBytes).not.toHaveBeenCalled();
       return "cut";
     });
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 5, unusable());
-    expect(storage.uploadFile).toHaveBeenCalledOnce();
+    expect(storage.uploadBytes).toHaveBeenCalledOnce();
     const endedAt = "2026-01-01T00:00:05.000Z";
     expect(db.markSegmentReady).toHaveBeenCalledWith("session-1", "run-1", "seg-1", endedAt);
   });
@@ -137,7 +147,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     stop("2026-01-01T00:00:12.001Z");
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).not.toHaveBeenCalled();
-    expect(storage.uploadFile).toHaveBeenCalledOnce();
+    expect(storage.uploadBytes).toHaveBeenCalledOnce();
   });
 
   it("is cut when its row says it ended at the stop, which is no sign that it was cut", async () => {
@@ -152,7 +162,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     audio.truncateClip.mockResolvedValue("unreadable");
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).toHaveBeenCalledOnce();
-    expect(storage.uploadFile).not.toHaveBeenCalled();
+    expect(storage.uploadBytes).not.toHaveBeenCalled();
     expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "empty");
     expect(existsSync(clipPath)).toBe(false);
     expect(console.error).toHaveBeenCalledOnce();
@@ -168,7 +178,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     stop("2026-01-01T00:00:05.000Z");
     fail();
     expect(await complete()).toBeInstanceOf(Error);
-    expect(storage.uploadFile).not.toHaveBeenCalled();
+    expect(storage.uploadBytes).not.toHaveBeenCalled();
     expect(db.markSegmentReady).not.toHaveBeenCalled();
     expect(existsSync(clipPath)).toBe(true);
   });
@@ -180,7 +190,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     audio.truncateClip.mockRejectedValueOnce(new Error("ENOSPC"));
     await expect(pass()).rejects.toThrow("ENOSPC");
     expect(existsSync(clipPath)).toBe(true);
-    expect(storage.uploadFile).not.toHaveBeenCalled();
+    expect(storage.uploadBytes).not.toHaveBeenCalled();
 
     audio.truncateClip.mockResolvedValue("cut");
     await pass();
@@ -194,7 +204,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     stop("2026-01-01T00:00:00.100Z");
     audio.truncateClip.mockResolvedValue("nothing");
     expect(await complete()).toBeUndefined();
-    expect(storage.uploadFile).not.toHaveBeenCalled();
+    expect(storage.uploadBytes).not.toHaveBeenCalled();
     expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
     expect(db.markSegmentDiscarded).toHaveBeenCalledWith(
       "session-1",
@@ -224,17 +234,40 @@ describe("a clip deleted while its cut is being retried", () => {
 
 describe("a clip deleted while its upload is being retried", () => {
   it("is not tried again, and is given up within about a second", async () => {
-    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    storage.uploadBytes.mockRejectedValue(new Error("storage down"));
     const upload = completeAudioSegment("session-1", "run-1", clipPath, ref).catch(
       () => "given up",
     );
     // Into the wait of 15 seconds.
     await vi.advanceTimersByTimeAsync(16_000);
-    const tries = storage.uploadFile.mock.calls.length;
+    const tries = storage.uploadBytes.mock.calls.length;
     await rm(clipPath);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await Promise.race([upload, Promise.resolve("still trying")])).toBe("given up");
-    expect(storage.uploadFile).toHaveBeenCalledTimes(tries);
+    expect(storage.uploadBytes).toHaveBeenCalledTimes(tries);
+  });
+});
+
+describe("a clip on a disk that doesn't answer", () => {
+  it("is touched only through what the caller runs its work with, and tried again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    db.getRecordingStoppedAt.mockResolvedValue(new Date("2026-01-01T00:00:05.000Z"));
+    let silent = true;
+    const asked: string[] = [];
+    const onDisk = async <T>(file: string, work: () => Promise<T>): Promise<T> => {
+      asked.push(file);
+      if (silent) throw new Error("no answer");
+      return work();
+    };
+    const saving = completeAudioSegment("session-1", "run-1", clipPath, ref, { onDisk });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(audio.truncateClip).not.toHaveBeenCalled();
+    silent = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await saving;
+    expect(storage.uploadBytes).toHaveBeenCalledOnce();
+    expect(new Set(asked)).toEqual(new Set([clipPath]));
+    expect(existsSync(clipPath)).toBe(false);
   });
 });
 
@@ -254,10 +287,10 @@ describe("removeAudioSegments", () => {
 
 describe("completeAudioSegment", () => {
   it("rides out a storage outage of several attempts", async () => {
-    failTimes(storage.uploadFile, 5);
+    failTimes(storage.uploadBytes, 5);
 
     expect(await complete()).toBeUndefined();
-    expect(storage.uploadFile).toHaveBeenCalledTimes(6);
+    expect(storage.uploadBytes).toHaveBeenCalledTimes(6);
     expect(db.markSegmentReady).toHaveBeenCalledWith(
       "session-1",
       "run-1",
@@ -318,7 +351,7 @@ describe("completeAudioSegment", () => {
   });
 
   it("keeps the local file when storage stays down", async () => {
-    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    storage.uploadBytes.mockRejectedValue(new Error("storage down"));
 
     expect(await complete()).toEqual(new Error("storage down"));
     expect(db.markSegmentAudioFailed).toHaveBeenCalledOnce();
@@ -346,7 +379,7 @@ describe("completeAudioSegment", () => {
   });
 
   it("writes nothing when a clip already on record as failed fails again", async () => {
-    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    storage.uploadBytes.mockRejectedValue(new Error("storage down"));
 
     await expect(
       completeAudioSegment("session-1", "run-1", clipPath, ref, {
@@ -377,12 +410,12 @@ describe("completeAudioSegment", () => {
   });
 
   it("makes one attempt when given no retry delays", async () => {
-    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    storage.uploadBytes.mockRejectedValue(new Error("storage down"));
 
     await expect(
       completeAudioSegment("session-1", "run-1", clipPath, ref, { retryDelaysMs: [] }),
     ).rejects.toThrow("storage down");
-    expect(storage.uploadFile).toHaveBeenCalledOnce();
+    expect(storage.uploadBytes).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -397,27 +430,27 @@ describe("completeAudioSegment", () => {
   ])("uploads %s as %s under the clip's object key", async (audioFile, contentType, extension) => {
     await completeAudioSegment("session-1", "run-1", clipPath, { ...ref, audioFile });
 
-    expect(storage.uploadFile).toHaveBeenCalledWith(
+    expect(storage.uploadBytes).toHaveBeenCalledWith(
       `audio/session-1/seg-1${extension}`,
-      clipPath,
+      Buffer.from("audio"),
       contentType,
     );
   });
 
   it("waits out each backoff delay before trying again", async () => {
-    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    storage.uploadBytes.mockRejectedValue(new Error("storage down"));
     const result = completeAudioSegment("session-1", "run-1", clipPath, ref).catch(
       (error: unknown) => error,
     );
 
     await vi.advanceTimersByTimeAsync(0);
-    expect(storage.uploadFile).toHaveBeenCalledTimes(1);
+    expect(storage.uploadBytes).toHaveBeenCalledTimes(1);
     let attempts = 1;
     for (const delay of CLIP_RETRY_DELAYS_MS) {
       await vi.advanceTimersByTimeAsync(delay - 1);
-      expect(storage.uploadFile).toHaveBeenCalledTimes(attempts);
+      expect(storage.uploadBytes).toHaveBeenCalledTimes(attempts);
       await vi.advanceTimersByTimeAsync(1);
-      expect(storage.uploadFile).toHaveBeenCalledTimes(++attempts);
+      expect(storage.uploadBytes).toHaveBeenCalledTimes(++attempts);
     }
 
     expect(await result).toEqual(new Error("storage down"));
@@ -432,29 +465,29 @@ describe("completeAudioSegment", () => {
   });
 
   it("doesn't start over on storage that takes minutes to fail", async () => {
-    storage.uploadFile.mockImplementation(async () => {
+    storage.uploadBytes.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 6 * 60_000));
       throw new Error("timed out");
     });
 
     expect(await complete()).toEqual(new Error("timed out"));
 
-    expect(storage.uploadFile).toHaveBeenCalledOnce();
+    expect(storage.uploadBytes).toHaveBeenCalledOnce();
     expect(existsSync(clipPath)).toBe(true);
   });
 
   it("gives the database its own retries after a slow upload", async () => {
-    failTimes(storage.uploadFile, 6);
+    failTimes(storage.uploadBytes, 6);
     failTimes(db.markSegmentReady, 6);
 
     expect(await complete()).toBeUndefined();
-    expect(storage.uploadFile).toHaveBeenCalledTimes(7);
+    expect(storage.uploadBytes).toHaveBeenCalledTimes(7);
     expect(db.markSegmentReady).toHaveBeenCalledTimes(7);
     expect(existsSync(clipPath)).toBe(false);
   });
 
   it("never marks a clip ready whose upload failed", async () => {
-    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    storage.uploadBytes.mockRejectedValue(new Error("storage down"));
 
     await complete();
 
@@ -469,14 +502,14 @@ describe("completeAudioSegment", () => {
   });
 
   it("records the last error when the upload throws something other than an Error", async () => {
-    storage.uploadFile.mockRejectedValue("bucket missing");
+    storage.uploadBytes.mockRejectedValue("bucket missing");
 
     expect(await complete()).toBe("bucket missing");
     expect(db.markSegmentAudioFailed.mock.calls[0]![3]).toBe("bucket missing");
   });
 
-  it("still succeeds when the local file is already gone", async () => {
-    await rm(clipPath);
+  it("still succeeds when the local file goes meanwhile", async () => {
+    storage.uploadBytes.mockImplementation(() => rm(clipPath));
 
     expect(await complete()).toBeUndefined();
     expect(db.markSegmentReady).toHaveBeenCalledOnce();

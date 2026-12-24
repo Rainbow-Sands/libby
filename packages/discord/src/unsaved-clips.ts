@@ -1,4 +1,3 @@
-import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   getClosedSessionDirs,
@@ -8,6 +7,7 @@ import {
   markSegmentAudioFailed,
   startLateClipTranscription,
 } from "@rainbot/db";
+import { isSilent, readdir } from "./disk.ts";
 import {
   busyClips,
   finishRemovingClips,
@@ -21,7 +21,8 @@ import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { forgetFailedStart, forgetUnsavedStart } from "./failed-start.ts";
 import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
 import { readRemovedClips } from "./removed-clips.ts";
-import { recordingsDir } from "./recordings-dir.ts";
+import { checkRecordingsFolder } from "./recordings-check.ts";
+import { recordingsDirs } from "./recordings-dir.ts";
 import { removeStopNotes } from "./stop-mark.ts";
 import { noteUndeletedClips } from "./undeleted-clips.ts";
 import { noteAllUnusedClips } from "./unused-clips.ts";
@@ -40,16 +41,17 @@ export const RETRY_INTERVAL_MS = 5 * 60_000;
 // that failed only because its clips were missing. Sessions still recording or
 // closing save their own clips. Aborting the signal ends the retries.
 export function startUnsavedClipRetries({
-  root = recordingsDir(),
+  roots,
   intervalMs = RETRY_INTERVAL_MS,
   signal,
-}: { root?: string; intervalMs?: number; signal?: AbortSignal } = {}): void {
+}: { roots?: readonly string[]; intervalMs?: number; signal?: AbortSignal } = {}): void {
   if (signal?.aborted) return;
   let timer: ReturnType<typeof setTimeout>;
   // Waits for one pass before timing the next, so slow passes never overlap.
   const schedule = () => {
     timer = setTimeout(() => {
-      void retryUnsavedClips(root, signal).then(() => {
+      void retryUnsavedClips(roots ?? recordingsDirs(), signal).then(async () => {
+        await checkRecordingsFolder();
         if (!signal?.aborted) schedule();
       });
     }, intervalMs);
@@ -62,13 +64,20 @@ export function startUnsavedClipRetries({
 // those of deleted sessions. Goes by the
 // directories, not the servers the bot is in, so audio from a server it has
 // left is saved too. Never rejects.
-export async function retryUnsavedClips(root: string, signal?: AbortSignal): Promise<void> {
-  await clearDeletedSessions(root);
+export async function retryUnsavedClips(
+  recordings: string | readonly string[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const roots = [recordings].flat();
+  for (const root of roots) await clearDeletedSessions(root);
   await finishShutdowns();
-  await noteAllUnusedClips(root);
+  for (const root of roots) await noteAllUnusedClips(root);
   const pass = new RetryPass(signal);
-  for (const { guildId, sessionId } of shuffled(await listSessionDirs(root))) {
+  const sessions = (await Promise.all(roots.map(listSessionDirs))).flat();
+  for (const { root, guildId, sessionId } of shuffled(sessions)) {
     if (pass.over) break;
+    // The other folder's sessions don't wait for a disk that hangs.
+    if (isSilent(root)) continue;
     try {
       await retrySession(root, guildId, sessionId, pass);
     } catch (error) {
@@ -76,7 +85,7 @@ export async function retryUnsavedClips(root: string, signal?: AbortSignal): Pro
       console.error(`[clips] could not retry unsaved clips of session ${sessionId}:`, error);
     }
   }
-  await noteUndeletedClips(root);
+  await noteUndeletedClips();
   await settleLostClips(signal);
   await transcribeLateSessions(signal);
 }
@@ -124,11 +133,14 @@ async function finishShutdowns(): Promise<void> {
   );
 }
 
-async function listSessionDirs(root: string): Promise<{ guildId: string; sessionId: string }[]> {
+async function listSessionDirs(
+  root: string,
+): Promise<{ root: string; guildId: string; sessionId: string }[]> {
   const guildIds = await readdir(root).catch(() => []);
   const sessions = await Promise.all(
     guildIds.map(async (guildId) =>
       (await readdir(path.join(root, guildId)).catch(() => [])).map((sessionId) => ({
+        root,
         guildId,
         sessionId,
       })),

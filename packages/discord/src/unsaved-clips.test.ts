@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
   finishRemovingClips: vi.fn(),
+  forgetUnwrittenSidecars: vi.fn(),
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
 }));
@@ -30,6 +31,9 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
     await importOriginal<typeof import("./clip-files.ts")>();
   return { ...clipFiles, checkClipAudio, RetryPass, shuffled };
 });
+
+const folder = vi.hoisted(() => ({ checkRecordingsFolder: vi.fn() }));
+vi.mock("./recordings-check.ts", () => folder);
 
 const { nameRecordingsDisk } = await import("./clip-folder.ts");
 const { retryUnsavedClips, startUnsavedClipRetries } = await import("./unsaved-clips.ts");
@@ -102,10 +106,13 @@ describe("retryUnsavedClips", () => {
     await retryUnsavedClips(root);
     expect(existsSync(dir("guild-1"))).toBe(true);
     expect(existsSync(dir("guild-2"))).toBe(false);
+    // What the disk hadn't taken yet goes with them.
+    expect(clipFiles.forgetUnwrittenSidecars.mock.calls).toEqual([[dir("guild-2")]]);
 
     setActiveSession("guild-1", null);
     await retryUnsavedClips(root);
     expect(existsSync(dir("guild-1"))).toBe(false);
+    expect(clipFiles.forgetUnwrittenSidecars).toHaveBeenLastCalledWith(dir("guild-1"));
   });
 
   it("tries each closed session's clips once, then clears what was saved", async () => {
@@ -123,6 +130,24 @@ describe("retryUnsavedClips", () => {
     );
     expect(saved()).toEqual(["session-guild-1", "session-guild-2"]);
     expect(clipFiles.removeSavedClips).toHaveBeenCalledTimes(2);
+  });
+
+  it("looks for them in the fallback folder too", async () => {
+    const fallback = await mkdtemp(path.join(tmpdir(), "unsaved-clips-fallback-"));
+    try {
+      const other = path.join(fallback, "guild-3", "session-guild-3");
+      await mkdir(other, { recursive: true });
+      const dirs = (guildId: string, id: string) =>
+        path.join(guildId === "guild-3" ? fallback : root, guildId, id);
+      db.getClosedSessionDirs.mockImplementation(async (guildId: string, ids: string[]) =>
+        ids.map((id) => ({ id, sessionDir: dirs(guildId, id) })),
+      );
+      await retryUnsavedClips([root, fallback]);
+      expect(saved()).toEqual(["session-guild-1", "session-guild-2", "session-guild-3"]);
+      expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("session-guild-3", other);
+    } finally {
+      await rm(fallback, { recursive: true, force: true });
+    }
   });
 
   it("notes the clips that can't be used, before it removes any directory", async () => {
@@ -355,13 +380,34 @@ describe("clips of a closed session whose folder is missing", () => {
 });
 
 describe("startUnsavedClipRetries", () => {
+  it("looks in both recordings folders, and then whether they work", async () => {
+    const fallback = await mkdtemp(path.join(tmpdir(), "unsaved-clips-fallback-"));
+    vi.stubEnv("RECORDINGS_DIR", root);
+    vi.stubEnv("RECORDINGS_FALLBACK_DIR", fallback);
+    const stopping = new AbortController();
+    try {
+      await mkdir(path.join(fallback, "guild-3", "session-guild-3"), { recursive: true });
+      startUnsavedClipRetries({ intervalMs: 5, signal: stopping.signal });
+      await vi.waitFor(() => expect(folder.checkRecordingsFolder).toHaveBeenCalled());
+      expect([...new Set(saved())]).toEqual([
+        "session-guild-1",
+        "session-guild-2",
+        "session-guild-3",
+      ]);
+    } finally {
+      stopping.abort();
+      vi.unstubAllEnvs();
+      await rm(fallback, { recursive: true, force: true });
+    }
+  });
+
   it("keeps retrying, one pass at a time, until stopped", async () => {
     let finish!: () => void;
     clipFiles.saveUnsavedClips.mockImplementationOnce(
       () => new Promise<void>((resolve) => (finish = resolve)),
     );
     const stopping = new AbortController();
-    startUnsavedClipRetries({ root, intervalMs: 5, signal: stopping.signal });
+    startUnsavedClipRetries({ roots: [root], intervalMs: 5, signal: stopping.signal });
 
     await vi.waitFor(() => expect(clipFiles.saveUnsavedClips).toHaveBeenCalledOnce());
     await new Promise((resolve) => setTimeout(resolve, 50));

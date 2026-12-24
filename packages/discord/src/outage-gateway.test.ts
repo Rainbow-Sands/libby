@@ -4,7 +4,7 @@
 // server is not real: a test says when the voice connection is up.
 import { EventEmitter } from "node:events";
 import { rmSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -20,6 +20,7 @@ import {
   OTHER_CAMPAIGN,
   resetDatabase,
 } from "./testing/fake-database.ts";
+import { breakFolder, broken } from "./testing/broken-folder.ts";
 import {
   ALICE,
   BOT,
@@ -41,7 +42,8 @@ vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 // everything else would have to wait for is counted.
 const disk = vi.hoisted(() => ({ slow: false, heldUp: 0, flushes: [] as (() => void)[] }));
 vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
+  const { breakableSync } = await import("./testing/broken-folder.ts");
+  const actual = breakableSync(await importOriginal<typeof import("node:fs")>());
   const waits = () => void (disk.slow && disk.heldUp++);
   return {
     ...actual,
@@ -57,7 +59,8 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const { breakableAsync } = await import("./testing/broken-folder.ts");
+  const actual = breakableAsync(await importOriginal<typeof import("node:fs/promises")>());
   const open = async (...args: Parameters<typeof actual.open>) => {
     const handle = await actual.open(...args);
     const sync = handle.sync.bind(handle);
@@ -105,14 +108,17 @@ const { createProcessShutdown } = await import("./session-shutdown.ts");
 const { beginRecovery, endRecovery } = await import("./pending-recovery.ts");
 const { loadRecordingControl } = await import("./commands/recording-control.ts");
 const { attachRecordingSession } = await import("./session.ts");
-const { busyClips } = await import("./clip-files.ts");
+const { busyClips, forgetUnwrittenSidecars } = await import("./clip-files.ts");
 const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { readStrangerNote } = await import("./stranger-clips.ts");
+const { otherSessionDir } = await import("./recordings-dir.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { listEarlierPeople, listStrangersClips } = await import("./session-people.ts");
 const { unsureMessage } = await import("./recovery-notice.ts");
 const { forgetOwnLeaves, restartedMessage } = await import("./voice-connection.ts");
+const { isSilent, lookAtDisks, untilAnswering } = await import("./disk.ts");
+const { findRecordingsDir } = await import("./folder-choice.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const {
@@ -264,6 +270,7 @@ function restartProcess() {
   setActiveSession(GUILD, null);
   busyClips.clear();
   closedSessions.clear();
+  forgetUnwrittenSidecars(sessionDir);
 }
 
 // Voice is back before the gateway, so whoever is there gets recorded.
@@ -452,10 +459,16 @@ describe("a recording that ended while the database was down, and a restart befo
   });
 
   it.each([
-    ["nobody had spoken", false],
-    ["the list of removed clips could not be written", true],
-  ])("doesn't go back to the strangers it ended among, when %s", async (_case, spoke) => {
-    if (spoke) await mkdir(path.join(sessionDir, "removed-clips.json.tmp"), { recursive: true });
+    ["nobody had spoken", false, () => []],
+    [
+      "the list of removed clips could not be written",
+      true,
+      () => [sessionDir, otherSessionDir(sessionDir)!],
+    ],
+    ["only the other recordings folder took that list", true, () => [sessionDir]],
+  ])("doesn't go back to the strangers it ended among, when %s", async (_case, spoke, refusing) => {
+    const inTheWay = refusing().map((dir) => path.join(dir, "removed-clips.json.tmp"));
+    for (const directory of inTheWay) await mkdir(directory, { recursive: true });
     database.down = true;
     gateway.drop(false);
     gateway.voice.clear();
@@ -464,10 +477,11 @@ describe("a recording that ended while the database was down, and a restart befo
     setVoice(VoiceConnectionStatus.Ready);
     if (spoke) await say(MALLORY);
     await until(() => getUnfinishedShutdowns().length > 0);
-    expect(readRemovedClips(sessionDir)).toBeNull();
+    if (inTheWay.length === 1) expect(readRemovedClips(sessionDir)).toHaveLength(1);
+    else expect(readRemovedClips(sessionDir)).toBeNull();
     await until(() => isInVoice(MALLORY));
 
-    if (spoke) await rm(path.join(sessionDir, "removed-clips.json.tmp"), { recursive: true });
+    for (const directory of inTheWay) await rm(directory, { recursive: true });
     await restartInOutage();
     await staysClosed();
     expect(database.queued).toEqual([]);
@@ -2659,5 +2673,219 @@ describe("a voice channel that the session's people have left", () => {
         await stored(2);
       });
     });
+  });
+});
+
+describe.each([
+  ["RECORDINGS_DIR", "RECORDINGS_FALLBACK_DIR"],
+  ["RECORDINGS_FALLBACK_DIR", "RECORDINGS_DIR"],
+])("a session in %s while %s is broken", (own, setting) => {
+  let other: string;
+  let otherSession: string;
+
+  beforeEach(async () => {
+    other = await mkdtemp(path.join(tmpdir(), "broken-folder-"));
+    otherSession = path.join(other, GUILD, SESSION);
+    await mkdir(otherSession, { recursive: true });
+    vi.stubEnv(own, root);
+    vi.stubEnv(setting, other);
+  });
+  afterEach(async () => {
+    breakFolder(null);
+    await chmod(otherSession, 0o700).catch(() => {});
+    await rm(other, { recursive: true, force: true });
+  });
+
+  const kinds: [string, () => Promise<void>][] = [
+    [
+      "can't be read (EACCES)",
+      async () => {
+        await mkdir(otherSession, { recursive: true });
+        await chmod(otherSession, 0o000);
+      },
+    ],
+    [
+      "is a file (ENOTDIR)",
+      async () => {
+        await rm(other, { recursive: true });
+        await writeFile(other, "");
+      },
+    ],
+    ["gives I/O errors", async () => breakFolder(other)],
+    [
+      "never answers",
+      async () => {
+        breakFolder(other, "hangs");
+        await lookAtDisks();
+      },
+    ],
+  ];
+
+  describe.each(kinds)("because it %s", (_kind, breakIt) => {
+    // Without holding up anything, and with one thread at most that waits.
+    afterEach(() => {
+      expect(broken.heldUp).toBe(0);
+      expect(broken.waiting.length).toBeLessThanOrEqual(1);
+    });
+
+    it("is closed by /stop", async () => {
+      await say(ALICE);
+      await breakIt();
+      await runStop();
+      await until(() => database.status === "transcribing");
+      expect(database.queued).toEqual([ALICE]);
+      expect(await clearedAway()).toBe(true);
+    });
+
+    it("goes on after a restart", async () => {
+      await say(ALICE);
+      await finish(getActiveSession(GUILD)!.suspend());
+      restartProcess();
+      await breakIt();
+      const { retries } = await finish(recoverSessions(client));
+      await until(() => getActiveSession(GUILD) !== null);
+      await finish(retries);
+      expect(database.status).toBe("recording");
+    });
+
+    it("has its clips saved by the pass once it is closed", async () => {
+      database.uploadsFail = true;
+      await say(ALICE);
+      await runStop();
+      await until(() => database.status !== "recording" && !getActiveSession(GUILD));
+      database.uploadsFail = false;
+      await breakIt();
+      await finish(retryUnsavedClips([other, root]));
+      expect(database.queued).toEqual([ALICE]);
+      expect(await clearedAway()).toBe(true);
+    });
+  });
+
+  it("waits rather than record on when its own folder takes no notes", async () => {
+    await say(ALICE);
+    database.down = true;
+    breakFolder(null);
+    await mkdir(path.join(sessionDir, "stopped.json"));
+    await runStop();
+    expect(await readdir(otherSession)).toContain("stopped.json");
+    // This process knows where the note went, though the own folder is fine again.
+    await rm(path.join(sessionDir, "stopped.json"), { recursive: true });
+    breakFolder(other);
+    expect(() => readStopMark(sessionDir)).toThrow("EIO");
+    breakFolder(null);
+    expect(readStopMark(sessionDir)).not.toBeNull();
+    database.down = false;
+  });
+});
+
+const filesIn = async (folder: string) =>
+  (await readdir(path.join(sessionDir, folder)).catch(() => []))
+    .map((file) => path.extname(file))
+    .toSorted();
+
+// It works, as a full journal or a busy network disk does: only what is written out waits.
+describe("a disk that takes long to flush a file", () => {
+  afterEach(() => {
+    disk.slow = false;
+    for (const flushed of disk.flushes.splice(0)) flushed();
+  });
+
+  it.each([
+    [8, "there"],
+    [8, "away"],
+    [20, "away"],
+  ])(
+    "costs no clip and holds up no /stop when that takes %s seconds, with the database %s",
+    async (seconds, where) => {
+      const end = realNow() + seconds * 1_000;
+      disk.slow = true;
+      const away = where === "away";
+      database.down = away;
+      // As at a /start, and every 5 minutes.
+      const testing = findRecordingsDir(GUILD);
+      let clips = 0;
+      while (realNow() < end) {
+        await say(ALICE);
+        clips++;
+        await lookAtDisks();
+        expect(isSilent(root)).toBe(false);
+        // Saved at once, or noted whose it is.
+        if (away) {
+          const kinds = [".json", ".ogg"].flatMap((kind) =>
+            Array.from({ length: clips }, () => kind),
+          );
+          expect(await filesIn("clips")).toEqual(kinds);
+        } else await stored(clips);
+        await sleep(400);
+      }
+      expect(clips).toBeGreaterThan(seconds);
+      database.down = false;
+      const stopping = realNow();
+      await runStop();
+      await finishClosing();
+      expect(realNow() - stopping).toBeLessThan(5_000);
+      // Which the disk has still not flushed.
+      expect(disk.flushes.length).toBeGreaterThan(0);
+      expect(database.queued).toHaveLength(clips);
+      expect(await filesIn("unusable")).toEqual([]);
+      disk.slow = false;
+      for (const flushed of disk.flushes.splice(0)) flushed();
+      expect(await testing).not.toBeNull();
+    },
+    60_000,
+  );
+});
+
+const finishClosing = () => until(() => database.status === "transcribing");
+
+describe("a clip on a disk that doesn't answer for a while", () => {
+  let answer: () => void;
+  const hang = async () => {
+    const answering = Promise.withResolvers<void>();
+    answer = answering.resolve;
+    await lookAtDisks(() => answering.promise);
+  };
+  afterEach(() => answer());
+
+  it("is the session's after a crash, though the database never heard of it", async () => {
+    await hang();
+    database.down = true;
+    await say(ALICE);
+    expect(await filesIn("clips")).toEqual([".ogg"]);
+    answer();
+    await untilAnswering(root);
+    await vi.waitFor(async () => expect(await filesIn("clips")).toEqual([".json", ".ogg"]));
+    // Dies here.
+    getActiveSession(GUILD)!
+      .suspend()
+      .catch(() => {});
+    restartProcess();
+    database.down = false;
+    const { retries } = await finish(recoverSessions(client));
+    await until(() => database.queued.length === 1);
+    await finish(retries);
+    expect(await filesIn("unusable")).toEqual([]);
+  });
+
+  it("is saved once the disk answers, while the session goes on", async () => {
+    await hang();
+    await say(ALICE);
+    await say(ALICE);
+    expect(database.queued).toEqual([]);
+    answer();
+    await stored(2);
+    expect(database.status).toBe("recording");
+    expect(getActiveSession(GUILD)).not.toBeNull();
+  });
+
+  it("is saved at the end of the session when that comes first", async () => {
+    await hang();
+    await say(ALICE);
+    const stopped = runStop();
+    await sleep(100);
+    answer();
+    await stopped;
+    await finishClosing();
+    expect(database.queued).toEqual([ALICE]);
   });
 });

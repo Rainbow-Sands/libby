@@ -6,7 +6,6 @@ import {
   type VoiceBasedChannel,
   type VoiceState,
 } from "discord.js";
-import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   failProcessingRun,
@@ -19,6 +18,7 @@ import {
   storedErrorMessage,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
+import { readdir } from "./disk.ts";
 import { attachRecordingSession } from "./session.ts";
 import {
   addUnfinishedShutdown,
@@ -62,7 +62,7 @@ import { removeRestartNote } from "./restart-note.ts";
 import { noteRemovedClips } from "./removed-clips.ts";
 import { readWaiting } from "./waiting-note.ts";
 import { listEarlierPeople, listStrangersClips, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
-import { recordingsDir } from "./recordings-dir.ts";
+import { recordingsDirs } from "./recordings-dir.ts";
 import { loadRecordingControl, recordingControlCheck } from "./commands/recording-control.ts";
 import { noteUnusedClips, type ClosedSessionDir } from "./unused-clips.ts";
 import {
@@ -105,7 +105,8 @@ const MAX_AWAY_MS = DEFAULT_VOICE_CONNECTION_TIMINGS.maxOutageMs;
 
 export interface RecoverSessionsOptions {
   retryDelaysMs?: readonly number[];
-  recordingsDir?: string;
+  // Every place that sessions may be in.
+  recordingsDir?: string | readonly string[];
 }
 
 export interface RecoveryResult {
@@ -823,10 +824,15 @@ async function retrySession(
 // before the guild's own sessions are recovered, so a session recovery closes
 // meanwhile is left to recovery. Only sessions whose row says they no longer
 // record are listed.
-async function listClosedSessionDirs(guildId: string, root: string): Promise<ClosedSessionDir[]> {
+async function listClosedSessionDirs(
+  guildId: string,
+  roots: readonly string[],
+): Promise<ClosedSessionDir[]> {
   try {
-    const names = await readdir(path.join(root, guildId)).catch(() => []);
-    return await getClosedSessionDirs(guildId, names);
+    const names = await Promise.all(
+      roots.map((root) => readdir(path.join(root, guildId)).catch(() => [])),
+    );
+    return await getClosedSessionDirs(guildId, [...new Set(names.flat())]);
   } catch (error) {
     console.error(`[recovery] could not list clips of closed sessions in ${guildId}:`, error);
     return [];
@@ -909,17 +915,18 @@ export async function recoverSessions(
   bot: Client,
   {
     retryDelaysMs = RETRY_DELAYS_MS,
-    recordingsDir: root = recordingsDir(),
+    recordingsDir: recordings = recordingsDirs(),
   }: RecoverSessionsOptions = {},
 ): Promise<RecoveryResult> {
   console.log("Recovering active sessions from Postgres.");
-  const retries: Promise<void>[] = [clearDeletedSessions(root)];
+  const roots = [recordings].flat();
+  const retries: Promise<void>[] = roots.map(clearDeletedSessions);
 
   // Resolves to what is left to do for the guild; until that is done Libby may
   // still rejoin voice. Never rejects.
   const recoverGuild = async (guild: Guild): Promise<Promise<void>[]> => {
     const left: Promise<void>[] = [];
-    const closed = await listClosedSessionDirs(guild.id, root);
+    const closed = await listClosedSessionDirs(guild.id, roots);
     if (closed.length) left.push(clearClosedSessionClips(closed));
     let sessions: RecoverableSession[] | null = null;
     try {

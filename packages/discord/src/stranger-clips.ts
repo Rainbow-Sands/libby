@@ -1,5 +1,5 @@
-import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { readFileSync, rmSync } from "./disk.ts";
 import { replaceNote } from "./removed-clips.ts";
 import { msSinceShared, sharedMoment, type SharedMoment } from "./time-passed.ts";
 

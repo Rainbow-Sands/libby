@@ -19,6 +19,11 @@ root `AGENTS.md` for workspace-wide conventions.
   saying so in its notice.
 - `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
 - `unused-clips.ts` — tells the database which clips are in `unusable/`.
+- `recordings-dir.ts` — the folders recordings may be in: `RECORDINGS_DIR` and the fallback.
+- `folder-choice.ts` — which of them takes a new recording.
+- `disk.ts` — every file call in them, so that a disk that hangs can't stop the bot.
+- `note-places.ts` — a session's notes, which may be in either folder.
+- `recordings-check.ts` — says on the failures page when that folder is in trouble.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
   choice, conversation and message-splitting rules, unit tested) and
@@ -324,6 +329,24 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   channel and that there is room (`whyNotJoinable`). It never refuses what might
   work: it skips the check when her permissions aren't known or the gateway is
   down.
+- `/start` records in `RECORDINGS_DIR` as long as a real write there works, tried a few
+  times (`pickRecordingsDir`), else in the fallback folder, which a new container loses. A disk that takes the
+  file but is slow to flush it never refuses a `/start`: only a quicker fallback goes before it. A
+  session's clips stay in the folder it began in. Whatever looks for sessions, clips or
+  notes looks in every one of `recordingsDirs()`. When a session's own disk refuses
+  `stopped.json`, `stop-asked.json`, `failed-start.json` or `removed-clips.json`, the note goes to the same
+  place in the other folder, and a note in either counts (`note-places.ts`). Only the session's own folder may
+  hold things up: when just the other one can't be read, it has no note, unless this process wrote one there
+  or the own folder takes none.
+  `checkRecordingsFolder` keeps the entry on the failures page until no clip waits in the
+  fallback folder any more, and never takes it away because a check failed to run.
+- Never import `node:fs` for anything in a recordings folder: use `disk.ts`, also through
+  `saveClip` for what the worker package does with a clip. It looks at each folder every 10 seconds. While a look has
+  had no answer for 2 seconds, every call there fails at once, so a disk that hangs reads like one that fails to say.
+  Only the look may decide that, never a call that writes something out: on a slow disk a flush can take a minute while all
+  else works, and refusing that would lose clips. Flushes have a place of their own beside the few other calls at once.
+- A sidecar that the disk refuses is kept in memory (`unwritten` in `clip-files.ts`), counts like one on the disk
+  and is written once the disk takes it. A clip that couldn't be read when it ended is saved once it can (`saveLater`).
 - Nobody is told that Libby records before she is in voice. The session is active
   from `attachRecordingSession` on, with `inVoice` false until the supervisor's
   `onJoined`, which also sets `startedAt` (the next heartbeat saves it). `/start` waits for `joined`

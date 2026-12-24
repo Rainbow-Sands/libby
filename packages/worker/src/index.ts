@@ -13,5 +13,6 @@ export {
   requestTranscriptRegeneration,
   requestWorldUpdateRetry,
   startRecordingSession,
+  type ClipRetryOptions,
 } from "./pipeline.ts";
 export type { SegmentRef } from "./types.ts";

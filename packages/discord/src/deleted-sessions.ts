@@ -1,6 +1,7 @@
-import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { getDeletedSessionIds } from "@rainbot/db";
+import { readdir, rm } from "./disk.ts";
+import { forgetUnwrittenSidecars } from "./clip-files.ts";
 import { getActiveSessions } from "./recording.ts";
 
 // Deletes what is left on disk of sessions someone deleted. Only a session
@@ -14,7 +15,9 @@ export async function clearDeletedSessions(root: string): Promise<void> {
       const names = await readdir(path.join(root, guildId)).catch(() => []);
       for (const sessionId of await getDeletedSessionIds(names)) {
         if (getActiveSessions().some((session) => session.sessionId === sessionId)) continue;
-        await rm(path.join(root, guildId, sessionId), { recursive: true, force: true });
+        const sessionDir = path.join(root, guildId, sessionId);
+        await rm(sessionDir, { recursive: true, force: true });
+        forgetUnwrittenSidecars(sessionDir);
         console.log(`[clips] removed the clips of deleted session ${sessionId}`);
       }
     } catch (error) {

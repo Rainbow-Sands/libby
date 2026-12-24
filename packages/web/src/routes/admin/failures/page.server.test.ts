@@ -37,6 +37,7 @@ const db = vi.hoisted(() => ({
   markUnusedClipsHandled: vi.fn(),
   reopenUnusedClips: vi.fn(),
   listStorageOutages: vi.fn(),
+  getRecorderProblem: vi.fn(),
   maxHoldText: () => "7 days",
   restartStuckRun: vi.fn(),
   restartStoppedWork: vi.fn(),
@@ -103,6 +104,7 @@ beforeEach(() => {
   db.listUnusedClips.mockResolvedValue([]);
   db.listUndeletedClips.mockResolvedValue([]);
   db.listStorageOutages.mockResolvedValue([]);
+  db.getRecorderProblem.mockResolvedValue(null);
 });
 
 describe("admin failures page", () => {
@@ -1352,4 +1354,20 @@ describe("clips Libby can't delete", () => {
     await actions.reopen(event(ADMIN, form));
     expect(db.reopenUndeletedClips).toHaveBeenCalledExactlyOnceWith("s1");
   });
+});
+
+it("counts trouble with the recordings folder, which nobody can mark handled", async () => {
+  const problem = {
+    kind: "recordings-folder",
+    state: "fallback",
+    since: new Date(),
+    checkedAt: new Date(),
+  };
+  db.getRecorderProblem.mockResolvedValue(problem);
+  const open = (await load(event(ADMIN)))!;
+  expect(open.recordingsFolder).toEqual(problem);
+  expect(open.counts).toEqual({ open: 1, handled: 0, all: 1 });
+  const handled = (await load(event(ADMIN, {}, "?show=handled")))!;
+  expect(handled.recordingsFolder).toBeNull();
+  expect(handled.counts.handled).toBe(0);
 });

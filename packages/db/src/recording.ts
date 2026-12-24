@@ -1033,6 +1033,16 @@ export async function getClosedSessionDirs(
     );
 }
 
+// Which of these sessions the database has.
+export async function getKnownSessionIds(sessionIds: readonly string[]): Promise<string[]> {
+  if (!sessionIds.length) return [];
+  const rows = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(inArray(sessions.id, [...sessionIds]));
+  return rows.map(({ id }) => id);
+}
+
 // Whether another bot process is recording the session: it beat after this
 // process started, and lately. Both times are the database's, as the clocks of
 // two machines may differ. A recording that hasn't beaten since then isn't seen.

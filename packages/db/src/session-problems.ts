@@ -29,6 +29,7 @@ import {
   sessionSpeakers,
   sessions,
   stoppedCampaignWork,
+  recorderProblems,
   storageOutages,
   unusedClips,
   users,
@@ -595,6 +596,7 @@ export function openSessionProblemsCountQuery(): SQL {
       + (select count(*) from ${unusedClips} where ${unusedClips.clips} > 0 and ${unusedClips.handledAt} is null)
       + (select count(*) from (${openUndeletedClipsSql()}) undeleted)
       + (select count(*) from storage_away)
+      + (select count(*) from ${recorderProblems})
       + (select count(*) from (${stoppedWorkQuery()}) stopped_work)
     )::int as count
   `;
