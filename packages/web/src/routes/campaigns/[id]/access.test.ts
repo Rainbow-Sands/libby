@@ -36,6 +36,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       billingHold: null,
     })),
     getWorldSummary: vi.fn(async () => []),
+    listSilentRecordings: vi.fn(async () => new Map()),
     getLatestRunErrors: vi.fn(async () => new Map()),
     getClipFailures: vi.fn(async () => undefined),
     getFailedSessionClips: vi.fn(async () => ({
@@ -342,6 +343,22 @@ describe("campaign home", () => {
     expect((await homeFor(PLAYER)).canIngest).toBe(true);
     expect((await homeFor(ADMIN)).canIngest).toBe(false);
   });
+
+  it.each([DM, PLAYER, ADMIN])(
+    "names the files without speech under a session for %s",
+    async (user) => {
+      const silent = {
+        total: 2,
+        players: [{ username: "Morgan", silent: 1, of: 1 }],
+        nobody: false,
+        tookTrialSlot: true,
+      };
+      vi.spyOn(db, "listSilentRecordings").mockResolvedValueOnce(new Map([["s1", silent]]));
+      expect(await homeFor(user)).toMatchObject({
+        silentRecordings: { s1: "Libby couldn't hear anyone in \u2068Morgan\u2069's recording." },
+      });
+    },
+  );
 
   it.each([DM, PLAYER])("opens for %s when billing can't be read", async (user) => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});

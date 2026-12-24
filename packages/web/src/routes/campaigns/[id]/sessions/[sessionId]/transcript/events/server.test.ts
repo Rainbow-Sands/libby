@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TranscriptLine } from "@rainbot/db";
+import type { TranscriptLine, SilentRecordings } from "@rainbot/db";
 import {
   ADMIN,
   CAMPAIGN,
@@ -26,6 +26,7 @@ const live = vi.hoisted(() => ({
   recordingDoubt: null as "silent" | "voice_lost" | null,
   regeneration: null as { kind: string; step: string; startedAt: Date } | null,
   sessionCampaign: "",
+  silent: null as SilentRecordings | null,
 }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
@@ -39,6 +40,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       { userId: "player", username: "player", characterName: "Bramble" },
     ]),
     getRoomProgress: vi.fn(async () => null),
+    getSilentRecordings: vi.fn(async () => live.silent),
     getSessionProgress: vi.fn(async () =>
       live.status
         ? {
@@ -160,6 +162,13 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+const silent = (n: number) => ({
+  total: 3,
+  players: [{ username: "Pip", silent: n, of: 3 }],
+  nobody: false,
+  tookTrialSlot: true,
 });
 
 describe("GET transcript/events: access", () => {
@@ -444,6 +453,48 @@ describe("GET transcript/events: events", () => {
     });
     expect(parse(await next())).toEqual({ event: "complete", data: { status: "done" } });
     expect(await next()).toBe("<closed>");
+  });
+
+  it("reports the files without speech of a per-player upload, once each time they change", async () => {
+    live.silent = silent(1);
+    const { next } = await stream(PLAYER);
+    const seen: unknown[] = [];
+    for (let i = 0; i < 24; i++) {
+      if (i === 12) live.silent = silent(2);
+      const text = await next();
+      if (text.includes("event: silent")) seen.push(parse(text));
+    }
+    live.silent = null;
+    expect(seen).toEqual([
+      { event: "silent", data: silent(1) },
+      { event: "silent", data: silent(2) },
+    ]);
+  });
+
+  it("reports a file found without speech just before the session finished", async () => {
+    live.silent = { total: 3, players: [], nobody: false, tookTrialSlot: true };
+    const { next } = await stream(PLAYER);
+    const seen: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const text = await next();
+      if (text === "<closed>") break;
+      if (!text.startsWith("event:")) continue;
+      seen.push(text.includes("event: silent") ? JSON.stringify(parse(text).data) : "");
+      if (text.includes("event: status")) {
+        live.silent = silent(1);
+        live.status = "done";
+      }
+    }
+    live.silent = null;
+    expect(seen).toContain(JSON.stringify(silent(1)));
+  });
+
+  it("asks for them once when the session isn't a per-player upload", async () => {
+    const { getSilentRecordings } = await import("@rainbot/db");
+    vi.mocked(getSilentRecordings).mockClear();
+    const { next } = await stream(PLAYER);
+    for (let i = 0; i < 20; i++) await next();
+    expect(getSilentRecordings).toHaveBeenCalledOnce();
   });
 
   it("ends at the first poll when the session is gone", async () => {

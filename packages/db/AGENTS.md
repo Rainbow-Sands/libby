@@ -211,7 +211,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   that ffmpeg broke on at every try (`TRACK_BREAKS_FFMPEG`), since a newer ffmpeg may get through it;
   but such a track never keeps a finished session from being transcribed again. Startup
   reconciliation and `restartStuckRun` queue a waiting track's split again
-  rather than writing it off.
+  rather than writing it off. A track that was cut but gave no clips is one in which
+  Libby couldn't hear anyone (`getSilentRecordings`, `listSilentRecordings`): the
+  session's page and the campaign's list name its player, or say "any of the
+  recordings" when the finished session has no lines from its other files either and
+  none of them failed (`nobody`). It is no gap, and nothing can run it again.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
   A run that went back for new names keeps the recap it had written;
   when a step it repeats then fails for good, `failProcessingRun` publishes

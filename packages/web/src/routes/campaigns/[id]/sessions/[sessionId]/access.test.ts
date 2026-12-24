@@ -63,6 +63,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     listSpellingFixes: vi.fn(async () => []),
     getSessionDeletionPlan: vi.fn(async () => ({ refusal: null, rollback: null })),
     getRoomProgress: vi.fn(async () => null),
+    getSilentRecordings: vi.fn(async () => null),
   };
 });
 

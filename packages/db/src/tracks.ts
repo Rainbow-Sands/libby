@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, sql, type SQL } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { STORAGE_WAIT_REASON } from "./domain.ts";
 import {
@@ -13,6 +13,7 @@ import {
 import { waitingTrackSplitJobId } from "./processing-state.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
+import { transcriptSilentSql } from "./silent-transcript.ts";
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
 import {
@@ -410,4 +411,90 @@ export async function waitingTracks(
       ),
     );
   return rows;
+}
+
+// The files of a per-player upload that gave no clips, so nothing of them is in the
+// transcript: Libby found nothing in them loud enough to be speech.
+export interface SilentRecordings {
+  // How many files the session was uploaded with.
+  total: number;
+  // Whose they are, in the order uploaded, by the name each had then: how many of the
+  // player's files are silent, of how many. Players with one name are counted together,
+  // since no reader could tell them apart. Those without a name aren't.
+  players: { username: string | null; silent: number; of: number }[];
+  // The session finished, and she heard nobody in the other files either: each was searched,
+  // and all of their clips were transcribed, without a line. Never while one failed or
+  // still waits, since that is another reason for a file to be missing.
+  nobody: boolean;
+  // Whether it counts as one of the DM's free trial sessions now (trialSessionsUsedSql):
+  // Libby asked a model something for it, and it hasn't failed.
+  tookTrialSlot: boolean;
+}
+
+// Null for a session that isn't a per-player upload; no players when Libby heard
+// someone in every file she has searched so far.
+export async function getSilentRecordings(sessionId: string): Promise<SilentRecordings | null> {
+  return (await readSilentRecordings(sql`${sessions.id} = ${sessionId}`)).get(sessionId) ?? null;
+}
+
+// Those of a campaign's sessions that have any, by session.
+export async function listSilentRecordings(
+  campaignId: string,
+): Promise<Map<string, SilentRecordings>> {
+  const all = await readSilentRecordings(sql`${sessions.campaignId} = ${campaignId}`);
+  return new Map([...all].filter(([, { players }]) => players.length > 0));
+}
+
+async function readSilentRecordings(where: SQL): Promise<Map<string, SilentRecordings>> {
+  const track = sessionSegments;
+  // Subqueries that give one value are looked up for each row by the primary key. As an
+  // EXISTS or a join, Postgres may read the clips of every campaign instead.
+  //
+  // Only a track that was searched is "discarded": one that waits is "recording", and one
+  // that is gone, unreadable or was never cut is "failed". What became of its clips since
+  // doesn't matter, for their rows stay. The first one is always 00001.
+  const silent = sql`${track.audioStatus} = 'discarded' and (
+    select "clip"."segment_id" from ${track} "clip"
+    where "clip"."session_id" = ${track.sessionId}
+      and "clip"."segment_id" = ${track.segmentId} || '-00001') is null`;
+  const allWithoutWords = sql`(select bool_and(case when "part"."segment_id" ~ '^track-[0-9]+$'
+      then "part"."audio_status" = 'discarded'
+      else "part"."audio_status" = 'ready'
+        and "part"."transcription_status" is not distinct from 'completed'
+        and "part"."transcript" is null end)
+    from ${track} "part" where "part"."session_id" = ${sessions.id})`;
+  const rows = await db
+    .select({
+      sessionId: sessions.id,
+      username: track.username,
+      silent: sql<number>`(count(*) filter (where ${silent}))::int`,
+      of: sql<number>`count(*)::int`,
+      nobody: sql<boolean>`case when ${sessions.status} = 'done' and ${transcriptSilentSql()}
+        then ${allWithoutWords} else false end`,
+      tookTrialSlot: sql<boolean>`(${sessions.billingBasis} is not null
+        and ${sessions.status} <> 'failed')`,
+    })
+    .from(track)
+    .innerJoin(sessions, eq(sessions.id, track.sessionId))
+    .where(
+      and(
+        sql`${track.sessionId} = any(array(select ${sessions.id} from ${sessions}
+          where ${where} and ${sessions.source} = 'tracks'))`,
+        sql`${track.segmentId} ~ '^track-[0-9]+$'`,
+      ),
+    )
+    .groupBy(
+      sessions.id,
+      track.username,
+      sql`case when ${track.username} is null then ${track.userId} end`,
+    )
+    .orderBy(sql`min(${track.segmentId})`);
+  const found = new Map<string, SilentRecordings>();
+  for (const { sessionId, nobody, tookTrialSlot, ...player } of rows) {
+    const session = found.get(sessionId) ?? { total: 0, players: [], nobody, tookTrialSlot };
+    session.total += player.of;
+    if (player.silent > 0) session.players.push(player);
+    found.set(sessionId, session);
+  }
+  return found;
 }

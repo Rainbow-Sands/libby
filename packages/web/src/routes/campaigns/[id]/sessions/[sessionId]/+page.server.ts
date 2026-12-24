@@ -23,6 +23,7 @@ import {
   getSessionRecapLinks,
   getSessionWorldChanges,
   getClipFailures,
+  getSilentRecordings,
   getTranscriptGapSummary,
   getUnusedClips,
   getWorldSummary,
@@ -44,6 +45,7 @@ import {
   requestWorldUpdateRetry,
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
+import { silentRecordingsAdvice } from "$lib/silent-recordings";
 import { ifNoneWorks, unsplitTracksConfirm } from "$lib/transcript-gaps";
 import { requireCampaignManager } from "$lib/server/campaign-access";
 import {
@@ -196,6 +198,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       worldRetryNote: null,
       failedRegeneration: null,
       transcriptGaps: null,
+      silentRecordings: null,
+      silentAdvice: null,
       unusedClips: null,
       roomProgress: null,
       billingLink: null,
@@ -239,6 +243,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     worldAfterRegeneration,
     deletionPlan,
     roomProgress,
+    silentRecordings,
     billing,
   ] = await Promise.all([
     canRegenerate && finished ? countFailedTranscriptions(session.id) : 0,
@@ -277,6 +282,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       : null,
     canDelete ? getSessionDeletionPlan(params.id, session.id) : null,
     getRoomProgress(session.id),
+    getSilentRecordings(session.id),
     // Where to end a wait for billing, for a session that is waiting or may
     // start to while the page is open.
     session.waitingFor || !finished || session.regeneration
@@ -302,6 +308,17 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         )
       : null,
   ]);
+
+  const silent = silentRecordings?.players.length ? silentRecordings : null;
+  // To upload its recordings again, louder, someone must be able to upload to the
+  // campaign, delete this session now, and have Libby work on the new one.
+  const uploadAgain =
+    silent && access.isMember && deletionPlan && !deletionPlan.refusal
+      ? await getCampaignDmState(params.id).catch((cause: unknown) => {
+          console.error(`Could not read billing for campaign ${params.id}:`, cause);
+          return null;
+        })
+      : null;
 
   const kept = keptOf(session);
   // A later session may have got in between the two reads.
@@ -380,6 +397,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         ? transcriptGaps
         : null,
     unusedClips,
+    silentRecordings: silent,
+    silentAdvice:
+      silent && uploadAgain?.canRun
+        ? silentRecordingsAdvice(silent, { onTrial: uploadAgain.onTrial })
+        : null,
     roomProgress,
     billingLink: billing?.link ?? null,
     billingAdmin: billing?.admin ?? null,

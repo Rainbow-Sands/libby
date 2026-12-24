@@ -218,7 +218,7 @@ export function nothingLeftReason(tracks: GoneTrack[]): string {
   ].join(" ");
 }
 
-const NUMBERS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+export const NUMBERS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
 // Whose recordings a run tries again. `partly`: the player has others.
 function recordingsOf(tracks: { username: string | null; partly: boolean }[]): string {

@@ -28,6 +28,8 @@
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
+  import WithNames from "$lib/components/WithNames.svelte";
+  import { silentRecordingsNote } from "$lib/silent-recordings";
   import { keptTextNotes, missingAudioNote } from "$lib/transcript-gaps";
   import LocalTime from "$lib/components/LocalTime.svelte";
   import { formatDate, sameDay } from "$lib/dates";
@@ -139,6 +141,21 @@
   let hasLines = $derived("transcriptHasLines" in data.session && data.session.transcriptHasLines);
   let missingAudio = $derived(
     data.kept && missingAudioNote(data.transcriptGaps, data.unusedClips, data.kept),
+  );
+  // The files of a per-player upload in which Libby couldn't hear anyone, also as she finds
+  // them.
+  let streamedSilent = $state<{ session: string; value: PageData["silentRecordings"] } | null>(null);
+  let silentRecordings = $derived(
+    streamedSilent?.session === data.session.id ? streamedSilent.value : data.silentRecordings,
+  );
+  let silentNote = $derived(
+    silentRecordings?.players.length
+      ? silentRecordingsNote(silentRecordings, {
+          // As loaded with what is kept: the streamed status is ahead of it when she finishes.
+          status: data.session.status,
+          kept: data.kept,
+        })
+      : null,
   );
   let recordNote = $derived(leftOutNote("record", data.session.recordLeftOut));
   let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor, stalled));
@@ -315,12 +332,15 @@
     };
   };
 
-  function onTranscriptComplete(status: SessionStatus | null) {
+  async function onTranscriptComplete(status: SessionStatus | null) {
     streamedStatus = status;
     // Leaving the live page, stay on the transcript you were reading.
     if (inProgress) {
-      void goto("?tab=transcript", { replaceState: true, noScroll: true, invalidateAll: true });
-    } else if (status === "done") void invalidateAll();
+      await goto("?tab=transcript", { replaceState: true, noScroll: true, invalidateAll: true });
+    } else if (status === "done") await invalidateAll();
+    else return;
+    // What was just loaded is newer.
+    streamedSilent = null;
   }
 </script>
 
@@ -355,6 +375,16 @@
           ><path d="M9 6l6 6-6 6" /></svg
         >{/if}</a
     >
+  {/if}
+{/snippet}
+
+<!-- For a per-player upload: the files in which Libby couldn't hear anyone. -->
+{#snippet silentFiles()}
+  {#if silentNote}
+    <p class="partial" role="note">
+      <WithNames text={silentNote} />
+      {#if data.silentAdvice}<WithNames text={data.silentAdvice} />{/if}
+    </p>
   {/if}
 {/snippet}
 
@@ -689,6 +719,7 @@
         </span>
       {/if}
     </div>
+    {@render silentFiles()}
     <SessionTranscript
       campaignId={data.session.campaignId}
       sessionId={data.session.id}
@@ -707,6 +738,7 @@
         streamedAudioKept = { value: nowKept };
       }}
       onprogress={(progress) => (streamedProgress = progress)}
+      onsilent={(silent) => (streamedSilent = { session: data.session.id, value: silent })}
       oncomplete={onTranscriptComplete}
     />
   {:else if data.canViewDetails}
@@ -756,6 +788,8 @@
         {missingAudio}
       </p>
     {/if}
+
+    {@render silentFiles()}
 
     {#if data.session.worldLeftOut > 0}
       <p class="partial" role="note"><WorldKeepsVoice voices={data.session.worldLeftOut} /></p>
@@ -1281,6 +1315,8 @@
     margin: 0 0 1rem;
     padding: 0.5rem 0.75rem;
     font-size: 0.9rem;
+    /* Players' names can be one long word. */
+    overflow-wrap: anywhere;
     color: var(--ink-soft);
     background: var(--surface-sunken);
     border: 1px solid var(--edge);

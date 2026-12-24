@@ -18,6 +18,9 @@ const db = vi.hoisted(() => ({
   getWorldUpdateRetry: vi.fn(async () => null),
   getLatestRunError: vi.fn(),
   getRoomProgress: vi.fn(),
+  getSilentRecordings: vi.fn(),
+  getSessionDeletionPlan: vi.fn(),
+  canManageCampaign: vi.fn(() => true),
   getSessionDetail: vi.fn(),
   getSessionRecapLinks: vi.fn(),
   listCampaignRoster: vi.fn(),
@@ -107,6 +110,7 @@ beforeEach(() => {
   db.getCampaignMeta.mockResolvedValue(null);
   // Not a single-mic upload.
   db.getRoomProgress.mockResolvedValue(null);
+  db.getSilentRecordings.mockResolvedValue(null);
   db.countFailedTranscriptions.mockResolvedValue(2);
   db.getClipFailures.mockResolvedValue({
     retryableClips: 2,
@@ -686,5 +690,72 @@ describe("clips Libby couldn't use", () => {
     db.getCampaignDmState.mockRejectedValue(new Error("no billing here"));
     expect(await unusedFor(PLAYER, { status: "transcribing" })).toBeNull();
     expect(db.getUnusedClips).not.toHaveBeenCalled();
+  });
+});
+
+describe("files in which Libby couldn't hear anyone", () => {
+  const silent = {
+    total: 2,
+    players: [{ username: "Morgan", silent: 1, of: 1 }],
+    nobody: false,
+    tookTrialSlot: true,
+  };
+  const loaded = async (userId: string) =>
+    (await load(event(userId))) as { silentRecordings: unknown; silentAdvice: string | null };
+
+  beforeEach(() => {
+    db.getSilentRecordings.mockResolvedValue(silent);
+    db.getCampaignMeta.mockResolvedValue({ id: CAMPAIGN });
+    db.canManageCampaign.mockImplementation(
+      ((_meta: unknown, user: { id: string }) => user.id !== PLAYER) as never,
+    );
+    db.getSessionDeletionPlan.mockResolvedValue({
+      refusal: null,
+      unrecapped: null,
+      rollback: null,
+    });
+    db.getCampaignDmState.mockResolvedValue({ canRun: true, onTrial: false, pausedFor: null });
+  });
+
+  it("names them to everyone, and none when she heard someone in each", async () => {
+    for (const user of [DM, PLAYER, ADMIN]) {
+      expect((await loaded(user)).silentRecordings).toEqual(silent);
+    }
+    db.getSilentRecordings.mockResolvedValue({
+      total: 2,
+      players: [],
+      nobody: false,
+      tookTrialSlot: true,
+    });
+    expect(await loaded(DM)).toMatchObject({ silentRecordings: null, silentAdvice: null });
+  });
+
+  it("isn't in the public page's data", async () => {
+    const shared = await load(event(null));
+    expect(shared).toMatchObject({ silentRecordings: null, silentAdvice: null });
+    expect(JSON.stringify(shared)).not.toContain("Morgan");
+  });
+
+  it("says how to upload them again only to those who can upload and delete", async () => {
+    expect((await loaded(DM)).silentAdvice).toMatch(/^Play the file .* everything again\.$/);
+    expect((await loaded(PLAYER)).silentAdvice).toBeNull();
+    // A site admin outside the campaign can't upload to it.
+    expect((await loaded(ADMIN)).silentAdvice).toBeNull();
+  });
+
+  it("says it only while the session can be deleted", async () => {
+    db.getSessionDeletionPlan.mockResolvedValue({ refusal: "Libby is still working on this." });
+    expect((await loaded(DM)).silentAdvice).toBeNull();
+  });
+
+  it("says that it uses a free trial session, and nothing when it would only wait", async () => {
+    db.getCampaignDmState.mockResolvedValue({ canRun: true, onTrial: true, pausedFor: null });
+    expect((await loaded(DM)).silentAdvice).toContain("uses another free trial session.");
+    db.getCampaignDmState.mockResolvedValue({ canRun: false, onTrial: false, pausedFor: null });
+    expect((await loaded(DM)).silentAdvice).toBeNull();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getCampaignDmState.mockRejectedValue(new Error("db down"));
+    expect(await loaded(DM)).toMatchObject({ silentRecordings: silent, silentAdvice: null });
+    logged.mockRestore();
   });
 });
