@@ -436,7 +436,10 @@ describe("a track that ran into the time limit (Postgres)", () => {
     await reconcilePendingJobs();
     expect(await jobsOf(pip)).toHaveLength(2);
     expect((await run(runId)).status).toBe("transcribing");
-    // Listed for its long wait, but starting it again is refused.
+    expect(await listSessionProblems()).toEqual([]);
+    // Listed once the queue stands still, but starting it again is refused.
+    await db.execute(sql`update pgboss.job set started_on = now() - interval '4 hours',
+      completed_on = completed_on - interval '4 hours'`);
     const [problem] = await listSessionProblems();
     expect(await restartStuckRun(runId, problem!.at.getTime())).toEqual({ kind: "live-job" });
     expect(await getTrackSplitTarget(pip)).not.toBeNull();

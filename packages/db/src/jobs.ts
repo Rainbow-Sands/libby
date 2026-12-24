@@ -546,13 +546,37 @@ function liveJobSql(
       queues.map((name) => sql`${name}`),
       sql`, `,
     )})
-      and j.state < '${sql.raw(LIVE_JOB_STATE_BOUND)}'
+      and ${liveJobRowSql()}
       and j.data->>${key} is not null
+  )`;
+}
+
+// isLiveJob for the row in scope as `j`.
+const liveJobRowSql = () => sql`j.state < '${sql.raw(LIVE_JOB_STATE_BOUND)}'
       and (j.state in ('created', 'retry')
         or j.heartbeat_seconds is null
         or j.heartbeat_seconds = 0
         or coalesce(j.heartbeat_on, j.started_on) is null
-        or coalesce(j.heartbeat_on, j.started_on) > now() - j.heartbeat_seconds * interval '2 seconds')
+        or coalesce(j.heartbeat_on, j.started_on) > now() - j.heartbeat_seconds * interval '2 seconds')`;
+
+// Whether a live job is left to cut the track `segmentId` of the run `runId`
+// into clips. Reads the job table once per query, as liveRunJobSql does.
+export function liveTrackJobSql(runId: SQLWrapper, segmentId: SQLWrapper): SQL {
+  return sql`((${runId})::text, (${segmentId})::text) in (
+    select j.data->>'runId', j.data->>'segmentId' from ${sql.raw(PG_BOSS_SCHEMA)}.job j
+    where j.name in (${JOB_QUEUES.splitTrack}, ${JOB_QUEUES.splitTrackDead})
+      and ${liveJobRowSql()}
+      and j.data->>'runId' is not null and j.data->>'segmentId' is not null
+  )`;
+}
+
+// When a worker last started or finished cutting a track of any session, or
+// -infinity (least and greatest pass over a null).
+// pg-boss keeps finished jobs for days (startJobQueue).
+export function trackQueueMovedAtSql(): SQL {
+  return sql`(
+    select coalesce(max(greatest(j.started_on, j.completed_on)), '-infinity') from ${sql.raw(PG_BOSS_SCHEMA)}.job j
+    where j.name = ${JOB_QUEUES.splitTrack}
   )`;
 }
 

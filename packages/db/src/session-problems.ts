@@ -54,6 +54,7 @@ import {
   stalledRecordingSql,
   runActivitySql,
   runJobAliveSql,
+  trackWaitMovedAtSql,
 } from "./stuck-run-check.ts";
 import {
   audioBucketSql,
@@ -179,7 +180,7 @@ function epochMs(column: unknown) {
 //   of its clips has changed for STUCK_PROCESSING_MS (a regeneration of a
 //   finished session included; a room recording still finding its speakers,
 //   or a run held for the AI settings or a provider, only when no job for it
-//   is alive), the session is still closing STUCK_RECORDING_MS after it
+//   is alive; one whose tracks wait to be cut, only when that queue stands still), the session is still closing STUCK_RECORDING_MS after it
 //   started, or it is recording and nothing has shown it alive (no clip
 //   registered and no bot heartbeat) for recordingStallMs()
 //   (stalledRecordingSql); `at` is then the last sign of life.
@@ -196,7 +197,8 @@ function epochMs(column: unknown) {
 //
 // Some trouble comes back under the same run. A mark then no longer counts:
 // - stuck: the run moved after the mark (`at` is its last sign of life), so
-//   this is another stall than the one the admin saw;
+//   this is another stall than the one the admin saw. So it is when the queue
+//   its tracks wait in moved after the mark (trackWaitMovedAtSql);
 // - partial: a gap came in, was saved, or was tried again in vain after the mark.
 //   All of them belong to the run that made the transcript.
 function problemsQuery(options: { openOnly: boolean }) {
@@ -339,7 +341,7 @@ function problemsQuery(options: { openOnly: boolean }) {
     left join ${handledSessionProblems}
       on ${handledSessionProblems.runId} = p.run_id and ${handledSessionProblems.kind} = p.kind
         and case p.kind
-          when 'stuck' then ${handledSessionProblems.handledAt} >= p.at
+          when 'stuck' then ${handledSessionProblems.handledAt} >= greatest(p.at, ${trackWaitMovedAtSql()})
           when 'partial' then not ${gapsChangedSinceMarkSql(sql`p.session_id`)}
           else true
         end
@@ -885,7 +887,7 @@ export async function markSessionProblemHandled(
   const cameBack = {
     stuck: sql`${h.handledAt} < (
       select case when ${sessions.status} = 'recording' then ${recordingActivitySql()}
-        else ${runActivitySql()} end
+        else greatest(${runActivitySql()}, ${trackWaitMovedAtSql()}) end
       from ${r} join ${sessions} on ${sessions.activeRunId} = ${r.id} where ${r.id} = ${h.runId}
     )`,
     partial: gapsChangedSinceMarkSql(
