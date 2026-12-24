@@ -1,9 +1,15 @@
 import { inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { billingOverdueSql } from "./billing-wait-sql.ts";
-import { RUN_JOB_QUEUES, SPEAKER_DETECTION_QUEUES, liveRunJobSql } from "./jobs.ts";
+import {
+  RUN_JOB_QUEUES,
+  SPEAKER_DETECTION_QUEUES,
+  liveRunJobSql,
+  liveTrackJobSql,
+  trackQueueMovedAtSql,
+} from "./jobs.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
-import { STUCK_PROCESSING_MS } from "./stuck-times.ts";
+import { STUCK_PROCESSING_MS, TRACK_QUEUE_STILL_MS } from "./stuck-times.ts";
 import { barrierWaitingOnClipsSql, speakersPendingSql } from "./transcription.ts";
 
 // The one rule for when a session's active run has stopped, shared by the
@@ -27,6 +33,11 @@ import { barrierWaitingOnClipsSql, speakersPendingSql } from "./transcription.ts
 // after the same quiet spell with no live job for it: its job was lost, and
 // nothing will wake it. Its wait (waiting_for, waiting_since) is left as it
 // is, so the worker's give-up clock (heldTooLong) keeps counting.
+//
+// A run that waits only for uploaded tracks to be cut into clips may wait hours
+// for its turn behind other people's, and cutting one takes hours at most. It is
+// stuck once a track has no live job, or once no track of any session has been
+// started or finished for TRACK_QUEUE_STILL_MS: no worker runs, or every slot hangs.
 //
 // A run waiting for its DM's billing (billing_waiting_since) has no job on
 // purpose and may wait for months. It is stuck only if billing has been active
@@ -68,9 +79,37 @@ export function quietActiveRunSql(activityAt: SQL): SQL {
         and (${r.billingWaitingSince} is null or ${billingOverdueSql()})`;
 }
 
+// Whether the run in scope as processing_runs waits for uploaded tracks to be
+// cut, and for no clip: one that waits to be transcribed has a queue of its own.
+// (Or for clips the bot never saved, which have no job: trackWaitMovedAtSql.)
+function onlyTracksWaitSql(): SQL {
+  const r = processingRuns;
+  const seg = sessionSegments;
+  return sql`(${r.status} = 'transcribing'
+        and exists (select 1 from ${seg}
+          where ${seg.sessionId} = ${r.sessionId} and ${seg.audioStatus} = 'recording')
+        and not exists (select 1 from ${seg}
+          where ${seg.sessionId} = ${r.sessionId} and ${seg.audioStatus} = 'ready'
+            and not coalesce(${seg.transcriptionRunId} = ${r.id}
+              and ${seg.transcriptionStatus} in ('completed', 'failed'), false)))`;
+}
+
+// When the queue last moved that the run in scope as processing_runs waits in
+// for its tracks (onlyTracksWaitSql), each with a live job. Null for any other run,
+// and when the queue never moved.
+export function trackWaitMovedAtSql(): SQL {
+  const r = processingRuns;
+  const seg = sessionSegments;
+  return sql`(case when ${onlyTracksWaitSql()} and not exists (
+          select 1 from ${seg}
+          where ${seg.sessionId} = ${r.sessionId} and ${seg.audioStatus} = 'recording'
+            and not ${liveTrackJobSql(r.id, seg.segmentId)}
+        ) then ${trackQueueMovedAtSql()} end)`;
+}
+
 // Whether a quiet run (quietActiveRunSql) in scope as processing_runs still
 // has a job to finish or wake it, so it is not stuck. Reads pg-boss's job
-// table once per query (liveRunJobSql).
+// table once per query for each kind of job (liveRunJobSql).
 export function runJobAliveSql(): SQL {
   const r = processingRuns;
   return sql`(case
@@ -81,7 +120,9 @@ export function runJobAliveSql(): SQL {
           -- A run held for the AI settings, an AI service outage or a busy
           -- provider is on hold, not stuck, while a job is left to wake it.
           when ${r.waitingFor} is not null then ${liveRunJobSql(r.id, RUN_JOB_QUEUES)}
-          else false
+          -- So is one whose tracks wait their turn in a queue that moves.
+          else coalesce(${trackWaitMovedAtSql()}
+            > now() - make_interval(secs => ${TRACK_QUEUE_STILL_MS / 1000}), false)
         end)`;
 }
 
@@ -163,8 +204,8 @@ export function recordingDoubtSql(): SQL<RecordingDoubt | null> {
 //   lost job could explain it, the session is still closing
 //   STUCK_RECORDING_MS after it started, or it is recording and has stalled
 //   (stalledRecordingSql);
-// - 'check': its active run is quiet but speaker detection or a hold may
-//   still have a live job (runJobAliveSql), for runsWithoutLiveJob to say;
+// - 'check': its active run is quiet but speaker detection, a hold or its
+//   uncut tracks may still have a live job (runJobAliveSql), for runsWithoutLiveJob to say;
 // - null: it is moving, finished, or failed.
 // Reads the run's clips only for a session with an active run.
 export function stallSql(): SQL<"stuck" | "check" | null> {
@@ -179,7 +220,8 @@ export function stallSql(): SQL<"stuck" | "check" | null> {
       else (
         select case
           when not (${quietActiveRunSql(runActivitySql())}) then null
-          when ${r.status} = 'detecting' or ${r.waitingFor} is not null then 'check'
+          when ${r.status} = 'detecting' or ${r.waitingFor} is not null
+            or ${onlyTracksWaitSql()} then 'check'
           else 'stuck'
         end
         from ${r} where ${r.id} = ${s.activeRunId}

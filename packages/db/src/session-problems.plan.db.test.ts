@@ -144,12 +144,37 @@ async function jobScanRuns(query: SQL): Promise<number[]> {
 describe("the admin failures queries on a large install", () => {
   it("read pg-boss's job table at most once per query", async () => {
     await seedLargeInstall();
+    // A hundred quiet uploads wait for two tracks each to be cut, one in ten of
+    // them for one without a job, in a queue that still moves.
+    const uploaded = sql`i % ${ACTIVE} = 7`;
+    await db.execute(sql`
+      update processing_runs r set status = 'transcribing', finished_at = null
+      from generate_series(1, ${SESSIONS}) i where r.id = ${runId(sql`i`)} and ${uploaded}`);
+    await db.execute(sql`
+      update sessions s set status = 'transcribing', source = 'tracks', active_run_id = ${runId(sql`i`)}
+      from generate_series(1, ${SESSIONS}) i where s.id = 's' || i and ${uploaded}`);
+    await db.execute(sql`
+      insert into session_segments (session_id, segment_id, transcription_run_id, user_id, username,
+        audio_object_key, recorded_at, audio_status, updated_at)
+      select 's' || i, 'track-' || t, ${runId(sql`i`)}, 'u', 'u', 'audio/' || i,
+        '2026-01-01T20:00:00.000Z', 'recording', now() - interval '3 hours'
+      from generate_series(1, ${SESSIONS}) i cross join generate_series(1, 2) t where ${uploaded}`);
+    await db.execute(sql`
+      insert into pgboss.job (name, data, state, started_on, heartbeat_on, heartbeat_seconds, policy)
+      select ${JOB_QUEUES.splitTrack},
+        jsonb_build_object('runId', ${runId(sql`i`)}, 'segmentId', 'track-' || t),
+        (case when i = 7 then 'active' else 'created' end)::pgboss.job_state,
+        case when i = 7 then now() - interval '2 hours' end, case when i = 7 then now() end, 60, 'standard'
+      from generate_series(1, ${SESSIONS}) i cross join generate_series(1, 2) t
+      where ${uploaded} and not (t = 2 and i % ${10 * ACTIVE} = 7 + ${ACTIVE})`);
+    await db.execute(sql`analyze`);
 
     // The seed's held runs whose job was lost, and its pending world updates
     // (and newest sessions with none) of campaigns with no world job, are
     // stuck.
     const problems = await listSessionProblems();
     expect(problems.filter((problem) => problem.kind === "stuck").length).toBeGreaterThan(0);
+    expect(problems.filter((problem) => problem.step === "transcribing")).toHaveLength(10);
     const stuckWorld = await listStuckWorldUpdates();
     expect(stuckWorld.some((entry) => entry.stage === "pending")).toBe(true);
     expect(stuckWorld.some((entry) => entry.stage === "not-started")).toBe(true);

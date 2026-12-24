@@ -347,7 +347,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   session is, though the session stays `done`; a room recording still
   finding its speakers is stuck only when pg-boss also has no live
   speaker-detection job, `liveRunJobSql`, since detection writes
-  nothing while one attempt can take hours), plus marking them handled.
+  nothing while one attempt can take hours; an upload that waits only for its tracks
+  to be cut is stuck only when a track has no live job, or when no track of any
+  session was started or finished for `TRACK_QUEUE_STILL_MS`), plus marking them handled.
   Clips the Discord bot couldn't use are listed apart (`unused-clips.ts`).
   A finished session whose transcript or recap lacks the names Who's who has,
   with no run going, is listed as `names`, by its newest run: every rewrite
@@ -455,9 +457,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   pass the rows through `withStalls`, which gives each a `stalled` flag
   matching the failures page's stuck list. A quiet run with no hold is
   stalled outright, as is a session still closing `STUCK_RECORDING_MS`
-  after it started and a stalled recording (`stalledRecordingSql`). A quiet run that is held or finding speakers costs one
+  after it started and a stalled recording (`stalledRecordingSql`). A quiet run that is held, finding speakers or waiting for its tracks to be cut costs one
   batched `runsWithoutLiveJob` read of the job table (JIT off), and is
-  stalled when no job is live. A stalled session's `waitingFor` is null:
+  stalled when no job is live (or the tracks' queue stands still). A stalled session's `waitingFor` is null:
   nothing picks it back up until it is restarted. Pages with no such run
   never read the job table, and each answer is kept for a minute in one
   memo per process (`lostHolds`, which shares lookups still in flight), so
@@ -972,7 +974,7 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   handled, keyed by run and kind (`failed`, `partial`, `stuck`, `names`), so a later
   run that fails again is a new problem. A mark also stops counting when the
   trouble comes back under the same run: a stall counts as the one that was
-  marked only while the run hasn't moved since, and gaps only while none of them
+  marked only while the run, or the queue its tracks wait in, hasn't moved since, and gaps only while none of them
   came in, was saved or was tried again since (`gapsChangedSinceMarkSql`). `handled_world_updates` does the
   same for failed world updates, keyed by session with the update's
   `updated_at` at the time (`failed_at`): a retry that fails again moves
