@@ -74,6 +74,11 @@ for workspace-wide conventions.
   `worldRetryBlockedMessage`. The manage menu waits.
   `transcript/events` sends `regeneration` in its status events and stays
   open until the run ends, so the page follows it and reloads when it does.
+- `$lib/silent-recordings.ts` words the notice about a per-player upload's files in which
+  Libby couldn't hear anyone, for the session page (also live, by the stream's `silent`
+  event) and the campaign's list. A file may really have no speech, so it claims no
+  loss. What to do about it shows only to a member who can delete the session at
+  that moment, and only while Libby would work on a new upload.
 - A session Libby is holding, for the AI settings or a provider it can't
   reach, shows an "On hold" notice with the reason (`sessionWaitNotice` in
   `$lib/sessions`); the hold clears itself, so there is nothing to click.

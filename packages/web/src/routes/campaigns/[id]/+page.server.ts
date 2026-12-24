@@ -8,6 +8,7 @@ import {
   getWorldProgress,
   getCampaignDmState,
   getWorldSummary,
+  listSilentRecordings,
   listWorldSessions,
   nameKey,
   type WorldPageKind,
@@ -21,16 +22,18 @@ import {
 } from "$lib/server/session-failure";
 import { emptyWorldNote, worldBillingLink } from "$lib/server/world-empty";
 import { hasRecordedSession } from "$lib/sessions";
+import { silentRecordingsSummary } from "$lib/silent-recordings";
 import { campaignStanding } from "$lib/server/campaign-standing";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) throw redirect(303, loginHref(url));
 
-  const [access, campaign, world, dmState] = await Promise.all([
+  const [access, campaign, world, silent, dmState] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),
     getCampaignDetail(params.id),
     getWorldSummary(params.id),
+    listSilentRecordings(params.id),
     // Only for the banner about recaps: failing to read billing must not hide
     // the campaign, or the way to upload a session.
     getCampaignDmState(params.id).catch((cause: unknown) => {
@@ -108,6 +111,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   return {
     campaign,
     failures,
+    // The per-player uploads with files in which Libby couldn't hear anyone.
+    silentRecordings: Object.fromEntries(
+      [...silent].map(([id, recordings]) => [id, silentRecordingsSummary(recordings)]),
+    ),
     canIngest: access.isMember,
     standing,
     canManage,

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import type { AudioKept, RecordingDoubt, SessionWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
+  import type { AudioKept, RecordingDoubt, SessionWaitReason, RoomProgress, SessionRecap, SessionStatus, SilentRecordings } from "@rainbot/db";
   import { findHint, transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerColour, speakerSlots } from "$lib/speakers";
   import { formatDate } from "$lib/dates";
@@ -38,6 +38,7 @@
     voices = $bindable(0),
     onstatus,
     onprogress,
+    onsilent,
     oncomplete,
   }: {
     campaignId: string;
@@ -75,6 +76,8 @@
     ) => void;
     // A single-microphone upload's steps (see getRoomProgress).
     onprogress?: (progress: RoomProgress) => void;
+    // The files of a per-player upload in which she heard nobody so far.
+    onsilent?: (silent: SilentRecordings) => void;
     oncomplete: (status: SessionStatus | null) => void;
   } = $props();
 
@@ -774,6 +777,9 @@
     });
     source.addEventListener("progress", (event) => {
       onprogress?.(JSON.parse((event as MessageEvent<string>).data) as RoomProgress);
+    });
+    source.addEventListener("silent", (event) => {
+      onsilent?.(JSON.parse((event as MessageEvent<string>).data) as SilentRecordings);
     });
     source.addEventListener("complete", (event) => {
       const update = JSON.parse((event as MessageEvent<string>).data) as {

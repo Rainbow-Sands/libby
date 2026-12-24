@@ -159,6 +159,9 @@
                     <!-- On hold or waiting for a subscription, like the session page says. -->
                     <span class="on-hold" class:waiting={isBillingWait(session.waitingFor)}>{sessionWaitSummary(session.waitingFor, session.status, session.audioKept)}</span>
                   {/if}
+                  {#if state.phase !== "failed" && data.silentRecordings[session.id]}
+                    <span class="silent-files">{data.silentRecordings[session.id]}</span>
+                  {/if}
                 </span>
                 <span class="session-meta">
                   {#if state.phase !== "done" && state.phase !== "failed"}
@@ -390,6 +393,12 @@
   }
   .on-hold.waiting,
   .status.waiting {
+    color: var(--ink-soft);
+  }
+  .silent-files {
+    font-size: 0.88rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
     color: var(--ink-soft);
   }
   .failure {

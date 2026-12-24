@@ -10,7 +10,7 @@ import {
   reconcilePendingJobs,
   storeAggregatedTranscript,
 } from "./processing-runs.ts";
-import { processingRuns, sessionArtifacts, sessionSegments, sessions } from "./schema.ts";
+import { processingRuns, sessionArtifacts, sessionSegments, sessions, users } from "./schema.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
@@ -32,7 +32,9 @@ import {
   failTrackSplit,
   requeueTrackOverTime,
   waitTrackSplit,
+  getSilentRecordings,
   getTrackSplitTarget,
+  listSilentRecordings,
   listUnsplitTracks,
   type TrackClip,
 } from "./tracks.ts";
@@ -118,6 +120,87 @@ async function segmentsOf(sessionId: string) {
       where session_id = ${sessionId} order by segment_id`,
   );
 }
+
+const one = (username: string, silent = 1, of = 1) => ({ username, silent, of });
+
+describe("files in which Libby couldn't hear anyone (Postgres)", () => {
+  it("names a file only once it was searched and gave nothing", async () => {
+    const { sessionId, job } = await upload(["lyra", "pip", "quill", "rook", "sage", "tess"]);
+    const none = { total: 6, players: [] };
+    // All of them wait.
+    expect(await getSilentRecordings(sessionId)).toEqual(none);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await failTrackSplit(job("track-02"), "ffmpeg refused it");
+    await failTrackSplit(job("track-03"), TRACK_RECORDING_GONE);
+    await failTrackSplit(job("track-04"), TRACK_BREAKS_FFMPEG);
+    expect(await getSilentRecordings(sessionId)).toEqual(none);
+    await completeTrackSplit(job("track-05"), []);
+    expect(await getSilentRecordings(sessionId)).toEqual({ total: 6, players: [one("SAGE")] });
+    // Another one failed for good, which says nothing of what is in it.
+    await exhaustTrackSplit(job("track-06"));
+    expect(await getSilentRecordings(sessionId)).toEqual({ total: 6, players: [one("SAGE")] });
+
+    const { campaignId } = await session(sessionId);
+    const other = await upload();
+    expect([...(await listSilentRecordings(campaignId))]).toEqual([
+      [sessionId, { total: 6, players: [one("SAGE")] }],
+    ]);
+    expect((await listSilentRecordings((await session(other.sessionId)).campaignId)).size).toBe(0);
+  });
+
+  it("doesn't call a file silent whose clips have no words, expired or are gone", async () => {
+    vi.stubEnv("AUDIO_KEEP_DAYS", "30");
+    const { sessionId, job } = await upload(["lyra", "pip"]);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await completeTrackSplit(job("track-02"), [clip("track-02-00001", 3, 4)]);
+    await db.execute(sql`update session_segments set created_at = now() - interval '90 days',
+      transcript = null, error = ${clipAudioNotFound("gone")},
+      transcription_status = 'failed' where session_id = ${sessionId}
+      and segment_id like 'track-%-%'`);
+    expect(await getSilentRecordings(sessionId)).toEqual({ total: 2, players: [] });
+  });
+
+  it("says the same after Run again, and long after its files are gone", async () => {
+    const { sessionId, runId, job } = await upload(["lyra", "pip"]);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    await completeTrackSplit(job("track-02"), []);
+    const pip = { total: 2, players: [one("PIP")] };
+    await transcribeClip(sessionId, "track-01-00001");
+    await finishRun(sessionId, runId);
+    expect(await getSilentRecordings(sessionId)).toEqual(pip);
+    const refs = await getAudioSegmentRefs(sessionId);
+    await startTranscriptRegeneration(sessionId, refs);
+    expect(await getSilentRecordings(sessionId)).toEqual(pip);
+    await db.execute(sql`update session_segments set created_at = now() - interval '900 days'`);
+    expect(await getSilentRecordings(sessionId)).toEqual(pip);
+  });
+
+  it("keeps the name of the upload when the player is renamed or leaves the campaign", async () => {
+    const { sessionId, job } = await upload(["lyra", "pip"]);
+    await completeTrackSplit(job("track-02"), []);
+    await db.insert(users).values({ id: "pip", username: "Pippa" }).onConflictDoNothing();
+    await db.execute(sql`update users set username = 'Pippa' where id = 'pip'`);
+    await db.execute(sql`delete from campaign_members where user_id = 'pip'`);
+    expect((await getSilentRecordings(sessionId))!.players).toEqual([one("PIP")]);
+  });
+
+  it("counts a player's files, and those of players with one name together", async () => {
+    const { sessionId, job } = await upload(["lyra", "pip", "lyra", "Pip"]);
+    await completeTrackSplit(job("track-03"), []);
+    await completeTrackSplit(job("track-04"), []);
+    expect(await getSilentRecordings(sessionId)).toEqual({
+      total: 4,
+      players: [one("LYRA", 1, 2), one("PIP", 1, 2)],
+    });
+  });
+
+  it("has nothing to say of a recording by the bot", async () => {
+    const { sessionId, job } = await upload(["lyra"]);
+    await completeTrackSplit(job("track-01"), []);
+    await db.update(sessions).set({ source: "discord" }).where(eq(sessions.id, sessionId));
+    expect(await getSilentRecordings(sessionId)).toBeNull();
+  });
+});
 
 describe("per-player track uploads (Postgres)", () => {
   it("queues a split job per track and holds the run until every track is split", async () => {

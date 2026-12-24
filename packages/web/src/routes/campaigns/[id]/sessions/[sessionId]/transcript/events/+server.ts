@@ -6,6 +6,7 @@ import {
   getRoomProgress,
   getSessionDetail,
   getSessionProgress,
+  getSilentRecordings,
   listTranscribedSegments,
   transcriptLines,
   type TranscriptLine,
@@ -84,6 +85,9 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
       let lastRoomProgress = "";
       let tick = 0;
       let room = true;
+      let lastSilent = "";
+      let tracks = true;
+      let silentTick = 0;
 
       void (async () => {
         try {
@@ -147,6 +151,17 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
               if (roomProgress && serialized !== lastRoomProgress) {
                 lastRoomProgress = serialized;
                 controller.enqueue(event("progress", roomProgress));
+              }
+            }
+            // A per-player upload also reports the files without speech, as they are
+            // searched. Always when the status changes, so also before the stream ends.
+            if (tracks && (silentTick++ % 5 === 0 || current !== lastProgress)) {
+              const silent = await getSilentRecordings(session.id);
+              tracks = silent !== null;
+              const serialized = JSON.stringify(silent);
+              if (silent && serialized !== lastSilent) {
+                lastSilent = serialized;
+                controller.enqueue(event("silent", silent));
               }
             }
             if (current !== lastProgress) {
