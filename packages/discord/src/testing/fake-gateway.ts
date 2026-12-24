@@ -1,6 +1,7 @@
 // A Discord gateway and REST API on localhost, for tests that need the real
 // discord.js client: what it does when a gateway connection drops, resumes or
 // starts a new session decides what the bot can know about its voice channel.
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client, GatewayIntentBits } from "discord.js";
@@ -52,6 +53,8 @@ export class FakeGateway {
   #socket: WebSocket | null = null;
   #http: Server;
   #ws: WebSocketServer;
+  // The only one let in. A client destroyed while it waits to reconnect goes on trying
+  // for good, at a port that a later gateway may get, and would take its events.
   #client: Client | null = null;
 
   constructor() {
@@ -67,7 +70,9 @@ export class FakeGateway {
     });
     this.#ws = new WebSocketServer({ noServer: true });
     this.#http.on("upgrade", (request, socket, head) => {
-      if (this.down) return void socket.destroy();
+      if (this.down || !request.url!.startsWith(`/${this.#client?.token}/`)) {
+        return void socket.destroy();
+      }
       this.#ws.handleUpgrade(request, socket, head, (ws) => this.#serve(ws));
     });
   }
@@ -78,6 +83,11 @@ export class FakeGateway {
 
   get #port(): number {
     return (this.#http.address() as AddressInfo).port;
+  }
+
+  // Of the client there is now.
+  get #url(): string {
+    return `ws://127.0.0.1:${this.#port}/${this.#client?.token}/`;
   }
 
   // Again for the client of a process that takes over.
@@ -93,7 +103,7 @@ export class FakeGateway {
     });
     this.#client = client;
     const ready = new Promise((resolve) => client.once("clientReady", resolve));
-    await client.login("fake.token.value");
+    await client.login(`fake.token.${randomUUID()}`);
     await ready;
     return client as Client<true>;
   }
@@ -218,7 +228,7 @@ export class FakeGateway {
       v: 10,
       user: this.#member(BOT).user,
       session_id: this.#sessionId,
-      resume_gateway_url: `ws://127.0.0.1:${this.#port}`,
+      resume_gateway_url: this.#url,
       application: { id: BOT, flags: 0 },
       guilds: this.member ? [{ id: GUILD, unavailable: true }] : [],
     });
@@ -272,7 +282,7 @@ export class FakeGateway {
   #ok(method: string, url: string, body: string): unknown {
     if (url.includes("/gateway/bot")) {
       return {
-        url: `ws://127.0.0.1:${this.#port}`,
+        url: this.#url,
         shards: 1,
         session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 },
       };
