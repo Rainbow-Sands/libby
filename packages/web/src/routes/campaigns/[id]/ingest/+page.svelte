@@ -354,6 +354,7 @@
           <label>
             Speaker
             <select name="userId" bind:value={row.userId} required>
+              {#if !row.userId}<option value="" disabled>Choose a speaker</option>{/if}
               {#each members as member (member.id)}
                 <option value={member.id}>{memberLabel(member)}</option>
               {/each}
@@ -469,6 +470,9 @@
   .recordings {
     display: grid;
     gap: 1rem;
+  }
+  .error {
+    margin-top: 1rem;
   }
   fieldset {
     min-width: 0;

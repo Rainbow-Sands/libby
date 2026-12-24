@@ -137,8 +137,13 @@ it("asks for another speaker before sending when the one chosen left", async () 
   expect(FakeRequest.sent).toHaveLength(0);
   // Nobody else is put in their place, and the file is still chosen.
   const select = document.querySelector("select")!;
-  expect([...select.options].map((option) => option.value)).toEqual(["u2"]);
+  expect([...select.options].map(({ value, text, disabled }) => [value, text, disabled])).toEqual([
+    ["", "Choose a speaker", true],
+    ["u2", "Tobin", false],
+  ]);
   expect(select.value).toBe("");
+  // The browser sends nothing before somebody is chosen.
+  expect(select.checkValidity()).toBe(false);
   expect(document.querySelector<HTMLInputElement>('input[type="file"]')!.files![0]!.name).toBe(
     "1.ogg",
   );
