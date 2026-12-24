@@ -577,6 +577,9 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect(await getTrackSplitTarget(pip)).not.toBeNull();
     expect(await noteTrackOverTime(pip)).toBe(true);
     await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);
+    // A late job leaves the reason alone, which Run again goes by.
+    await noteTrackOverTime(pip);
+    expect((await segment(sessionId, "track-02"))!.error).toBe(TRACK_BREAKS_FFMPEG);
     // The other one got through after all.
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
     expect((await segment(sessionId, "track-01"))!.error).toBeNull();
