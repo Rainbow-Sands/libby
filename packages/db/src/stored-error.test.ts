@@ -128,8 +128,15 @@ it("logs which request to Discord or to the storage failed, without a token", ()
   expect(errorForLog(Object.assign(new Error("Unknown"), { url }))).toContain(
     "{ path: /api/v10/webhooks/123456789012345678/…/messages/@original }",
   );
-  const elsewhere = Object.assign(new Error("no"), { url: "https://ai.example/v1?key=secret" });
-  expect(errorForLog(elsewhere)).not.toContain("ai.example");
+  for (const other of [
+    "https://ai.example/v1/secret/chat?key=hidden",
+    "https://discord.com.example/api/v10/secret",
+    "https://ai.example/https://discord.com/api/secret",
+  ]) {
+    const logged = errorForLog(Object.assign(new Error("no"), { url: other }));
+    expect(logged).toMatch(/^Error: no\n/);
+    expect(logged).not.toMatch(/secret|hidden|example/);
+  }
   const storage = Object.assign(new Error("Access Denied"), { $metadata: { httpStatusCode: 403 } });
   expect(errorForLog(storage)).toMatch(/^Error: Access Denied \{ http: 403 \}\n/);
 });
