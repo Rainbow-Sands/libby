@@ -56,6 +56,16 @@ describe("createShutdownFailures", () => {
     expect(passed).toBe(12);
   });
 
+  it("doesn't go by the computer's clock, which may be set at any time", () => {
+    const giveUp = createShutdownFailures();
+    expect(failFor(giveUp, failing("42P01"), 60 * 60_000)).toBe(false);
+    vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60_000);
+    expect(failFor(giveUp, failing("42P01"), 4 * 60 * 60_000)).toBe(false);
+    vi.setSystemTime(Date.now() - 60 * 24 * 60 * 60_000);
+    // Back a long way, it doesn't get more time either.
+    expect(failFor(giveUp, failing("42P01"), 90 * 60_000)).toBe(true);
+  });
+
   it("never holds it against the session that the database is away", () => {
     const giveUp = createShutdownFailures();
     expect(failFor(giveUp, failing("ECONNREFUSED"), 24 * 60 * 60_000)).toBe(false);
