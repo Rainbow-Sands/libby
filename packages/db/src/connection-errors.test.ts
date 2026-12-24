@@ -59,13 +59,21 @@ describe("isDatabaseUnreachable", () => {
 });
 
 describe("isDatabaseTrouble", () => {
-  it.each(["42P01", "42501", "53100", "55P03", "57014", "58030", "XX001", "ECONNREFUSED"])(
-    "knows %s",
-    (code) => {
-      expect(isDatabaseTrouble(withCode(code))).toBe(true);
-      expect(isDatabaseTrouble(new Error("Failed query", { cause: withCode(code) }))).toBe(true);
-    },
-  );
+  it.each([
+    "40001",
+    "40P01",
+    "42P01",
+    "42501",
+    "53100",
+    "55P03",
+    "57014",
+    "58030",
+    "XX001",
+    "ECONNREFUSED",
+  ])("knows %s", (code) => {
+    expect(isDatabaseTrouble(withCode(code))).toBe(true);
+    expect(isDatabaseTrouble(new Error("Failed query", { cause: withCode(code) }))).toBe(true);
+  });
 
   // The second kind has five letters too, but is the bot's own disk.
   it.each(["23503", "22P02", "P0001", "EPERM", "ENOENT"])("leaves %s to what it is", (code) => {
