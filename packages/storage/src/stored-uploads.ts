@@ -41,11 +41,8 @@ export async function isUploadNoted(sessionId: string): Promise<boolean> {
 // Makes the session of a stored upload, or finds out why there is none to make,
 // and clears up: the note, and the files when nothing will ever use them. Throws
 // while the session can't be made yet, and then leaves both.
-export async function settleStoredUpload(
-  upload: StoredUpload,
-  options: { recheck?: boolean } = {},
-): Promise<UploadSessionResult> {
-  const result = await createUploadedSession(upload, options);
+export async function settleStoredUpload(upload: StoredUpload): Promise<UploadSessionResult> {
+  const result = await createUploadedSession(upload);
   if (result !== "created" && result !== "exists") {
     await discardAudio(storedUploadKeys(upload));
   }
@@ -89,14 +86,19 @@ export async function listStoredUploads(): Promise<WaitingUpload[]> {
     .toSorted((a, b) => a.since.getTime() - b.since.getTime());
 }
 
+// Throws when the note is gone or can't be read.
+export async function readStoredUpload(sessionId: string): Promise<StoredUpload> {
+  const note = await getAudioStorage().downloadText(noteKey(sessionId));
+  return storedUploadSchema.parse(JSON.parse(note));
+}
+
 // Makes the sessions of uploads the web app stored and couldn't finish. One that
 // fails is left for the next sweep and holds up no other.
 export async function sweepStoredUploads(): Promise<void> {
   for (const { sessionId, since } of await listStoredUploads()) {
     try {
-      const note = await getAudioStorage().downloadText(noteKey(sessionId));
-      const upload = storedUploadSchema.parse(JSON.parse(note));
-      const result = await settleStoredUpload(upload, { recheck: true });
+      const upload = await readStoredUpload(sessionId);
+      const result = await settleStoredUpload(upload);
       const { campaignId, userId } = upload;
       if (result === "created") {
         console.log(`[uploads] made session ${sessionId}, uploaded at ${since.toISOString()}`);

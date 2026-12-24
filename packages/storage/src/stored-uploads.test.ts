@@ -79,13 +79,13 @@ describe("sweepStoredUploads", () => {
       db.createUploadedSession.mockResolvedValue(result);
       await sweepStoredUploads();
       // The person may have left since, so that is asked again.
-      expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith(stored, { recheck: true });
+      expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith(stored);
       expect(await isUploadNoted("room-1")).toBe(false);
       expect([...bucket.objects.keys()]).toEqual([stored.recordingObjectKey]);
     },
   );
 
-  it.each(["duplicate", "deleted", "no-campaign", "not-a-member"] satisfies UploadSessionResult[])(
+  it.each(["duplicate", "deleted", "no-campaign"] satisfies UploadSessionResult[])(
     "deletes the audio of a note that gets no session (%s), and says so",
     async (result) => {
       await store();

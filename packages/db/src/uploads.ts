@@ -1,13 +1,7 @@
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./client.ts";
-import {
-  campaignMembers,
-  campaigns,
-  deletedSessions,
-  sessionSegments,
-  sessions,
-} from "./schema.ts";
+import { campaigns, deletedSessions, sessionSegments, sessions } from "./schema.ts";
 import { createRoomRecordingSession } from "./speakers.ts";
 import { createTrackUploadSession } from "./tracks.ts";
 
@@ -61,18 +55,14 @@ export type UploadSessionResult =
   | "duplicate"
   // It was made and then deleted.
   | "deleted"
-  | "no-campaign"
-  // Whoever uploaded it has left the campaign since.
-  | "not-a-member";
+  | "no-campaign";
 
 // Makes the session of a stored upload, once: safe to repeat, and for the web
-// app and the worker to do at the same moment. `recheck` asks again whether the
-// person may still add sessions, for an upload that has waited.
-export async function createUploadedSession(
-  upload: StoredUpload,
-  { recheck = false }: { recheck?: boolean } = {},
-): Promise<UploadSessionResult> {
-  const before = await whatStands(upload, recheck);
+// app and the worker to do at the same moment. Who uploaded it, and who speaks,
+// was checked when it arrived and isn't again: they may have left the campaign
+// while it waited, and that must not cost the session.
+export async function createUploadedSession(upload: StoredUpload): Promise<UploadSessionResult> {
+  const before = await whatStands(upload);
   if (before) return before;
   const { sessionId: id, campaignId, startedAt } = upload;
   try {
@@ -91,7 +81,7 @@ export async function createUploadedSession(
     return "created";
   } catch (error) {
     // Someone else made it meanwhile, or the campaign went.
-    const now = await whatStands(upload, recheck);
+    const now = await whatStands(upload);
     if (now) return now;
     throw error;
   }
@@ -102,16 +92,14 @@ export async function createUploadedSession(
 // made: deleteSession lists every session it deletes.
 async function whatStands(
   upload: StoredUpload,
-  recheck: boolean,
 ): Promise<Exclude<UploadSessionResult, "created"> | null> {
-  const { sessionId, campaignId, userId } = upload;
+  const { sessionId, campaignId } = upload;
   const keys = JSON.stringify(storedUploadKeys(upload));
   const [row] = await db.execute<{
     exists: boolean;
     uses: boolean;
     deleted: boolean;
     campaign: boolean;
-    member: boolean;
   }>(sql`
     with keys as (select value from jsonb_array_elements_text(${keys}::jsonb))
     select
@@ -127,18 +115,12 @@ async function whatStands(
       ) as "uses",
       exists (select 1 from ${deletedSessions} where ${deletedSessions.id} = ${sessionId})
         as "deleted",
-      exists (select 1 from ${campaigns} where ${campaigns.id} = ${campaignId}) as "campaign",
-      exists (
-        select 1 from ${campaignMembers}
-        where ${campaignMembers.campaignId} = ${campaignId}
-          and ${campaignMembers.userId} = ${userId}
-      ) as "member"
+      exists (select 1 from ${campaigns} where ${campaigns.id} = ${campaignId}) as "campaign"
   `);
   if (!row) throw new Error("The database didn't answer about an upload");
   if (row.exists) return row.uses ? "exists" : "duplicate";
   if (row.deleted) return "deleted";
-  if (!row.campaign) return "no-campaign";
-  return recheck && !row.member ? "not-a-member" : null;
+  return row.campaign ? null : "no-campaign";
 }
 
 // Whether an upload has become a session, for a page that lost the answer.
@@ -153,4 +135,16 @@ export async function getUploadedSessionState(
   `);
   if (row?.exists) return "saved";
   return row?.deleted ? "deleted" : null;
+}
+
+// The names of the campaigns that uploads wait to join, by id.
+export async function getUploadCampaignNames(
+  campaignIds: readonly string[],
+): Promise<Map<string, string>> {
+  if (campaignIds.length === 0) return new Map();
+  const rows = await db
+    .select({ id: campaigns.id, name: campaigns.name })
+    .from(campaigns)
+    .where(inArray(campaigns.id, [...campaignIds]));
+  return new Map(rows.map(({ id, name }) => [id, name]));
 }

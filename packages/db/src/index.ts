@@ -704,6 +704,7 @@ export {
 } from "./speakers.ts";
 export {
   createUploadedSession,
+  getUploadCampaignNames,
   getUploadedSessionState,
   storedUploadKeys,
   storedUploadSchema,

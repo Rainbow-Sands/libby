@@ -13,6 +13,7 @@ export const uploadStorage = {
   noted: new Set<string>(),
   noteStoredUpload: vi.fn(),
   listStoredUploads: vi.fn<() => Promise<WaitingUpload[]>>(),
+  readStoredUpload: vi.fn<(sessionId: string) => Promise<StoredUpload>>(),
   settleStoredUpload:
     vi.fn<(upload: StoredUpload, options?: object) => Promise<UploadSessionResult>>(),
 };
@@ -50,5 +51,6 @@ export const uploadStorageModule = {
   noteStoredUpload: uploadStorage.noteStoredUpload,
   settleStoredUpload: uploadStorage.settleStoredUpload,
   listStoredUploads: uploadStorage.listStoredUploads,
+  readStoredUpload: uploadStorage.readStoredUpload,
   isUploadNoted: async (sessionId: string) => uploadStorage.noted.has(sessionId),
 };

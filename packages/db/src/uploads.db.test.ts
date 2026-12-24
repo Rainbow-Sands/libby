@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
@@ -9,6 +9,7 @@ import { createCampaign, jobs } from "./testing/fixtures.ts";
 import { completeTrackSplit } from "./tracks.ts";
 import {
   createUploadedSession,
+  getUploadCampaignNames,
   getUploadedSessionState,
   storedUploadSchema,
   type StoredUpload,
@@ -63,7 +64,7 @@ describe.each([
     expect(note).toEqual(upload());
     expect(await getUploadedSessionState(note.sessionId)).toBeNull();
     expect(await createUploadedSession(note)).toBe("created");
-    expect(await createUploadedSession(note, { recheck: true })).toBe("exists");
+    expect(await createUploadedSession(note)).toBe("exists");
     expect(await getUploadedSessionState(note.sessionId)).toBe("saved");
     const [session] = await db.select().from(sessions);
     expect(session).toMatchObject({ campaignId, startedAt: note.startedAt });
@@ -72,7 +73,7 @@ describe.each([
 
   it("is made once when the web app and the worker do it at the same moment", async () => {
     const results = await Promise.all(
-      Array.from({ length: 6 }, (_, i) => createUploadedSession(upload(), { recheck: i % 2 > 0 })),
+      Array.from({ length: 6 }, () => createUploadedSession(upload())),
     );
     expect(results.toSorted()).toEqual(["created", ...Array(5).fill("exists")]);
     expect(await count()).toBe(1);
@@ -85,7 +86,7 @@ describe.each([
     );
     expect(results.toSorted()).toEqual(["created", "duplicate"]);
     const lost = results[0] === "created" ? "a2" : "a1";
-    expect(await createUploadedSession(upload(lost), { recheck: true })).toBe("duplicate");
+    expect(await createUploadedSession(upload(lost))).toBe("duplicate");
     expect(await count()).toBe(1);
   });
 
@@ -100,14 +101,11 @@ describe.each([
     expect(await count()).toBe(0);
   });
 
-  it("isn't made for someone who left the campaign while it waited", async () => {
-    await db
-      .delete(campaignMembers)
-      .where(and(eq(campaignMembers.campaignId, campaignId), eq(campaignMembers.userId, "lyra")));
-    expect(await createUploadedSession(upload(), { recheck: true })).toBe("not-a-member");
-    expect(await count()).toBe(0);
-    // Someone who may upload when it starts, may when it ends.
+  it("is made as uploaded when everyone in it left the campaign while it waited", async () => {
+    await db.delete(campaignMembers).where(eq(campaignMembers.campaignId, campaignId));
     expect(await createUploadedSession(upload())).toBe("created");
+    expect(await count()).toBe(1);
+    expect(await jobs(queue)).toHaveLength(work);
   });
 
   it("isn't made in a campaign that is gone", async () => {
@@ -122,4 +120,10 @@ it("knows its own tracks once they are cut into clips", async () => {
   const [split] = await jobs(JOB_QUEUES.splitTrack);
   await completeTrackSplit(split!.data as never, []);
   expect(await createUploadedSession(upload)).toBe("exists");
+});
+
+it("names the campaigns that uploads wait to join", async () => {
+  const names = await getUploadCampaignNames([campaignId, randomUUID()]);
+  expect([...names.keys()]).toEqual([campaignId]);
+  expect(await getUploadCampaignNames([])).toEqual(new Map());
 });

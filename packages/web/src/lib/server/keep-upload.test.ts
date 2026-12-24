@@ -6,6 +6,7 @@ import { resetUploadStorage, uploadStorage as storage } from "../../test/upload-
 
 const db = vi.hoisted(() => ({
   getUploadedSessionState: vi.fn(async (_id: string): Promise<string | null> => null),
+  getUploadCampaignNames: vi.fn(async (_ids: string[]) => new Map([["c1", "The Drowned Index"]])),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rainbot/db")>()),
@@ -171,11 +172,19 @@ describe("uploadState", () => {
 
 describe("listStuckUploads", () => {
   const now = new Date("2026-12-23T18:00:00Z");
-  it("lists those that have waited over an hour", async () => {
+  it("lists those that have waited over an hour, with their campaign", async () => {
     const old = { sessionId: "room-old", since: new Date("2026-12-23T16:59:00Z") };
     const fresh = { sessionId: "room-new", since: new Date("2026-12-23T17:30:00Z") };
-    storage.listStoredUploads.mockResolvedValue([old, fresh]);
-    expect(await listStuckUploads(now)).toEqual([old]);
+    const broken = { sessionId: "room-broken", since: new Date("2026-12-23T16:00:00Z") };
+    storage.listStoredUploads.mockResolvedValue([broken, old, fresh]);
+    storage.readStoredUpload.mockImplementation(async (sessionId) => {
+      if (sessionId === "room-broken") throw new SyntaxError("no JSON");
+      return upload;
+    });
+    expect(await listStuckUploads(now)).toEqual([
+      { ...broken, campaign: null },
+      { ...old, campaign: { id: "c1", name: "The Drowned Index" } },
+    ]);
   });
 
   it("doesn't hold up the page while storage is away", async () => {
@@ -183,7 +192,7 @@ describe("listStuckUploads", () => {
     expect(await listStuckUploads(now)).toBeNull();
     storage.listStoredUploads.mockReturnValue(new Promise(() => undefined));
     const answer = listStuckUploads(now);
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(await answer).toBeNull();
   });
 });

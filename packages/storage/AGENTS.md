@@ -32,8 +32,8 @@ Shared S3-compatible object storage and durable artifact loading. See the root
   yet, since the database may be what is away. The web app writes it once the
   last file is stored, and `settleStoredUpload` makes the session and deletes the
   note; the worker does so for what is left (`sweepStoredUploads`, every minute),
-  checking again that the campaign exists and the person may add sessions, and
-  otherwise deletes the audio and logs it. Each try at an upload stores under
+  also when the person or a speaker has left the campaign since. Only when the
+  campaign is gone does it delete the audio, which it logs. Each try at an upload stores under
   keys of its own, so a late failure never touches what another try saved.
 - `ObjectStorage.findMissing` says which of a session's audio keys aren't in the
   bucket, by listing the session's prefix (`audioObjectPrefix`). It throws when

@@ -1,5 +1,6 @@
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
+import type { StuckUpload } from "$lib/server/keep-upload";
 import { NO_OUTAGES, toFailureViews, toStorageOutageView } from "$lib/server/session-problems";
 
 vi.mock("$app/forms", () => ({ enhance: () => {} }));
@@ -37,7 +38,7 @@ const outage = {
 function shown(
   waits: (typeof wait)[],
   outages: (typeof outage)[],
-  uploads: { sessionId: string; since: Date }[] = [],
+  uploads: StuckUpload[] = [],
 ): string {
   const { body } = render(Page, {
     props: {
@@ -104,8 +105,18 @@ describe("the failures page while the storage is away", () => {
 });
 
 it("lists stored uploads that still have no session", () => {
-  const text = shown([], [], [{ sessionId: "room-abc", since: NOW }]);
-  expect(text).toMatch(/Uploads without a session.*She tries again every minute.*room-abc/);
+  const campaign = { id: "c1", name: "The Drowned Index" };
+  const text = shown(
+    [],
+    [],
+    [
+      { sessionId: "room-abc", since: NOW, campaign },
+      { sessionId: "room-def", since: NOW, campaign: null },
+    ],
+  );
+  expect(text).toMatch(
+    /what is stopping her\. .*The Drowned Index, uploaded \S.*2026.* In the log: room-abc.*Uploaded \S.*2026.* In the log: room-def/,
+  );
   expect(text).not.toContain("Nothing needs a look.");
   expect(shown([], [])).not.toContain("Uploads without a session");
 });

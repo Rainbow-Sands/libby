@@ -159,11 +159,15 @@
       <div class="problem kind-outage">
         <p class="reason first">
           Libby saved these uploads, but hasn't been able to add their sessions. She tries again
-          every minute, and the worker's log says what stops her.
+          every minute, and the worker's log says what is stopping her.
         </p>
-        <ul>
+        <ul class="uploads">
           {#each data.uploads as upload (upload.sessionId)}
-            <li><code>{upload.sessionId}</code>, waiting since <LocalTime value={upload.since} /></li>
+            <li>
+              {#if upload.campaign}<a href={`/campaigns/${upload.campaign.id}`}>{upload.campaign.name}</a>, uploaded{:else}Uploaded{/if}
+              <LocalTime value={upload.since} />
+              <small class="muted">In the log: {upload.sessionId}</small>
+            </li>
           {/each}
         </ul>
       </div>
@@ -634,6 +638,10 @@
   }
   .fix {
     margin: 0.4rem 0 0;
+  }
+  .uploads small {
+    display: block;
+    overflow-wrap: anywhere;
   }
   .raw {
     margin-top: 0.5rem;

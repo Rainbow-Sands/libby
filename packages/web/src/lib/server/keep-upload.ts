@@ -1,12 +1,18 @@
 // What happens once an upload's audio is stored: a note about it beside the
 // audio, then its session. The answer to the person has to match what was
 // saved, so it comes from here.
-import { getUploadedSessionState, storedUploadKeys, type StoredUpload } from "@rainbot/db";
+import {
+  getUploadCampaignNames,
+  getUploadedSessionState,
+  storedUploadKeys,
+  type StoredUpload,
+} from "@rainbot/db";
 import {
   discardAudio,
   isUploadNoted,
   listStoredUploads,
   noteStoredUpload,
+  readStoredUpload,
   settleStoredUpload,
   type WaitingUpload,
 } from "@rainbot/storage";
@@ -89,7 +95,7 @@ export async function keepUpload(upload: StoredUpload): Promise<KeptUpload> {
       return noted ? "pending" : "unknown";
     }
     if (result === "no-campaign") return "no-campaign";
-    return result === "deleted" || result === "not-a-member" ? "failed" : "saved";
+    return result === "deleted" ? "failed" : "saved";
   } catch (error) {
     console.error(`[ingest] could not make session ${sessionId}:`, error);
     if (noted) return "pending";
@@ -139,24 +145,50 @@ export async function uploadState(sessionId: string): Promise<UploadState> {
 
 // The worker makes the session within minutes of the database being back.
 const STUCK_MS = 60 * 60 * 1000;
-const LIST_PATIENCE_MS = 3_000;
+const LIST_PATIENCE_MS = 5_000;
+// The page names the campaign of this many.
+const NAMED = 50;
+
+export interface StuckUpload extends WaitingUpload {
+  // Null when its note can't be read, or the campaign is gone.
+  campaign: { id: string; name: string } | null;
+}
 
 // Stored uploads that still have no session after an hour, for the failures
 // page. Null when storage doesn't say in time: the page shows that it is away.
-export async function listStuckUploads(now: Date): Promise<WaitingUpload[] | null> {
+export async function listStuckUploads(now: Date): Promise<StuckUpload[] | null> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(resolve, LIST_PATIENCE_MS, null);
   });
   try {
-    const uploads = await Promise.race([listStoredUploads(), late]);
-    return uploads?.filter(({ since }) => now.getTime() - since.getTime() > STUCK_MS) ?? null;
+    return await Promise.race([findStuckUploads(now), late]);
   } catch (error) {
     console.error("[ingest] could not look for uploads without a session:", error);
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function findStuckUploads(now: Date): Promise<StuckUpload[]> {
+  const stuck = (await listStoredUploads()).filter(
+    ({ since }) => now.getTime() - since.getTime() > STUCK_MS,
+  );
+  const campaignIds = await Promise.all(
+    stuck.slice(0, NAMED).map(({ sessionId }) =>
+      readStoredUpload(sessionId).then(
+        ({ campaignId }) => campaignId,
+        () => null,
+      ),
+    ),
+  );
+  const names = await getUploadCampaignNames(campaignIds.filter((id) => id !== null));
+  return stuck.map((upload, index) => {
+    const id = campaignIds[index];
+    const name = id && names.get(id);
+    return { ...upload, campaign: id && name ? { id, name } : null };
+  });
 }
 
 // The body went over BODY_SIZE_LIMIT, which has an answer of its own.

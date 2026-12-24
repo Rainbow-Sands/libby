@@ -35,6 +35,7 @@ export {
   isUploadNoted,
   listStoredUploads,
   noteStoredUpload,
+  readStoredUpload,
   settleStoredUpload,
   sweepStoredUploads,
   uploadObjectKey,
