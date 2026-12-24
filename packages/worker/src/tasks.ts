@@ -459,21 +459,24 @@ async function inferenceComplete(
   }
 }
 
-function schemaMismatchMessage(
+function schemaMismatch(
   target: ResolvedAiModel,
   name: string,
   error: NoObjectGeneratedError,
-): string {
+): UnrecoverableTaskError {
   // A validation error's message starts with the whole response; the issues
   // that say which fields were wrong are on its cause.
-  const cause = TypeValidationError.isInstance(error.cause)
-    ? error.cause.cause instanceof Error
+  const issues =
+    TypeValidationError.isInstance(error.cause) && error.cause.cause instanceof Error
       ? error.cause.cause.message
-      : error.cause.message
-    : error.cause instanceof Error
-      ? error.cause.message
-      : error.message;
-  return `${modelLabel(target)} returned ${name} output that does not match the schema: ${cause.slice(0, 1500)}`;
+      : null;
+  const cause = issues ?? (error.cause instanceof Error ? error.cause.message : error.message);
+  const what = `${modelLabel(target)} returned ${name} output that does not match the schema`;
+  return new UnrecoverableTaskError(
+    `${what}: ${cause.slice(0, 1500)}`,
+    // The answer itself is for admins only.
+    issues ? undefined : `${what}. The start of it is in the technical details`,
+  );
 }
 
 async function inferenceCompleteObject<T>(
@@ -497,7 +500,7 @@ async function inferenceCompleteObject<T>(
       if (error.finishReason === "length") throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
       // The model answered but not in the requested shape. Retrying the same
       // prompt rarely fixes that and repeats a long, costly call.
-      throw new UnrecoverableTaskError(schemaMismatchMessage(target, name, error));
+      throw schemaMismatch(target, name, error);
     }
     throw await inferenceFailure(error, target, check);
   }

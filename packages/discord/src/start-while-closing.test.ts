@@ -46,6 +46,7 @@ vi.mock("@rainbot/db", async () => {
   const byRun = (runId: string) => [...world.sessions.values()].find((s) => s.runId === runId);
   const clipsOf = (id: string) => [...world.clips.values()].filter((clip) => clip.session === id);
   return {
+    ...(await import("../../db/src/stored-error.ts")),
     RecordingAlreadyOpenError,
     RecordingIdUsedError,
     SessionNotRecordingError,

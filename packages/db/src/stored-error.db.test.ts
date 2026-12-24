@@ -2,6 +2,9 @@ import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, expect, it } from "vitest";
 import { db } from "./client.ts";
+import { getFailedRegeneration, getLatestRunError, getLatestRunErrors } from "./queries.ts";
+import { listSessionProblems } from "./session-problems.ts";
+import { campaign, session } from "./testing/world-fixtures.ts";
 import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
 import {
   describeDatabaseError,
@@ -83,4 +86,19 @@ it("says the same of an error that pg-boss kept with a job, and nothing private 
   expect(logged.startsWith(`${said}\n`)).toBe(true);
   expect(logged).toContain("stored-error.db.test.ts:");
   expect(logged).not.toContain(SECRET);
+});
+
+it("shows a run that failed earlier without the parameters its error still has", async () => {
+  const sessionId = await session(await campaign(), 1);
+  await db.execute(sql`insert into processing_runs (id, session_id, kind, status, error, finished_at)
+    values (gen_random_uuid(), ${sessionId}, 'inference', 'failed',
+      ${`Error: Failed query: select $1\nparams: ${SECRET}\n    at one (file.ts:1:1)`}, now())`);
+  const shown = "Error: Failed query: select $1";
+  expect(await getLatestRunError(sessionId)).toBe(shown);
+  expect(await getLatestRunErrors([sessionId])).toEqual(new Map([[sessionId, shown]]));
+  expect(await getFailedRegeneration(sessionId)).toMatchObject({ error: shown });
+  await db.execute(sql`update sessions set status = 'failed' where id = ${sessionId}`);
+  expect(await listSessionProblems()).toEqual([
+    expect.objectContaining({ sessionId, error: shown }),
+  ]);
 });

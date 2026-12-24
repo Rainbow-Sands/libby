@@ -84,5 +84,29 @@ it("takes the parameters out of an error stored earlier, also a cut one", () => 
   expect(withoutParams("Failed query: select $1\nparams: a secret\nparams: b")).toBe(
     "Failed query: select $1",
   );
+  const stack = "Error: Failed query: select $1\nparams: a secret\n    at one (file.ts:1:1)";
+  expect(withoutParams(`Processing exhausted its retry limit: ${stack}`)).toBe(
+    "Processing exhausted its retry limit: Error: Failed query: select $1",
+  );
+  expect(withoutParams(null)).toBeNull();
   expect(withoutParams("The model said\nparams: 7")).toBe("The model said\nparams: 7");
+});
+
+it("logs what a wrapper adds, a code, and each of several errors", () => {
+  const cause = Object.assign(new Error("disk full"), { code: "53100", severity: "ERROR" });
+  const query = new DrizzleQueryError("select $1", ["a secret"], cause);
+  const logged = errorForLog(new Error("could not close it", { cause: query }));
+  expect(logged).toContain("\nError: could not close it\n    at ");
+  // One that repeats the query's own message has the parameters.
+  expect(errorForLog(new Error(`again: ${query.message}`, { cause: query }))).not.toContain(
+    "a secret",
+  );
+  expect(errorForLog(new Error(`again: ${query.message}`))).not.toContain("a secret");
+  expect(errorForLog(Object.assign(new Error("refused"), { status: 403 }))).toMatch(
+    /^Error: refused \{ status: 403 \}\n +at /,
+  );
+  const both = errorForLog(new AggregateError([new Error("one"), query], "neither worked"));
+  expect(both).toContain("of: Error: one");
+  expect(both).toContain("Database error: disk full (53100)");
+  expect(both).not.toContain("a secret");
 });

@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { withoutParams } from "./stored-error.ts";
 import { audioKeptFromSql, sessionAudioKept, type AudioKept } from "./audio-limit.ts";
 import { runBillingWaitSql, worldBillingWaitSql } from "./billing-wait-sql.ts";
 import { db } from "./client.ts";
@@ -654,7 +655,7 @@ export async function getLatestRunError(sessionId: string): Promise<string | nul
     .where(eq(processingRuns.sessionId, sessionId))
     .orderBy(desc(processingRuns.createdAt))
     .limit(1);
-  return run?.error ?? null;
+  return withoutParams(run?.error ?? null);
 }
 
 // getLatestRunError for several sessions at once, keyed by session id. A
@@ -671,7 +672,7 @@ export async function getLatestRunErrors(
     .from(processingRuns)
     .where(inArray(processingRuns.sessionId, sessionIds))
     .orderBy(processingRuns.sessionId, desc(processingRuns.createdAt));
-  return new Map(runs.map((run) => [run.sessionId, run.error]));
+  return new Map(runs.map((run) => [run.sessionId, withoutParams(run.error)]));
 }
 
 export interface PreviousSessionNotes {
@@ -737,7 +738,7 @@ export async function getFailedRegeneration(sessionId: string): Promise<FailedRe
     .orderBy(desc(processingRuns.createdAt))
     .limit(1);
   if (latest?.status !== "failed") return null;
-  return { kind: latest.kind, error: latest.error, finishedAt: latest.finishedAt };
+  return { kind: latest.kind, error: withoutParams(latest.error), finishedAt: latest.finishedAt };
 }
 
 // How many earlier titles the title prompt sees, so a new title doesn't

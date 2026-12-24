@@ -836,6 +836,17 @@ describe("transcribeOne", () => {
     expect(warnings).not.toHaveBeenCalled();
   });
 
+  it("logs no words of a transcript that the database refused", async () => {
+    const full = Object.assign(new Error("disk full"), { code: "53100", severity: "ERROR" });
+    tasks.transcribeSegment.mockRejectedValue(
+      new Error("Failed query: … params: a secret", { cause: full }),
+    );
+    await expect(transcribeOne("job-1", job, undefined, 2, { retryLimit: 11 })).rejects.toThrow();
+    expect(retryLines()).toEqual([
+      expect.stringContaining("pg-boss will retry it: Database error: disk full (53100)"),
+    ]);
+  });
+
   it("logs a job whose claim was lost, which spends an attempt", async () => {
     const lost = new AbortController();
     lost.abort();

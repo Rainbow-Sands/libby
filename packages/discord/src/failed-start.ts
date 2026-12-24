@@ -223,7 +223,10 @@ export function closeFailedStart(start: FailedStart): void {
           errorForLog(error),
         );
       } catch {
-        console.error(`[start] could not close session ${sessionId} yet, trying later:`, error);
+        console.error(
+          `[start] could not close session ${sessionId} yet, trying later:`,
+          errorForLog(error),
+        );
         return { outcome: "unlisted" };
       }
     }

@@ -8,6 +8,7 @@ import { warnAboutSharedBucket } from "@rainbot/storage";
 import {
   announceAudioLimit,
   isDatabaseUnreachable,
+  keepLogPrivate,
   limitQueries,
   startJobQueue,
 } from "@rainbot/db";
@@ -15,6 +16,7 @@ import { getActiveSessions, getEndings } from "./recording.ts";
 import { createProcessShutdown } from "./session-shutdown.ts";
 import type { Client } from "discord.js";
 
+keepLogPrivate();
 // A query that never answers would hold up a clip or a session for good.
 limitQueries();
 warnAboutSharedBucket();

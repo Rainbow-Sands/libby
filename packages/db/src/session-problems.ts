@@ -1,4 +1,5 @@
 import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { withoutParams } from "./stored-error.ts";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { audioKept, audioKeptFromSql, retryNeedsAudioSql, type AudioKept } from "./audio-limit.ts";
@@ -468,7 +469,7 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     campaignName: row.campaign_name,
     at: new Date(row.at_ms),
     step: row.step,
-    error: row.error,
+    error: withoutParams(row.error),
     hasTranscript: row.has_transcript,
     hasRecap: row.has_recap,
     lostClips: row.lost_clips,
@@ -879,7 +880,7 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
     stage: row.stage,
     at: new Date(row.at_ms),
     waitingFor: row.waiting_for,
-    error: row.error,
+    error: withoutParams(row.error),
     attempts: row.attempts,
     handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
     handledBy: row.handled_by,

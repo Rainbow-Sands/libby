@@ -48,26 +48,76 @@ function revive(kept: unknown): Error | null {
   });
 }
 
-// Drizzle's own message without the parameters, as it was stored before
-// describeDatabaseError. They come last and may be cut off.
-export function withoutParams(stored: string): string {
-  return stored.startsWith("Failed query: ") ? stored.split("\nparams: ")[0]! : stored;
+// An error stored before describeDatabaseError, without the parameters. They come
+// last in Drizzle's own message, with only the stack after them, and may be cut off.
+export function withoutParams<T extends string | null>(stored: T): T {
+  return (stored && stored.replace(/(Failed query: .*?)\nparams: .*/s, "$1")) as T;
 }
 
 // An error with its stack and causes, for the log. Always a text: an error's own fields
 // can hold what people wrote, such as a query's parameters or what an AI model was sent.
+// Nor does it have what a model answered, which some messages quote (messageForLog).
 export function errorForLog(error: unknown): string {
   const described = describeDatabaseError(error);
   const chain = causesOf(error);
   if (chain.length === 0) return described ?? String(error);
   if (described === null) {
-    return chain.map((one) => one.stack || String(one)).join("\nCaused by: ");
+    return chain.map((_, at) => withStack(chain, at, true)).join("\nCaused by: ");
   }
-  return [described, ...chain.map((one) => `${one.name}${framesOf(one)}`)].join("\n");
+  const query = chain.findIndex((one) => one instanceof DrizzleQueryError || codeOf(one) !== null);
+  return [
+    described,
+    ...chain.map((one, at) => {
+      // Whoever wrapped it may have said more, unless with the same words.
+      const own = at < query && !chain.slice(at + 1).some((of) => one.message.includes(of.message));
+      return withStack(chain, at, own);
+    }),
+  ].join("\n");
+}
+
+function withStack(chain: Error[], at: number, withMessage: boolean): string {
+  const one = chain[at]!;
+  const message = withMessage ? messageForLog(one, chain.slice(at + 1)) : "";
+  const { code, status, statusCode } = one as unknown as Record<string, unknown>;
+  const facts = Object.entries({ code, status, statusCode })
+    .filter(([, value]) => typeof value === "string" || typeof value === "number")
+    .filter(([, value]) => withMessage && !`${one.name} ${message}`.includes(String(value)))
+    .map(([name, value]) => `${name}: ${value}`);
+  return (
+    `${one.name}${message && `: ${message}`}${facts.length ? ` { ${facts.join(", ")} }` : ""}` +
+    `${framesOf(one)}${partsOf(one)}`
+  );
+}
+
+// `messageForLog` on an error is what its class wants logged instead of its message.
+function messageForLog(error: Error, causes: Error[]): string {
+  const { messageForLog: own } = error as { messageForLog?: unknown };
+  if (typeof own === "string") return own;
+  const text = [error, ...causes].reduce((said, one) => {
+    const kept = withoutAnswer(one);
+    return kept === one.message ? said : said.replaceAll(one.message, () => kept);
+  }, error.message);
+  return withoutParams(text);
+}
+
+// The AI library quotes a model's answer that it can't read, and JSON.parse its start.
+function withoutAnswer({ name, message }: Error): string {
+  if (/^AI_(JSONParse|TypeValidation)Error$/.test(name)) {
+    return message.replace(/:? (Text|Value): .*/s, "");
+  }
+  if (name === "SyntaxError" && /\bJSON\b/.test(message)) return "not valid JSON";
+  return message;
+}
+
+// The errors that one stands for, such as a refused connection to each of two addresses.
+function partsOf(error: Error): string {
+  if (!(error instanceof AggregateError)) return "";
+  return error.errors.map((one) => `\n  of: ${errorForLog(one).replaceAll("\n", "\n  ")}`).join("");
 }
 
 // The stack without the message at its top, which may have any number of lines.
 function framesOf({ message, stack = "" }: Error): string {
+  if (!message) return stack.match(/\n +at .*/s)?.[0] ?? "";
   const at = stack.indexOf(message);
   const frames = at < 0 ? "" : stack.slice(at + message.length);
   return frames.startsWith("\n") ? frames : "";

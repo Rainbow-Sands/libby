@@ -6,9 +6,13 @@ import {
 } from "@rainbot/db";
 
 export class UnrecoverableTaskError extends Error {
-  constructor(message: string) {
+  // For a message that quotes what a model answered: errorForLog prints this instead.
+  readonly messageForLog?: string;
+
+  constructor(message: string, messageForLog?: string) {
     super(message);
     this.name = "UnrecoverableTaskError";
+    if (messageForLog !== undefined) this.messageForLog = messageForLog;
   }
 }
 

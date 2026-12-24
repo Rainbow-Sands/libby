@@ -70,6 +70,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, open };
 });
 vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...(await import("../../db/src/stored-error.ts")),
   ...fakeDb,
   canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
 }));

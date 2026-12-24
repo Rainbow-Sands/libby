@@ -556,7 +556,7 @@ describe("closing a failed start", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     database.rows.set("run-1", { sessionId: "1", guildId: GUILD, status: "recording" });
     database.removing = Promise.reject(
-      new Error("Failed query: … params: a secret", {
+      new Error("Failed query: …\nparams: a secret", {
         cause: Object.assign(new Error("bad row"), { code: "23503", severity: "ERROR" }),
       }),
     );

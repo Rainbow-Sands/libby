@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import type { AiBusy, ResolvedAiModel } from "@rainbot/db";
+import { errorForLog, type AiBusy, type ResolvedAiModel } from "@rainbot/db";
 import {
   AiServiceUnavailableError,
   ContextOverflowError,
@@ -251,6 +251,54 @@ test("a structured request too big for the model's context fails the same way", 
   >[1]).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(ContextOverflowError);
   expect(failure).toMatchObject({ contextTokens: 32768, requestTokens: 75528 });
+});
+
+// Both forms of an answer the AI library quotes in its errors.
+test.each([
+  ["isn't JSON", "Marla betrayed the party", /does not match the schema\. The start of it/],
+  ["has another shape", '{"told":"Marla betrayed the party"}', /does not match the schema: ./],
+])("a structured answer that %s stays out of the log", async (_what, answer, said) => {
+  status = 200;
+  headers = { "content-type": "text/event-stream" };
+  body = chunk({ role: "assistant", content: answer }) + chunk({}, "stop") + "data: [DONE]\n\n";
+  models.baseUrl = serverUrl;
+  const page = {
+    id: "page-1",
+    slug: "marla",
+    kind: "npc",
+    content: { name: "M", aliases: ["the Captain"] },
+  };
+  const failure = (await findAliasReferences("campaign-1", [page] as unknown as Parameters<
+    typeof findAliasReferences
+  >[1]).catch((error: unknown) => error)) as Error;
+  expect(failure).toBeInstanceOf(UnrecoverableTaskError);
+  expect(errorForLog(failure)).toMatch(said);
+  expect(errorForLog(failure)).toContain("\n    at ");
+  expect(errorForLog(failure)).not.toContain("betrayed");
+  // For admins, as before.
+  if (!answer.startsWith("{")) expect(failure.message).toContain(answer);
+});
+
+test("the AI library's own errors are logged without the answer", async () => {
+  const { JSONParseError, NoObjectGeneratedError, TypeValidationError } = await import("ai");
+  const text = '"Marla betrayed the party';
+  let cause: unknown;
+  try {
+    JSON.parse(`${text} x`.slice(1));
+  } catch (error) {
+    cause = error;
+  }
+  const parse = new JSONParseError({ text, cause });
+  const errors = [
+    parse,
+    new TypeValidationError({ value: { text }, cause }),
+    new NoObjectGeneratedError({ message: "none", text, cause: parse } as never),
+    new Error(`asked again: ${parse.message}`, { cause: parse }),
+  ];
+  for (const error of errors) {
+    expect(errorForLog(error)).not.toMatch(/Marla|betrayed/);
+    expect(errorForLog(error)).toMatch(/JSON parsing failed|Type validation failed/);
+  }
 });
 
 test("an overflow a proxy relays as a 503 fails at once rather than holding the work", async () => {
